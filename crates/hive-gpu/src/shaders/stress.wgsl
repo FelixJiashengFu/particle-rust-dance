@@ -12,7 +12,7 @@
 // #include "common/stillinger_weber.wgsl"
 
 // Diagonal [xx, yy, zz] and off-diagonal [xy, xz, yz] parts of a symmetric tensor.
-// `diagonal.w` counts particles whose bond list was too short to hold all neighbors.
+// `diagonal.w` counts disagreements between the dense scan and the bond count.
 struct SymmetricTensor {
     diagonal: vec4<f32>,
     shear: vec4<f32>,
@@ -132,25 +132,103 @@ fn stress_pairs(
     }
 }
 
-// Three-body arms around the apex `id`, from the bond list of the last force evaluation.
+fn add_arms(tensor: SymmetricTensor, kind: u32, a: SwBondGpu, b: SwBondGpu) -> SymmetricTensor {
+    let res = eval_sw_triplet_precomputed(kind, a, b, max(uniforms.counts.y, 1u));
+    let with_a = plus(tensor, outer(a.u_hat_inv_r.xyz, res.f_arm_u, 1.0 / a.u_hat_inv_r.w));
+    return plus(with_a, outer(b.u_hat_inv_r.xyz, res.f_arm_v, 1.0 / b.u_hat_inv_r.w));
+}
+
+// In a crowded neighborhood, enumerate uncached arms in the same order as
+// sw_build_neighbors. A copy of the cursor enumerates just the remaining arms.
+struct BondCursor {
+    cell: u32,
+    index: u32,
+    end: u32,
+};
+
+fn next_bond(id: u32, cell: vec3<i32>, cursor: ptr<function, BondCursor>) -> SwBondGpu {
+    let cells = max(uniforms.grid_cells.xyz, vec3<u32>(1u));
+    let three = uniforms.counts.z != 0u;
+    let boundary = uniforms.counts.w;
+    let nr = grid_neighbor_range(cells, boundary, three);
+    let types = max(uniforms.counts.y, 1u);
+    loop {
+        if ((*cursor).index == (*cursor).end) {
+            let slot = (*cursor).cell;
+            if (slot >= 27u) { break; }
+            (*cursor).cell += 1u;
+            let d = vec3<i32>(i32(slot % 3u), i32((slot / 3u) % 3u), i32(slot / 9u)) - vec3<i32>(1);
+            if (any(d < nr.min_off) || any(d > nr.max_off)) { continue; }
+            let coord = cell + d;
+            let c = vec3<i32>(
+                grid_resolve_axis(coord.x, cells.x, boundary),
+                grid_resolve_axis(coord.y, cells.y, boundary),
+                grid_resolve_axis(coord.z, cells.z, boundary),
+            );
+            if (any(c < vec3<i32>(0))) { continue; }
+            let cid = grid_cell_id(c, cells);
+            (*cursor).index = cell_offsets[cid];
+            (*cursor).end = (*cursor).index + cell_counts[cid];
+            continue;
+        }
+        let j = (*cursor).index;
+        (*cursor).index += 1u;
+        if (j == id) { continue; }
+        let other = particles[j].p_meta.x;
+        if (other >= types) { continue; }
+        let pair = particles[id].p_meta.x * types + other;
+        let u = min_image_delta(particles[j].pos_radius.xyz, particles[id].pos_radius.xyz,
+            uniforms.box_size.xyz, boundary, three);
+        let range = sw_bond_range(dot(u, u), pair);
+        if (range.x > 0.0) {
+            return make_sw_bond(u, range.x, range.y, range.z, pair_table[pair].sw_angle.x, j, other);
+        }
+    }
+    return SwBondGpu();
+}
+
+fn dense_tail(id: u32, cached: SymmetricTensor) -> SymmetricTensor {
+    let kind = particles[id].p_meta.x;
+    let base = id * SW_MAX_BONDS;
+    let cell = grid_cell_coord(particles[id].pos_radius.xyz, uniforms.grid_cells.xyz,
+        uniforms.box_size.xyz, uniforms.counts.w, uniforms.counts.z != 0u);
+    var total = cached;
+    var cursor = BondCursor();
+    var seen = 0u;
+    loop {
+        let arm = next_bond(id, cell, &cursor);
+        if (arm.u_hat_inv_r.w == 0.0) { break; }
+        seen += 1u;
+        if (seen <= SW_MAX_BONDS) { continue; }
+        for (var a = 0u; a < SW_MAX_BONDS; a += 1u) {
+            total = add_arms(total, kind, sw_bonds[base + a], arm);
+        }
+        var rest = cursor;
+        loop {
+            let other = next_bond(id, cell, &rest);
+            if (other.u_hat_inv_r.w == 0.0) { break; }
+            total = add_arms(total, kind, arm, other);
+        }
+    }
+    total.diagonal.w = select(1.0, 0.0, seen == sw_counts[id]);
+    return total;
+}
+
+// Accumulate cached-cached pairs first. Only overflowing sites revisit the grid.
 fn apex_stress(id: u32) -> SymmetricTensor {
     var total = SymmetricTensor(vec4<f32>(0.0), vec4<f32>(0.0));
-    let count = sw_counts[id];
-    if (count > SW_MAX_BONDS) {
-        total.diagonal.w = 1.0;
-        return total;
-    }
-    let num_species = max(uniforms.counts.y, 1u);
+    let count = min(sw_counts[id], SW_MAX_BONDS);
     let apex_type = particles[id].p_meta.x;
     let base = id * SW_MAX_BONDS;
     for (var a = 0u; a < count; a += 1u) {
         let bond_a = sw_bonds[base + a];
         for (var b = a + 1u; b < count; b += 1u) {
             let bond_b = sw_bonds[base + b];
-            let res = eval_sw_triplet_precomputed(apex_type, bond_a, bond_b, num_species);
-            total = plus(total, outer(bond_a.u_hat_inv_r.xyz, res.f_arm_u, 1.0 / bond_a.u_hat_inv_r.w));
-            total = plus(total, outer(bond_b.u_hat_inv_r.xyz, res.f_arm_v, 1.0 / bond_b.u_hat_inv_r.w));
+            total = add_arms(total, apex_type, bond_a, bond_b);
         }
+    }
+    if (sw_counts[id] > SW_MAX_BONDS) {
+        return dense_tail(id, total);
     }
     return total;
 }

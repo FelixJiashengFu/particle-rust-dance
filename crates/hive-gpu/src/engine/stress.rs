@@ -72,11 +72,13 @@ impl GpuSimulation {
             .steps
             .iter()
             .map(|&step| {
-                let [xx, yy, zz, overflow, xy, xz, yz, _] = slots[slot(step)];
+                let [xx, yy, zz, mismatch, xy, xz, yz, _] = slots[slot(step)];
                 anyhow::ensure!(
-                    overflow == 0.0,
-                    "{overflow} particles have more than 32 Stillinger-Weber neighbors, too many for the pressure tensor on the GPU; use the CPU backend"
+                    mismatch == 0.0,
+                    "the GPU stress scan disagreed with the Stillinger-Weber neighbor count at {mismatch} particles"
                 );
+                anyhow::ensure!([xx, yy, zz, xy, xz, yz].iter().all(|x| x.is_finite()),
+                    "non-finite GPU pressure tensor at step {step}");
                 Ok(PressureTensor(
                     [xx, yy, zz, xy, xz, yz].map(|v| f64::from(v) / volume),
                 ))

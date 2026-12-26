@@ -36,6 +36,9 @@ pub const STRESS_THREE_BODY_STAGE: ComputeStageDescriptor = ComputeStageDescript
     bindings: &[
         BindingSpec::uniform(0, "uniforms", true, SIM_UNIFORM_SIZE),
         BindingSpec::storage(1, "particles", true),
+        BindingSpec::storage(3, "cell_offsets", true),
+        BindingSpec::storage(4, "cell_counts", true),
+        BindingSpec::storage(5, "pair_table", true),
         PARTIALS,
         BindingSpec::storage(8, "sw_bonds", true),
         BindingSpec::storage(9, "sw_counts", true),
@@ -150,6 +153,9 @@ impl StressPasses {
                 &pipelines.three_body,
                 &[
                     &buffers.particles_a,
+                    &buffers.cell_offsets,
+                    &buffers.cell_counts,
+                    &buffers.pair_table,
                     &partials,
                     &sw.sw_bonds,
                     &sw.sw_counts,

@@ -19,6 +19,45 @@ struct SwThreeResult {
     f_arm_v: vec3<f32>,
 };
 
+// Both the fixed-size neighbor cache and the dense stress path must accept
+// exactly the same bonds. Return (distance, sigma, cutoff), or zero.
+fn sw_bond_range(d2: f32, pair_idx: u32) -> vec3<f32> {
+    if (d2 < 1e-10 || (pair_table[pair_idx].p_meta.x & PAIR_STILLINGER_WEBER) == 0u) {
+        return vec3<f32>(0.0);
+    }
+    let sw_two = pair_table[pair_idx].sw_two;
+    let sig = max(sw_two.y, R_SAFE_MIN);
+    let r_cut = sw_two.z * sig;
+    if (d2 >= r_cut * r_cut) { return vec3<f32>(0.0); }
+    let r = sqrt(d2);
+    if (r < 1e-5 || r >= r_cut || r - r_cut >= SW_DENOM_EPS) { return vec3<f32>(0.0); }
+    return vec3<f32>(r, sig, r_cut);
+}
+
+// Precompute the terms that a bond contributes to every triplet at its apex.
+fn make_sw_bond(
+    u_vec: vec3<f32>,
+    r: f32,
+    sig: f32,
+    r_cut: f32,
+    gamma: f32,
+    neighbor_idx: u32,
+    type_j: u32,
+) -> SwBondGpu {
+    let denom = r - r_cut;
+    let inv_r = 1.0 / r;
+    let u_hat = u_vec / r;
+    let exp_term = exp(clamp(gamma * sig / denom, EXP_CLAMP_MIN, 0.0));
+    let alpha = -gamma * sig / (denom * denom);
+    return SwBondGpu(
+        vec4<f32>(u_hat, inv_r),
+        exp_term,
+        alpha,
+        neighbor_idx,
+        type_j,
+    );
+}
+
 fn sw_triplet_index(apex: u32, arm_a: u32, arm_b: u32, num_species: u32) -> u32 {
     let lo = min(arm_a, arm_b);
     let hi = max(arm_a, arm_b);

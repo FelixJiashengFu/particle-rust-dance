@@ -162,7 +162,7 @@ fn recorded_series_equals_single_samples_and_leaves_the_run_unchanged() {
 }
 
 #[test]
-fn a_crowded_bond_list_is_an_error_instead_of_a_wrong_tensor() {
+fn crowded_bond_lists_include_cached_and_uncached_arms_in_the_tensor_and_series() {
     let mut cfg = config(FORCES[3].1, true);
     for edge in [
         &mut cfg.simulation.size.width,
@@ -171,7 +171,34 @@ fn a_crowded_bond_list_is_an_error_instead_of_a_wrong_tensor() {
     ] {
         *edge = 5.0;
     }
+    // At this spacing, even the |r| <= 2 lattice shells contain 32 bonds.
+    // The next two shells must also contribute, including pairs of two uncached arms.
     let mut gpu = GpuSimulation::new_headless(&cfg, 1).expect("GPU");
-    let error = gpu.pressure_tensor().expect_err("too many neighbors");
-    assert!(format!("{error:#}").contains("CPU backend"), "{error:#}");
+    let mut cpu = CpuSimulation::new(&cfg, 1);
+    let frame = cpu.snapshot();
+    let neighbors = frame.positions[1..]
+        .iter()
+        .filter(|&&p| {
+            frame
+                .min_image_delta(p, frame.positions[0])
+                .iter()
+                .map(|x| x * x)
+                .sum::<f32>()
+                < 1.8 * 1.8
+        })
+        .count();
+    assert!(neighbors > 34, "the test needs a pair of uncached arms");
+    assert_close(
+        &gpu.pressure_tensor().unwrap(),
+        &cpu.pressure_tensor(),
+        3e-5,
+        "crowded",
+    );
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    gpu.step_recording_stress(4, 2, &mut a).unwrap();
+    cpu.step_recording_stress(4, 2, &mut b);
+    assert_eq!(a.len(), 2);
+    for (p, q) in a.iter().zip(b) {
+        assert_close(p, &q, 5e-5, "moving dense sample");
+    }
 }

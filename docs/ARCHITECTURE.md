@@ -88,11 +88,11 @@ Rust 的共享结构体在 [gpu_types.rs](../crates/hive-core/src/gpu_types.rs) 
 - `bgl_bonds`：7 个 Storage Buffer（`particles`, `pair_table`, `cell_offsets`, `cell_counts`, `bond_instances`, `bond_indirect`, `particle_colors`）
 - `bgl_pick`：3 个 Storage Buffer
 - `bgl_stress_pairs`：6 个 Storage Buffer（`particles`, `aux`, `cell_offsets`, `cell_counts`, `pair_table`, `partials`）
-- `bgl_stress_three_body`：5 个 Storage Buffer（`particles`, `partials`, `sw_bonds`, `sw_counts`, `sw_triplets`）
+- `bgl_stress_three_body`：8 个 Storage Buffer（`particles`, `cell_offsets`, `cell_counts`, `pair_table`, `partials`, `sw_bonds`, `sw_counts`, `sw_triplets`）
 - `bgl_stress_reduce`：2 个 Storage Buffer（`partials`, `series`）
 
 ### English Summary
-Shared Rust/WGSL layouts use mostly four-component, 16-byte field blocks. Layout tests compare sizes and field offsets (`ParticleGpu` 64 B, `AuxParticleGpu` 16 B, `SpeciesGpu` 144 B, `PairInteractionGpu` 240 B, `SimUniformsGpu` 160 B, `GpuStatsOut` 16 B, `ReactionRuleGpu` 32 B, `VisualUniformsGpu` 144 B, `CameraUniformsGpu` 336 B, `BondInstanceGpu` 48 B, `DrawIndirectArgsGpu` 16 B, `ThermoStateGpu` 32 B). Every one of the 16 compute bind-group layouts in [compute/mod.rs](../crates/hive-gpu/src/compute/mod.rs) ([forces.rs](../crates/hive-gpu/src/compute/stages/forces.rs), [visualization.rs](../crates/hive-gpu/src/compute/stages/visualization.rs), [stress.rs](../crates/hive-gpu/src/compute/stages/stress.rs)) uses at most 8 storage buffers (`bgl_sw_eval`/`bgl_forces`/`bgl_spatial_hash` = 8, `bgl_reactions`/`bgl_color`/`bgl_bonds` = 7, `bgl_sw_build`/`bgl_stress_pairs` = 6, `bgl_reduce`/`bgl_stress_three_body`/`bgl_local_count` = 5, `bgl_verlet`/`bgl_trail_update`/`bgl_pick` = 3, `bgl_stress_reduce` = 2, `bgl_progress` = 1).
+Shared Rust/WGSL layouts use mostly four-component, 16-byte field blocks. Layout tests compare sizes and field offsets (`ParticleGpu` 64 B, `AuxParticleGpu` 16 B, `SpeciesGpu` 144 B, `PairInteractionGpu` 240 B, `SimUniformsGpu` 160 B, `GpuStatsOut` 16 B, `ReactionRuleGpu` 32 B, `VisualUniformsGpu` 144 B, `CameraUniformsGpu` 336 B, `BondInstanceGpu` 48 B, `DrawIndirectArgsGpu` 16 B, `ThermoStateGpu` 32 B). Every one of the 16 compute bind-group layouts in [compute/mod.rs](../crates/hive-gpu/src/compute/mod.rs) ([forces.rs](../crates/hive-gpu/src/compute/stages/forces.rs), [visualization.rs](../crates/hive-gpu/src/compute/stages/visualization.rs), [stress.rs](../crates/hive-gpu/src/compute/stages/stress.rs)) uses at most 8 storage buffers (`bgl_sw_eval`/`bgl_forces`/`bgl_spatial_hash`/`bgl_stress_three_body` = 8, `bgl_reactions`/`bgl_color`/`bgl_bonds` = 7, `bgl_sw_build`/`bgl_stress_pairs` = 6, `bgl_reduce`/`bgl_local_count` = 5, `bgl_verlet`/`bgl_trail_update`/`bgl_pick` = 3, `bgl_stress_reduce` = 2, `bgl_progress` = 1).
 
 
 配置上限为 1,000,000 个粒子、256 个物种、262,144 个模拟网格单元和每帧 200 步。GPU 每批最多 64 个时间步，并校验设备允许的工作组调度维度、缓冲区大小与绑定范围。缓冲区大小与存储绑定的上限取自显卡，其余限制保持 WebGPU 默认值，因此着色器仍可移植。实际可用规模取决于设备限制。
@@ -139,8 +139,8 @@ Configuration caps are 1,000,000 particles, 256 species, 262,144 simulation grid
    - 批次在到期步结束并读回统计量，CPU 用与参考引擎相同的公式和随机数提出新盒子。粒子、辅助数据与维里先复制到备份缓冲区，再由 `reduce_stats.wgsl` 的 `barostat_rescale` 缩放位置和速度（系数在 `thermo_params[3]`），随后重建网格、重算力和统计量。
    - 新能量通过 Metropolis–Hastings 判据则保留，否则逐字节恢复备份。最短边不大于最长作用距离两倍的盒子直接拒绝。当前盒子保存在 `effective_config`，`base_config` 仍为配置的盒子。
 9. **[`stress.wgsl`](../crates/hive-gpu/src/shaders/stress.wgsl)（按需压强张量）**：
-   - 只在黏度测量时运行，管线首次使用才创建。`stress_pairs` 与 `stress_three_body` 按工作组累加动量流和维里，`stress_reduce` 把总和写入与步号对应的槽位，每批最多 64 步只读回一次。
-   - 与力场通道共用 [pair_potentials.wgsl](../crates/hive-gpu/src/shaders/common/pair_potentials.wgsl) 和 [stillinger_weber.wgsl](../crates/hive-gpu/src/shaders/common/stillinger_weber.wgsl)。某粒子的 Stillinger–Weber 邻居超过 32 个时返回错误，提示改用 CPU。
+   - 在黏度测量、核对压强或显式请求张量时运行，管线首次使用才创建。`stress_pairs` 与 `stress_three_body` 按工作组累加动量流和维里，`stress_reduce` 把总和写入与步号对应的槽位，每批最多 64 步只读回一次。
+   - 与力场通道共用 [pair_potentials.wgsl](../crates/hive-gpu/src/shaders/common/pair_potentials.wgsl) 和 [stillinger_weber.wgsl](../crates/hive-gpu/src/shaders/common/stillinger_weber.wgsl)。某粒子的 Stillinger–Weber 邻居超过 32 个时，先处理缓存内的邻居对，再按相同顺序扫描网格，补全涉及缓存外邻居的所有组合。扫描计数与建表计数不一致或张量出现非有限值时，拒绝返回该次测量。
 
 ### English Pipeline Summary
 `GpuSimulation::step` packs up to 64 timesteps per `CommandEncoder` submission via a dynamically offset `uniform_ring` buffer:
