@@ -74,6 +74,16 @@ pub struct SimSettings {
     /// Start from cell centres of an n^d grid, with seeded velocities and species.
     #[serde(alias = "initialLattice", skip_serializing_if = "std::ops::Not::not")]
     pub initial_lattice: bool,
+    /// Reject random placements closer than this multiple of the pair's
+    /// repulsive diameter. An absent value preserves legacy seeded starts.
+    #[serde(alias = "initialCoreScale", skip_serializing_if = "Option::is_none")]
+    pub initial_core_scale: Option<f32>,
+    /// Accumulate sub-ULP displacements for both wrapped and continuous coordinates.
+    #[serde(alias = "compensatedDrift", skip_serializing_if = "std::ops::Not::not")]
+    pub compensated_drift: bool,
+    /// Integrate the Lorentz force as a rotation during each drift.
+    #[serde(alias = "magneticRotation", skip_serializing_if = "std::ops::Not::not")]
+    pub magnetic_rotation: bool,
     /// An optional repeated basis, placed before sampling the initial velocities.
     #[serde(alias = "initialCell", skip_serializing_if = "Option::is_none")]
     pub initial_cell: Option<super::InitialCell>,
@@ -85,6 +95,14 @@ pub struct SimSettings {
 
 impl SimSettings {
     pub(crate) fn lattice_side(&self) -> anyhow::Result<Option<usize>> {
+        if let Some(scale) = self.initial_core_scale {
+            anyhow::ensure!(
+                scale.is_finite() && scale > 0.0,
+                "simulation.initialCoreScale must be finite and positive"
+            );
+            anyhow::ensure!(!self.initial_lattice && self.initial_cell.is_none(),
+                "simulation.initialCoreScale applies to random starts only. Remove initialLattice or initialCell");
+        }
         if !self.initial_lattice {
             return Ok(None);
         }
@@ -129,6 +147,9 @@ impl Default for SimSettings {
             wall_epsilon: 0.0001,
             init_temperature: None,
             initial_lattice: false,
+            initial_core_scale: None,
+            compensated_drift: false,
+            magnetic_rotation: false,
             initial_cell: None,
             cutoff_r: 3.0,
             cutoff_d: 0.2,
@@ -205,10 +226,11 @@ pub struct ReactionDef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ForceKind {
-    // 9 pairwise potentials
+    // Radial interactions, including coordination-dependent bond orders.
     LennardJones,
     Morse,
     TersoffSimple,
+    TersoffConservative,
     Yukawa,
     Wca,
     Buckingham,
@@ -250,6 +272,7 @@ impl ForceKind {
             Self::LennardJones => "lennardJones",
             Self::Morse => "morse",
             Self::TersoffSimple => "tersoff_simple",
+            Self::TersoffConservative => "tersoff_conservative",
             Self::Yukawa => "yukawa",
             Self::Wca => "wca",
             Self::Buckingham => "buckingham",
@@ -271,6 +294,7 @@ impl ForceKind {
         ("morse", Self::Morse),
         ("tersoffsimple", Self::TersoffSimple),
         ("tersoff", Self::TersoffSimple),
+        ("tersoffconservative", Self::TersoffConservative),
         ("yukawa", Self::Yukawa),
         ("coulomb", Self::Yukawa),
         ("wca", Self::Wca),

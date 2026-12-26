@@ -196,6 +196,10 @@ fn cmd_bench_cpu_runs_small_counts() {
         backend: BackendChoice::Cpu,
         seed: 7,
         preset: Some("01_morse_liquids".to_string()),
+        config: None,
+        warmup: Some(2),
+        repeats: 2,
+        out_json: None,
     })
     .expect("cmd_bench cpu should succeed");
 }

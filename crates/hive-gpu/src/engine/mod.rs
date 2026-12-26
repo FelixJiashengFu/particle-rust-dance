@@ -187,7 +187,7 @@ impl GpuSimulation {
         let sw_triplet_data = effective_config.try_to_gpu_sw_triplets()?;
         let rxn_data = effective_config.to_gpu_reactions();
 
-        let buffers = GpuBuffers::allocate(
+        let buffers = GpuBuffers::allocate_for_drift(
             &device,
             &queue,
             &mut pipelines,
@@ -198,6 +198,7 @@ impl GpuSimulation {
                 total_cells,
                 sw_enabled: effective_config.has_stillinger_weber(),
             },
+            effective_config.simulation.compensated_drift,
         )?;
 
         let has_convert_to = effective_config
@@ -206,7 +207,7 @@ impl GpuSimulation {
             .any(|p| p.def.convert_to.is_some());
 
         let health = Health::new(&device);
-        let sim = Self {
+        let mut sim = Self {
             adapter_info: device.adapter_info(),
             id: NEXT_SIM_ID.fetch_add(1, Ordering::Relaxed),
             buffer_generation: 1,

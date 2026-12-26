@@ -1,9 +1,11 @@
 mod analyze;
 mod backend;
 mod bench;
+mod check_forces;
 mod checkpoint;
 mod driver;
 mod export;
+mod json_report;
 mod outputs;
 mod progress;
 mod render;
@@ -18,6 +20,7 @@ pub use self::analyze::cmd_analyze;
 pub(crate) use self::analyze::hydrate_analysis_trajectory;
 pub(crate) use self::backend::SimBackend;
 pub use self::bench::cmd_bench;
+pub use self::check_forces::cmd_check_forces;
 pub(crate) use self::driver::{
     drive_headless_simulation, HeadlessDriverOptions, HeadlessDriverOutput,
 };

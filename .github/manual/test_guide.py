@@ -10,7 +10,7 @@ from pathlib import Path
 
 from check_archives import FILES, PLATFORMS, validate
 from checks import EDITIONS, check_pdf, check_sources, titles, version
-from render import DOCS, render
+from render import DOCS, PARSER, SyntaxTreeNode, inline, render
 
 
 def archives(root, tag, invalid):
@@ -34,6 +34,13 @@ def archives(root, tag, invalid):
 class GuideTests(unittest.TestCase):
     def setUp(self):
         self.source = {k: (DOCS / file).read_text(encoding="utf-8") for k, file in EDITIONS.items()}
+
+    def test_development_guides_refer_to_files_in_the_package(self):
+        paragraph = SyntaxTreeNode(PARSER.parse("[theory](THEORY.md)")).children[0].children[0]
+        local = inline(paragraph, "v1.2.3-dev.1")
+        self.assertNotIn("/blob/", local)
+        self.assertIn("docs/THEORY.md", local)
+        self.assertIn("/blob/v1.2.3/docs/THEORY.md", inline(paragraph, "v1.2.3"))
 
     def test_new_tag_refreshes_cover_headings_and_every_folio(self):
         tag = "v90.12.34"

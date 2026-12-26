@@ -112,6 +112,7 @@ pub fn adapt_config_to_trajectory_frame(
     cfg.simulation.count = frame.len() as u32;
     cfg.simulation.initial_cell = None;
     cfg.simulation.initial_lattice = false;
+    cfg.simulation.initial_core_scale = None;
     cfg.simulation.three_dimensions = is_3d;
     cfg.simulation.boundary = frame.boundary;
     cfg.simulation.size.width = width;

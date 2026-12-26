@@ -38,7 +38,17 @@ impl GpuBuffers {
         pipelines: &mut ComputePipelines,
         desc: GpuBufferAllocDesc,
     ) -> anyhow::Result<Self> {
-        let buffers = Self::allocate_uncommitted(device, pipelines, desc)?;
+        Self::allocate_for_drift(device, queue, pipelines, desc, false)
+    }
+
+    pub(crate) fn allocate_for_drift(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipelines: &mut ComputePipelines,
+        desc: GpuBufferAllocDesc,
+        compensated: bool,
+    ) -> anyhow::Result<Self> {
+        let buffers = Self::allocate_uncommitted(device, pipelines, desc, compensated)?;
         pipelines
             .prefix_sum
             .commit_dispatch(queue, &buffers.prefix_sum_dispatch);
@@ -50,8 +60,9 @@ impl GpuBuffers {
         device: &wgpu::Device,
         pipelines: &ComputePipelines,
         desc: GpuBufferAllocDesc,
+        compensated: bool,
     ) -> anyhow::Result<Self> {
-        let (plan, sw_plan) = Self::validate_and_build_plans(device, pipelines, desc)?;
+        let (plan, sw_plan) = Self::validate_and_build_plans(device, pipelines, desc, compensated)?;
         allocate_or_err(device, || {
             Self::allocate_planned(device, pipelines, &plan, sw_plan.as_ref())
         })
@@ -85,6 +96,7 @@ impl GpuBuffers {
         device: &wgpu::Device,
         pipelines: &ComputePipelines,
         desc: GpuBufferAllocDesc,
+        compensated: bool,
     ) -> anyhow::Result<(SimulationBufferPlan, Option<SwBufferPlan>)> {
         if desc.particle_count > MAX_PARTICLE_COUNT as usize {
             anyhow::bail!(
@@ -101,13 +113,18 @@ impl GpuBuffers {
 
         let cell_cap = desc.total_cells.clamp(1, MAX_GRID_CELLS);
         let validator = GpuLimitsValidator::from_device(device);
-        let plan = SimulationBufferPlan::new(
+        let mut plan = SimulationBufferPlan::new(
             desc.particle_count,
             desc.species_count,
             desc.reaction_count,
             cell_cap,
             validator.limits().min_uniform_buffer_offset_alignment,
         )?;
+        // The optional residuals share the auxiliary binding. Validate the
+        // actual byte sizes before allocating anything on the device.
+        let records = hive_core::AuxParticleGpu::records_per_particle(compensated) as u64;
+        plan.aux_a.size_bytes *= records;
+        plan.aux_b.size_bytes *= records;
         validator.validate_simulation_plan(&plan)?;
         let sw_plan = if desc.sw_enabled {
             let sw = SwBufferPlan::new(desc.particle_count, desc.species_count)?;
@@ -414,6 +431,7 @@ impl GpuBuffers {
                     particles_a: &particles.particles_a,
                     aux_a: &particles.aux_a,
                     cluster_upload: &particles.cluster_upload,
+                    species: &interactions.species,
                 },
             ),
             bg_local_count: create_local_count_bg(
@@ -422,6 +440,7 @@ impl GpuBuffers {
                 &dyn_ring,
                 particles,
                 grid,
+                interactions,
             ),
             bg_forces: create_forces_bg(
                 device,

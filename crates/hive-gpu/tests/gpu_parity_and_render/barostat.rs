@@ -79,6 +79,39 @@ fn gpu_moves_the_box_like_the_cpu() {
 
 /// Without interactions nothing amplifies rounding, so hundreds of moves stay comparable.
 #[test]
+fn compensated_motion_survives_pressure_moves_and_restores_bit_for_bit() {
+    let mut cfg = compressed_fluid();
+    cfg.simulation.compensated_drift = true;
+    cfg.simulation.compressibility = 0.8;
+    let mut cpu = CpuSimulation::new(&cfg, 31);
+    let mut gpu = GpuSimulation::new_headless(&cfg, 31).unwrap();
+    cpu.step(13);
+    gpu.step(13);
+    let c = cpu.engine_state();
+    let g = gpu.engine_state().unwrap();
+    cpu.step(102);
+    gpu.step(102);
+    let a = cpu.engine_state();
+    let b = gpu.engine_state().unwrap();
+    for state in [&a, &b] {
+        assert_eq!(state.aux.len(), state.particles.len() * 3);
+        assert_eq!(state.volume_moves.attempted, 23);
+        assert!(state.volume_moves.accepted > 0);
+        assert!(state.volume_moves.accepted < 23);
+        assert!(state
+            .aux
+            .iter()
+            .all(|p| p.unwrapped_local.iter().all(|x| x.is_finite())));
+    }
+    cpu.restore_engine_state(&c).unwrap();
+    gpu.restore_engine_state(&g).unwrap();
+    cpu.step(102);
+    gpu.step(102);
+    assert!(cpu.engine_state().to_bytes() == a.to_bytes());
+    assert!(gpu.engine_state().unwrap().to_bytes() == b.to_bytes());
+}
+
+#[test]
 fn ideal_gas_volumes_agree_over_many_moves() {
     for (three_dimensions, dims) in [(false, 2.0), (true, 3.0)] {
         let cfg = config(

@@ -151,7 +151,7 @@ particle-hive-rs trajectory --help
 
 | 部分 | 实现与适用范围 |
 | --- | --- |
-| 力场 | 九种径向作用，含依赖配位数的简化 Tersoff，另有 Stillinger–Weber 三体角项和五种外场。数学章节给出导数、截断与限幅。 |
+| 力场 | 径向作用，含两种依赖配位数的简化 Tersoff，另有 Stillinger–Weber 三体角项和五种外场。数学章节给出导数、截断与限幅。 |
 | 时间推进 | 速度 Verlet、Langevin BAOAB、能量最小化。支持周期、反射、软墙边界，以及分段退火、与质量有关的反应能垒和物种转化。 |
 | 后端 | 工作室在支持计算着色器的 GPU 上推进模拟。命令行和参数扫描可选 Rayon CPU 参考实现；基准命令按后端和粒子数报告速率。 |
 | 渲染 | 解析球面替身、动态键圆柱、三种键样式、七种着色模式、六种色图、截面和物种可见性。显示的键按 YAML 距离规则绘制。 |
@@ -226,6 +226,8 @@ V_{\text{Tersoff}}(r, z_i) = f_c(r)\left(A e^{-\lambda_1 r} - b_{ij}(z_i) B e^{-
 
    配位和使用全局截断参数，单个势项可使用自己的截断参数。求导时固定 $z_i$，因而省略配位数本身的链式求导项。若 $z_i\ne z_j$，两个方向的力模长可能不同。
 
+需要计入配位数导数并保持粒子对受力等大反向时，使用 [`tersoff_conservative`](THEORY.md#coordination)。两种模式使用相同的参数名。复现旧版的有向力时保留 `tersoff_simple`。
+
 4. **Screened Coulomb / Yukawa**（`yukawa` / `coulomb`）：
    若 YAML 使用 `coulomb: { k }` 而未显式给定 `strength`，则自动取 $`S = k q_a q_b`$ 与 $`\kappa = 0`$ 。
 
@@ -271,6 +273,8 @@ C(n, m) = \frac{n}{n - m}\left(\frac{n}{m}\right)^{\frac{m}{n - m}}, \qquad V_{\
 ```math
 V_{\text{Gauss}}(r) = A \exp\left(-\frac{(r - r_0)^2}{2\sigma^2}\right), \qquad F_{\text{Gauss}}(r) = A \frac{r - r_0}{\sigma^2} \exp\left(-\frac{(r - r_0)^2}{2\sigma^2}\right)
 ```
+
+如需为 Lennard–Jones、Morse、Yukawa、Gaussian、Mie、Buckingham 或谐势设置有限作用半径，参见[径向势的平滑截断](THEORY.md#switching)。`switchOn` 与 `switchOff` 让势能平滑归零，计算力时包含开关函数的导数。窗口的选取会影响流体物性的测量结果。
 
 ### 3. 真三体角势 Stillinger–Weber（`stillinger_weber`）
 

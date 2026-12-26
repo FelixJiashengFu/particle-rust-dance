@@ -26,31 +26,6 @@
 @group(0) @binding(7) var<storage, read_write> particles_out: array<ParticleGpu>;
 @group(0) @binding(8) var<storage, read> sw_triplets: array<SwTripletGpu>;
 
-// Precomputes pair-invariant SW terms for a bond `u_vec = pos_neighbor - pos_center` when valid.
-// Matches `hive_core::potentials::SwPrecomputedPair::new`.
-fn make_sw_bond(
-    u_vec: vec3<f32>,
-    r: f32,
-    sig: f32,
-    r_cut: f32,
-    gamma: f32,
-    neighbor_idx: u32,
-    type_j: u32,
-) -> SwBondGpu {
-    let denom = r - r_cut;
-    let inv_r = 1.0 / r;
-    let u_hat = u_vec / r;
-    let exp_term = exp(clamp(gamma * sig / denom, EXP_CLAMP_MIN, 0.0));
-    let alpha = -gamma * sig / (denom * denom);
-    return SwBondGpu(
-        vec4<f32>(u_hat, inv_r),
-        exp_term,
-        alpha,
-        neighbor_idx,
-        type_j,
-    );
-}
-
 @compute @workgroup_size(64, 1, 1)
 fn sw_build_neighbors(@builtin(global_invocation_id) gid: vec3<u32>) {
     let id = gid.x;

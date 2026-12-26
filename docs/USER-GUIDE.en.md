@@ -1,4 +1,4 @@
-# Particle/Dance v0.18.2 user guide
+# Particle/Dance v0.19.0 user guide
 
 [Research workflows, cross-checks and agent tools](RESEARCH.md)
 
@@ -953,13 +953,49 @@ Use `--all-conditions` on one sweep to compare every other condition to the base
   --out-md results/effects.md
 ```
 
+### `check-forces`
+
+Before starting a long run, check one asymmetric frame. Both examples use reduced units. The first uses a five-particle cluster. The second advances a regular lattice to break its exact symmetry.
+
+```bash
+./particle-dance check-forces tools/examples/coordination.yml \
+  --start-from tools/examples/coordination.xyz \
+  --backend cpu --out-json cluster.json --strict
+./particle-dance check-forces tools/examples/switched-morse.yml \
+  --backend gpu --steps 20 --sample 12 --out-json morse.json --strict
+```
+
+Supply a YAML file or `--preset ID`. The optional `--start-frame` selects a zero-based index or `last` in the file given with `--start-from`. Forces are evaluated afresh. By default the check compares eight particles spaced across the sorted original IDs. Select particular atoms with `--ids 2,4`. The JSON path must be new.
+
+The reference differentiates double-precision energy at two step sizes. It uses the configured coefficients and all minimum-image pairs. The default outer `--displacement` is 0.0001. The allowed error is `--atol` plus `--rtol` times the absolute reference, by default 0.0001 and 0.0005. Up to 1,024 particles, it also checks total potential, virial and pressure against box strains. Use `--bulk` for these costly checks on larger frames. A stable discrepancy is reported as `Mismatch`. An uncertain derivative or only near-zero forces gives `Inconclusive`. With `--strict` both return a nonzero exit status after saving the report.
+
+Inspect force caps, near contacts, abrupt cutoffs and missing long-range neighbors first. The reference omits clipping and does not use the engine grid. Remove magnetic fields and vortices for this test. Passing one frame does not validate the physical parameters or long-time dynamics.
+
+Add `--monitor-every 5 --reject-caps` to the second command to check all particles at steps 0, 5, 10, 15 and 20. A force or speed near its limit triggers failure after saving the report. Inspect `monitor.summary` for the first such step and peak changes in energy and momentum per particle. Set an energy bound with `--max-energy-change-per-particle` if appropriate. Thermostats and fields can exchange energy. Sampling can miss transients. Only the final frame undergoes derivative checks.
+
+For [finite-range alternatives](../tools/examples/finite-range/README.md), open the YAML files in `tools/examples/finite-range/`. The corresponding historical presets remain available. Set `simulation.initialCoreScale: 1.0` for random starts to require at least one core diameter between centers, including across periodic faces. The diameter is the largest positive LJ, WCA or Mie sigma for this pair, or the sum of the configured radii if absent. Placement fails after 2,048 unsuccessful trials for one particle. This option excludes `initialCell` and `initialLattice`. It changes the starting distribution. It does not restrict motion later.
+
+The [theory notes](THEORY.md) explain the optional settings. `tersoff_conservative` includes the effect of changing coordination. `switchOn` and `switchOff` smoothly taper a radial potential. `simulation.compensatedDrift: true` retains sub-resolution motion. Preserve an exact checkpoint to keep the rounding residuals.
+
+For magnetic dynamics use `simulation.magneticRotation: true` to integrate the field as a midpoint rotation. The legacy field convention treats zero charge as unit effective charge. Target the field only at intended species. To test the orbit, run the following command and check that the kinetic energy stays close to 0.5. Halve the time step to check the phase.
+
+```sh
+./particle-dance run tools/examples/cyclotron.yml \
+  --start-from tools/examples/cyclotron.xyz \
+  --steps 10000 --backend gpu --out-csv orbit.csv
+```
+
 ### `bench`
 
 `--backend gpu|cpu` defaults to GPU. `--counts N1,N2,...` defaults to `1000,10000,50000,100000`, `--steps` defaults to `300`, `--seed` defaults to `42`, and `--preset ID` defaults to `10_benchmark_100k`. Box dimensions scale with particle count to approximately preserve density, subject to a minimum box size. A warmup precedes timing. Output reports wall milliseconds, milliseconds per step, and millions of particle-steps per second. GPU timing waits for completion. Small systems measure dispatch overhead as well as physical calculation cost.
 
 ```sh
 ./particle-dance bench --backend cpu --counts 64,128 --steps 10
+./particle-dance bench --config tools/examples/switched-morse.yml \
+  --backend gpu --warmup 20 --steps 500 --repeats 5 --out-json timing.json
 ```
+
+`--config FILE` preserves the file's particle count, box and initialization and cannot be combined with `--preset` or `--counts`. Repeats restore the same warmed state and compare the final state digests. Any disagreement stops the benchmark. The table gives the median. The new JSON file records all timings, seed, system, input and state digests. Initialization, restoring checkpoints and digest calculation are outside the timed interval.
 
 ### `render [CONFIG_YML]`
 
@@ -1004,7 +1040,9 @@ Use periodic HIVE Extended XYZ files with particle IDs, species, times and box g
 | `structure-factor` | Use `--k-max` and `--bins` for radial S(k) or `--per-mode` for each ±k pair. `--species` restricts normalization to the selected particles. |
 | `silicon-order` | In 3D check coordination, tetrahedral order and neighbor changes. Defaults are species Si and cutoff 2.8. Use `--per-site` for individual sites. |
 
-For contact survival, tracer dynamics and charge transport, `--max-lag` counts saved frames. Use `--with-provenance` for CSV comments or `--format json` for replica statistics and provenance. `--omit-curves` reduces the JSON size. HTML is available for mixing. These short examples test file handling and units. They cannot establish residence times or long-time conductivity.
+For contact survival, tracer dynamics and charge transport, `--max-lag` counts saved frames. Use `--with-provenance` for CSV comments or `--format json` for replica statistics and provenance.
+
+Use `--omit-curves` to reduce the JSON size. HTML is available for mixing. These short examples test file handling and units. They cannot establish residence times or long-time conductivity.
 
 ```sh
 ./particle-dance run --preset 17 --backend cpu --steps 40 \

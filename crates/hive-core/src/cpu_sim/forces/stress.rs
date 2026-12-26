@@ -56,7 +56,8 @@ impl CpuSimulation {
         let inv_box = self.grid.inv_box();
         let max_force = s.max_force.max(1e-3);
         let n_species = self.species_gpu.len();
-        let directed = self.effective_config.requires_local_count();
+        let directed = self.effective_config.requires_local_count()
+            && !self.effective_config.has_conservative_tersoff();
         let angular = self.effective_config.has_stillinger_weber();
         let volume = s.size.volume_f64(is_3d);
 
@@ -71,6 +72,9 @@ impl CpuSimulation {
                 let type_i = p.meta[0] as usize;
                 let mut acc = Symmetric::default();
                 acc.add(vel, vel, 1.0 / p.vel_inv_mass[3]);
+                if self.effective_config.pairwise.is_empty() && !angular {
+                    return acc.components();
+                }
 
                 let bond_order = precompute_tersoff_b_row(
                     &self.pair_cache,
@@ -79,7 +83,7 @@ impl CpuSimulation {
                     n_species,
                     self.aux[i].unwrapped_local[3],
                 );
-                // A coordination-dependent pair has a different force in each direction, so every
+                // A legacy Tersoff pair has a different force in each direction, so every
                 // pair is seen twice and counted by half. Otherwise once is enough.
                 let weight = if directed { 0.5 } else { 1.0 };
                 let order = if directed || angular {
@@ -101,15 +105,30 @@ impl CpuSimulation {
                         return ControlFlow::Continue(());
                     }
                     let other = Vec3::from_slice(&q.pos_radius);
-                    let dr = min_image_vec(pos, other, box_arr, inv_box, is_3d, is_pbc);
+                    let dr = min_image_vec(
+                        pos,
+                        other,
+                        box_arr,
+                        inv_box,
+                        is_3d,
+                        is_pbc,
+                        s.compensated_drift,
+                    );
                     let r2 = dr.length_squared();
                     if r2 < 1e-10 || r2 > cache.max_r_cut_sq {
                         return ControlFlow::Continue(());
                     }
                     let (entry, r) = (&self.pair_table[idx], r2.sqrt());
                     if evaluate {
+                        if s.compensated_drift {
+                            if let Some((force, _)) = pair::morse_core(entry, dr, r, max_force) {
+                                acc.add(dr, force, weight);
+                                return ControlFlow::Continue(());
+                            }
+                        }
                         let b = bond_order.as_ref().map_or(0.0, |row| row[type_j]);
-                        let (_, f) = eval_pairwise_entry_cached(entry, cache, r, b, max_force);
+                        let (_, f) =
+                            coordination::pair(entry, cache, r, b, max_force, [p, q], &self.aux[j]);
                         acc.add(dr, dr, weight * f / r);
                     }
                     if collect {

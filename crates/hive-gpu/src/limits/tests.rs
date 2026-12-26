@@ -1,4 +1,18 @@
 use super::*;
+
+#[test]
+fn bond_storage_holds_every_possible_pair_up_to_the_draw_limit() {
+    use crate::types::{BondInstanceGpu, MAX_GPU_BONDS};
+    for count in [0, 5, 64, 65, 216, 512, 724, 725, 10_000, 1_000_000] {
+        let plan = SimulationBufferPlan::new(count, 2, 0, 8, 256).unwrap();
+        let n = plan.particle_cap as u64;
+        let possible = n * (n - 1) / 2;
+        assert_eq!(
+            plan.bond_instances.size_bytes,
+            possible.min(u64::from(MAX_GPU_BONDS)) * std::mem::size_of::<BondInstanceGpu>() as u64
+        );
+    }
+}
 use hive_core::{sw_triplet_count, MAX_GRID_CELLS, MAX_PARTICLE_COUNT};
 
 fn default_validator() -> GpuLimitsValidator {

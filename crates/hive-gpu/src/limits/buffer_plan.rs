@@ -265,8 +265,11 @@ impl SimulationBufferPlan {
             "spatial_grid_cells",
         )?;
         let stats_b = size_of::<GpuStatsOut>() as u64;
+        // extract_bonds emits each unordered pair at most once (j > id).
+        // Size by capacity, including slots available for future spawns.
+        let max_pairs = u64::from(cap_u32) * u64::from(cap_u32 - 1) / 2;
         let bonds_b = GpuLimitsValidator::checked_buffer_bytes(
-            MAX_GPU_BONDS as u64,
+            max_pairs.min(u64::from(MAX_GPU_BONDS)),
             size_of::<BondInstanceGpu>() as u64,
             "bond_instances",
         )?;

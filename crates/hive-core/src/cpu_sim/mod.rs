@@ -3,6 +3,7 @@ mod checkpoint;
 mod forces;
 mod integrator;
 mod ordered_sum;
+mod parallel;
 mod reactions;
 mod recording;
 mod spatial_grid;
@@ -15,7 +16,7 @@ use crate::gpu_types::{
     AuxParticleGpu, GpuStatsOut, PairInteractionGpu, ParticleGpu, ReactionRuleGpu, SpeciesGpu,
     SwTripletGpu,
 };
-use crate::init::{init_particles, try_init_particles};
+use crate::init::try_init_particles;
 use crate::state::{pack_snapshot_particles, ParticleSnapshot};
 use crate::yaml_compat::{OverrideUpdateError, ValidatedConfig};
 
@@ -41,6 +42,7 @@ pub struct CpuSimulation {
     pair_cache: CpuPairCache,
     sw_triplets: Vec<SwTripletGpu>,
     reactions_gpu: Vec<ReactionRuleGpu>,
+    reaction_claims: Vec<bool>,
     step: u64,
     sim_time: f64,
     seed: u64,
@@ -93,9 +95,16 @@ impl CpuSimulation {
     fn try_from_particles(
         config: &SimulationConfig,
         particles: Vec<ParticleGpu>,
-        aux: Vec<AuxParticleGpu>,
+        mut aux: Vec<AuxParticleGpu>,
         seed: u64,
     ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            aux.len() == particles.len(),
+            "one primary auxiliary record is required per particle"
+        );
+        if config.simulation.compensated_drift {
+            aux.resize(3 * particles.len(), AuxParticleGpu::default());
+        }
         let pair_table = config.try_to_gpu_pair_table()?;
         let sw_triplets = config.try_to_gpu_sw_triplets()?;
         let mut sim = Self {
@@ -112,6 +121,7 @@ impl CpuSimulation {
             pair_table,
             sw_triplets,
             reactions_gpu: config.to_gpu_reactions(),
+            reaction_claims: Vec::new(),
             step: 0,
             sim_time: 0.0,
             seed,
@@ -205,26 +215,46 @@ impl CpuSimulation {
     }
 
     pub fn reload_config(&mut self, config: &SimulationConfig, seed: u64) {
-        self.base_config = config.clone();
-        self.effective_config =
-            match ValidatedConfig::try_new(config.apply_overrides(&self.overrides)) {
-                Ok(eff) => eff.into_inner(),
-                Err(err) => {
-                    log::warn!(
+        if let Err(err) = self.try_reload_config(config, seed) {
+            log::error!("Keeping the current CPU simulation after reload failed: {err:#}");
+        }
+    }
+
+    /// Prepare the placement and interaction tables before changing the
+    /// active run. An infeasible initial spacing leaves the old state intact.
+    pub fn try_reload_config(
+        &mut self,
+        config: &SimulationConfig,
+        seed: u64,
+    ) -> anyhow::Result<()> {
+        let mut overrides = self.overrides.clone();
+        let effective = match ValidatedConfig::try_new(config.apply_overrides(&self.overrides)) {
+            Ok(eff) => eff.into_inner(),
+            Err(err) => {
+                log::warn!(
                     "Clearing incompatible RuntimeOverrides in CpuSimulation::reload_config: {err}"
                 );
-                    self.overrides.clear();
-                    config.clone()
-                }
-            };
+                overrides.clear();
+                ValidatedConfig::try_new(config.clone())?.into_inner()
+            }
+        };
+        let init = try_init_particles(&effective, seed)?;
+        let pairs = effective.try_to_gpu_pair_table()?;
+        let triplets = effective.try_to_gpu_sw_triplets()?;
+        self.base_config = config.clone();
+        self.effective_config = effective;
+        self.overrides = overrides;
         self.seed = seed;
-        let init = init_particles(&self.effective_config, seed);
         self.particles = init.particles;
         self.aux = init.aux;
+        if self.effective_config.simulation.compensated_drift {
+            self.aux
+                .resize(3 * self.particles.len(), AuxParticleGpu::default());
+        }
         self.species_gpu = self.effective_config.to_gpu_species();
-        self.pair_table = self.effective_config.to_gpu_pair_table();
+        self.pair_table = pairs;
         self.pair_cache = CpuPairCache::from_pair_table(&self.pair_table, self.species_gpu.len());
-        self.sw_triplets = self.effective_config.to_gpu_sw_triplets();
+        self.sw_triplets = triplets;
         self.reactions_gpu = self.effective_config.to_gpu_reactions();
         self.step = 0;
         self.sim_time = 0.0;
@@ -239,6 +269,7 @@ impl CpuSimulation {
             self.force_scratch.clear();
         }
         self.initialize_forces();
+        Ok(())
     }
 
     /// Rebuilds the grid and cached forces before integrating from the current positions.
@@ -259,7 +290,16 @@ impl CpuSimulation {
     }
 
     /// Advances `passes` steps and calls `sample` after each, before a volume move that is due.
-    fn advance(&mut self, passes: u32, mut sample: impl FnMut(&Self)) {
+    fn advance(&mut self, passes: u32, sample: impl FnMut(&Self) + Send) {
+        // Enter the pool once per batch. A sweep already runs inside its own pool.
+        if passes > 1 && self.particles.len() >= 128 && rayon::current_thread_index().is_none() {
+            rayon::scope(|_| self.advance_in_pool(passes, sample));
+        } else {
+            self.advance_in_pool(passes, sample);
+        }
+    }
+
+    fn advance_in_pool(&mut self, passes: u32, mut sample: impl FnMut(&Self)) {
         for _ in 0..passes {
             if self.particles.is_empty() {
                 self.step = self.step.saturating_add(1);
@@ -332,7 +372,7 @@ impl CpuSimulation {
         for (p, a) in self.particles.iter().zip(self.aux.iter()) {
             positions.push([p.pos_radius[0], p.pos_radius[1], p.pos_radius[2]]);
             velocities.push([p.vel_inv_mass[0], p.vel_inv_mass[1], p.vel_inv_mass[2]]);
-            forces.push([p.force_pot[0], p.force_pot[1], p.force_pot[2]]);
+            forces.push(p.reported_force(&self.species_gpu));
             potential_energies.push(p.force_pot[3]);
             unwrapped_positions.push([
                 a.unwrapped_local[0],
@@ -387,7 +427,9 @@ fn clamp_vec3_finite(v: Vec3, max_len: f32) -> Vec3 {
         return Vec3::ZERO;
     }
     let max_comp = v.x.abs().max(v.y.abs()).max(v.z.abs());
-    if max_comp == 0.0 {
+    // In three dimensions |v| <= sqrt(3) max(|v_i|). A factor of two
+    // leaves room for rounding and skips normalization on ordinary steps.
+    if max_comp == 0.0 || max_comp <= 0.5 * max_len {
         return v;
     }
     let scaled = v / max_comp;

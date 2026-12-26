@@ -1,5 +1,7 @@
 mod buffers;
 pub mod descriptors;
+mod images;
+pub(crate) use images::PairPrecision;
 pub mod stages;
 mod sw_buffers;
 
@@ -43,18 +45,21 @@ pub const COMMON_PHYSICS_WGSL: &str = include_str!("../shaders/common_physics.wg
 pub struct PadSimUniform(pub SimUniformsGpu, pub [u32; 24]);
 
 pub struct ComputePipelines {
+    pub(crate) pair_precision: PairPrecision,
     pub prefix_sum: PrefixSumPipeline,
     pub zero_cells: wgpu::ComputePipeline,
     pub count_cells: wgpu::ComputePipeline,
     pub list_particles: wgpu::ComputePipeline,
     pub scatter_particles: wgpu::ComputePipeline,
     pub verlet_half: wgpu::ComputePipeline,
+    pub(crate) extended_drift: wgpu::ComputePipeline,
     pub apply_clusters: wgpu::ComputePipeline,
     pub local_count: wgpu::ComputePipeline,
     pub sw_build_neighbors: wgpu::ComputePipeline,
     pub sw_eval_three_body: wgpu::ComputePipeline,
     pub compute_forces_only: wgpu::ComputePipeline,
     pub compute_forces_and_step: wgpu::ComputePipeline,
+    pub(crate) force_variants: stages::forces::ForceVariants,
     pub reduce_particles: wgpu::ComputePipeline,
     pub reduce_partials: wgpu::ComputePipeline,
     pub thermostat_compute_scale: wgpu::ComputePipeline,
@@ -101,23 +106,26 @@ impl ComputePipelines {
         let pick = stages::visualization::build_pick_stage(device);
 
         Ok(Self {
+            pair_precision: PairPrecision::default(),
             prefix_sum,
             zero_cells: spatial_hash.zero_cells,
             count_cells: spatial_hash.count_cells,
             list_particles: spatial_hash.list_particles,
             scatter_particles: spatial_hash.scatter_particles,
             verlet_half: integration.verlet_half,
+            extended_drift: integration.extended_drift,
             apply_clusters: integration.apply_clusters,
             local_count: forces.local_count,
             sw_build_neighbors: forces.sw_build_neighbors,
             sw_eval_three_body: forces.sw_eval_three_body,
             compute_forces_only: forces.compute_forces_only,
             compute_forces_and_step: forces.compute_forces_and_step,
+            force_variants: forces.variants,
             reduce_particles: reduction.reduce_particles,
             reduce_partials: reduction.reduce_partials,
             thermostat_compute_scale: reduction.thermostat_compute_scale,
             thermostat_apply: reduction.thermostat_apply,
-            barostat_rescale: reduction.barostat_rescale,
+            barostat_rescale: integration.barostat_rescale,
             zero_claims: reactions.zero_claims,
             clear_bids: reactions.clear_bids,
             propose_reactions: reactions.propose_reactions,

@@ -178,6 +178,14 @@ impl<'a> SimBackend<'a> {
         }
     }
 
+    pub(super) fn pressure_tensor(&mut self) -> Result<PressureTensor> {
+        match self {
+            Self::Gpu(s) => s.pressure_tensor(),
+            Self::GpuBorrowed(s) => s.pressure_tensor(),
+            Self::Cpu(s) => Ok(s.pressure_tensor()),
+        }
+    }
+
     pub(crate) fn stats(&self) -> Result<GpuStatsOut> {
         match self {
             Self::Gpu(s) => s.readback_stats(),

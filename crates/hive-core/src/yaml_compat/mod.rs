@@ -1,6 +1,7 @@
 mod anchor_guard;
 mod barostat_validation;
 mod force_suggestions;
+mod magnetic;
 mod param_tags;
 mod parser;
 mod serializer;

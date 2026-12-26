@@ -1,6 +1,9 @@
 use crate::compute::buffers::{GridBuffers, InteractionBuffers, ParticleBuffers};
 use crate::compute::descriptors::{BindingSpec, ComputeStageDescriptor, SIM_UNIFORM_SIZE};
 
+mod variants;
+pub(crate) use variants::ForceVariants;
+
 pub const LOCAL_COUNT_STAGE: ComputeStageDescriptor = ComputeStageDescriptor {
     name: "local_count",
     shader_name: "local_count.wgsl",
@@ -11,10 +14,11 @@ pub const LOCAL_COUNT_STAGE: ComputeStageDescriptor = ComputeStageDescriptor {
     entry_points: &["compute_local_count"],
     bindings: &[
         BindingSpec::uniform(0, "uniforms", true, SIM_UNIFORM_SIZE),
-        BindingSpec::storage(1, "particles", true),
+        BindingSpec::storage(1, "particles", false),
         BindingSpec::storage(2, "aux", false),
         BindingSpec::storage(3, "cell_offsets", true),
         BindingSpec::storage(4, "cell_counts", true),
+        BindingSpec::storage(5, "pair_table", true),
     ],
 };
 
@@ -89,6 +93,7 @@ pub(crate) struct ForcesStage {
     pub bgl_forces: wgpu::BindGroupLayout,
     pub compute_forces_only: wgpu::ComputePipeline,
     pub compute_forces_and_step: wgpu::ComputePipeline,
+    pub variants: ForceVariants,
 }
 
 pub(crate) fn build_forces_stage(device: &wgpu::Device) -> ForcesStage {
@@ -147,6 +152,7 @@ pub(crate) fn build_forces_stage(device: &wgpu::Device) -> ForcesStage {
             &fs_mod,
             "compute_forces_and_step",
         ),
+        variants: ForceVariants::new(fs_mod, pl_fs),
     }
 }
 
@@ -156,6 +162,7 @@ pub(crate) fn create_local_count_bg(
     dyn_ring: &wgpu::BindingResource<'_>,
     particles: &ParticleBuffers,
     grid: &GridBuffers,
+    interactions: &InteractionBuffers,
 ) -> wgpu::BindGroup {
     LOCAL_COUNT_STAGE.create_bind_group(
         device,
@@ -166,6 +173,7 @@ pub(crate) fn create_local_count_bg(
             particles.aux_b.as_entire_binding(),
             grid.cell_offsets.as_entire_binding(),
             grid.cell_counts.as_entire_binding(),
+            interactions.pair_table.as_entire_binding(),
         ],
     )
 }

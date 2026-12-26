@@ -26,7 +26,10 @@ impl CpuSimulation {
     /// Continues from a state of a simulation with the same configuration, overrides and seed.
     /// Every later step then gives the same bits as in that simulation.
     pub fn restore_engine_state(&mut self, state: &EngineState) -> anyhow::Result<()> {
-        state.ensure_particles(self.particles.len())?;
+        state.ensure_layout(
+            self.particles.len(),
+            self.effective_config.simulation.compensated_drift,
+        )?;
         self.step = state.step;
         self.sim_time = state.sim_time;
         self.effective_config.simulation.size = state.box_size;

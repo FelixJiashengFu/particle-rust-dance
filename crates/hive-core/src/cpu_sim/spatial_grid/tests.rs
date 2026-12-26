@@ -249,14 +249,27 @@ fn min_image_vec_with_inv_box_matches_periodic_and_non_periodic() {
     let a = Vec3::new(1.0, 29.0, 0.5);
     let b = Vec3::new(23.0, 1.0, 17.5);
 
-    let pbc_3d = min_image_vec(a, b, box_arr, inv_box, true, true);
+    let pbc_3d = min_image_vec(a, b, box_arr, inv_box, true, true, false);
     assert!((pbc_3d - Vec3::new(2.0, -2.0, 1.0)).length() < 1e-5);
 
-    let pbc_2d = min_image_vec(a, b, box_arr, inv_box, false, true);
+    let pbc_2d = min_image_vec(a, b, box_arr, inv_box, false, true, false);
     assert!((pbc_2d - Vec3::new(2.0, -2.0, 0.0)).length() < 1e-5);
 
-    let non_pbc_3d = min_image_vec(a, b, box_arr, inv_box, true, false);
+    let non_pbc_3d = min_image_vec(a, b, box_arr, inv_box, true, false, false);
     assert!((non_pbc_3d - (a - b)).length() < 1e-6);
+}
+
+#[test]
+fn compensated_images_retain_small_offsets_and_are_antisymmetric() {
+    let edges = [32768., 4096., 16384.];
+    let inv = edges.map(|n| 1. / n);
+    let a = Vec3::new(0.2166, 4095.9, 0.0333);
+    let b = Vec3::new(32767., 0.0153, 16382.);
+    let expected = Vec3::new(1.2166, (4095.9f32 - 4096.) - 0.0153, 2.0333);
+    let d = min_image_vec(a, b, edges, inv, true, true, true);
+    assert_eq!(d, expected);
+    assert_eq!(min_image_vec(b, a, edges, inv, true, true, true), -d);
+    assert_ne!(min_image_vec(a, b, edges, inv, true, true, false), d);
 }
 
 #[test]

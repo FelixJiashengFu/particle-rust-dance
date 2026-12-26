@@ -27,15 +27,26 @@ fn set_particle_species(
 
 impl CpuSimulation {
     pub(super) fn apply_reactions(&mut self) -> bool {
+        if self.reactions_gpu.is_empty()
+            && self
+                .species_gpu
+                .iter()
+                .all(|species| species.convert_meta[0] < 0)
+        {
+            return false;
+        }
         let n = self.particles.len();
         // Reactions run at the end of step `step_idx` (matching GPU `uniforms.modes.z`).
         let step = self.step.saturating_sub(1);
         let step_idx = step as u32;
         let rng_key = step_rng_key(derive_rng_seed(self.seed), step);
-        let mut claimed = vec![false; n];
+        let mut claimed = std::mem::take(&mut self.reaction_claims);
+        claimed.resize(n, false);
+        claimed.fill(false);
 
         let pair_changed = self.apply_pair_reactions(&mut claimed, step_idx, rng_key);
         let conv_changed = self.apply_spontaneous_conversions(&claimed, step_idx, rng_key);
+        self.reaction_claims = claimed;
         pair_changed || conv_changed
     }
 
@@ -76,7 +87,15 @@ impl CpuSimulation {
                 let p_j = particles[j];
                 let tj = p_j.meta[0];
                 let pos_j = Vec3::new(p_j.pos_radius[0], p_j.pos_radius[1], p_j.pos_radius[2]);
-                let dr = min_image_vec(pos_i, pos_j, box_arr, inv_box, is_3d, is_pbc);
+                let dr = min_image_vec(
+                    pos_i,
+                    pos_j,
+                    box_arr,
+                    inv_box,
+                    is_3d,
+                    is_pbc,
+                    cfg.simulation.compensated_drift,
+                );
                 let d2 = dr.length_squared();
 
                 for rxn in reactions_gpu {

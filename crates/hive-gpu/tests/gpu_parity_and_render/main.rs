@@ -2,8 +2,11 @@
 
 mod barostat;
 mod common;
+mod compensated_drift;
+mod coordination;
 mod deferred_force_refresh;
 mod faults;
+mod magnetic;
 mod overrides;
 mod parity_boundaries;
 mod parity_potentials;

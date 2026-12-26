@@ -43,9 +43,74 @@ For LJ, $ds/dr=-s/r$ gives the listed force directly. For WCA, the cutoff is the
 
 对 LJ，代入 $ds/dr=-s/r$ 即得表中的力。WCA 在 LJ 势能极小点截断，平移后的势能和力都在截断处归零。Yukawa 和谐势设置正截断半径后，截断以外的势能和力均为零。Yukawa 在截断以内减去 $U_{\rm shift}=Se^{-\kappa r_c}/r_c$，但力仍可能跳变。谐势直接截断且无平移。Mie 归一化系数为 $C_{nm}=\frac{n}{n-m}(\frac{n}{m})^{m/(n-m)}$。在 Buckingham 短距保护半径 $r_m>0$ 以内，势能替换为 $U(r_m)+F_0(r_m-r)+250(r_m-r)^2$，其中 $F_0=\max(f(r_m),10)$。拼接处势能连续，在 $f(r_m)\ge10$ 时导数也连续。
 
-Tersoff uses $b(z)=(1+(\beta z)^n)^{-1/(2n)}$. The coordination $z_i=\sum_j f_c(r_{ij})$ uses the simulation-wide cutoff parameters. The pair potential can specify its own cutoff. For $R-D<r<R+D$, $f_c(r)=[1-\sin(\pi(r-R)/(2D))]/2$, with plateaus 1 and 0 on the inside and outside. Force evaluation differentiates the radial term with $z_i$ held fixed. Opposite directions can therefore give unequal forces when coordination differs.
+The legacy `tersoff_simple` mode uses $b(z)=(1+(\beta z)^n)^{-1/(2n)}$. The coordination $z_i=\sum_j f_c(r_{ij})$ uses the simulation-wide cutoff parameters. The pair potential can specify its own cutoff. For $R-D<r<R+D$, $f_c(r)=[1-\sin(\pi(r-R)/(2D))]/2$, with plateaus 1 and 0 on the inside and outside. Force evaluation differentiates the radial term with $z_i$ held fixed. Opposite directions can therefore give unequal forces when coordination differs.
 
-Tersoff 采用 $`b(z)=(1+(\beta z)^n)^{-1/(2n)}`$。配位数 $`z_i=\sum_j f_c(r_{ij})`$ 使用全局截断参数，粒子对势可以有单独的截断参数。在 $`R-D<r<R+D`$ 内，$`f_c(r)=[1-\sin(\pi(r-R)/(2D))]/2`$，内外两侧分别为 1 与 0。求径向导数时固定 $`z_i`$，因此两端配位数不同时，两个方向算出的力模长可能不同。
+旧版 `tersoff_simple` 采用 $`b(z)=(1+(\beta z)^n)^{-1/(2n)}`$。配位数 $`z_i=\sum_j f_c(r_{ij})`$ 使用全局截断参数，粒子对势可以有单独的截断参数。在 $`R-D<r<R+D`$ 内，$`f_c(r)=[1-\sin(\pi(r-R)/(2D))]/2`$，内外两侧分别为 1 与 0。求径向导数时固定 $`z_i`$，因此两端配位数不同时，两个方向算出的力模长可能不同。
+
+<a id="switching"></a>
+
+### Smooth radial cutoffs / 径向势的平滑截断
+
+For a finite interaction range, set both `switchOn` and `switchOff` in a pair rule. The default is unchanged. Below $r_{on}$ the original potential is used. At and beyond $r_{off}$ that term vanishes exactly. Inside the window,
+
+若要显式限制作用范围，在粒子对参数中同时写入 `switchOn` 和 `switchOff`。省略时保持原行为。在 $r_{on}$ 以内使用原势，在 $r_{off}$ 及以外该项严格为零。过渡区内有
+
+$$
+t=\frac{r-r_{on}}{r_{off}-r_{on}},\quad S=1-10t^3+15t^4-6t^5,\qquad
+U_s=SU,\quad F_s=SF+\frac{30t^2(1-t)^2}{r_{off}-r_{on}}U.
+$$
+
+The derivative of the window matters for the force, virial and stress. The window joins with two continuous derivatives for a smooth underlying potential. This modifies the physical model inside the window. Very narrow windows can produce large forces and may need a smaller time step. Force caps and short-distance safeguards can still break energy conservation.
+
+开关函数的导数同时影响力、维里和应力。若原势光滑，接点处的势能及其一阶、二阶导数连续。过渡区内的物理模型发生改变。过窄的窗口可能产生大力，需要减小时间步长。限力和近距离保护仍可能破坏能量守恒。
+
+```yaml
+interactions:
+  morse:
+    A-A: { De: 1, a: 4, re: 1.1, switchOn: 1.9, switchOff: 2.5 }
+```
+
+Applies to Lennard–Jones, Morse, Yukawa, harmonic, Gaussian, Buckingham and Mie. Require $0\le r_{on}<r_{off}\le$ `minGridSize`, width at least $10^{-5}$, and $r_{off}$ strictly below half the shortest active box length for periodic boundaries. Do not combine with a separate cutoff on the same term. Switched terms on one species pair share one interval. Unswitched terms retain their own ranges.
+
+适用于 Lennard–Jones、Morse、Yukawa、谐势、Gaussian、Buckingham 和 Mie。要求 $0\le r_{on}<r_{off}\le$ `minGridSize`，宽度至少为 $10^{-5}$。周期边界下，外半径须严格小于有效最短边的一半。同一项不能再设其他截断。同一粒子对上启用平滑截断的各项共用一个区间，其余项保持各自的作用范围。
+
+[Morse example / Morse 示例](../tools/examples/switched-morse.yml) · [Gradient and energy tests / 梯度与能量测试](../crates/hive-core/tests/switching.rs)
+
+<a id="coordination"></a>
+
+### Conservative coordination forces / 计入配位数导数的保守力
+
+`tersoff_conservative` retains the simplified coordination energy. It includes the change in every affected bond when a neighbor moves. Here $w$ uses the simulation-wide `cutoffR` and `cutoffD`, and $V$ uses the pair-specific values if supplied. Both sums exclude self-interactions.
+
+`tersoff_conservative` 使用简化的配位能模型。移动一个邻居会同时改变多条键的能量，求力时必须计入这些变化。下式的 $w$ 采用全局 `cutoffR` 和 `cutoffD`，$V$ 可以采用粒子对自己的截断参数。求和均不含自身。
+
+```math
+z_i=\sum_{j\ne i}w(r_{ij}),\qquad
+E=\frac12\sum_i\sum_{j\ne i}V_{ij}(r_{ij},z_i),\qquad
+D_i=\frac{\partial E}{\partial z_i}
+=-\frac12\sum_{j\ne i} f_{c,ij} B_{ij} e^{-\lambda_{2,ij}r_{ij}} b'_{ij}(z_i).
+```
+
+```math
+f_{ij}=-\frac12\left[\partial_r V_{ij}(r,z_i)+\partial_r V_{ij}(r,z_j)\right]
+-(D_i+D_j)w'(r).
+```
+
+The radial term uses the mean of the endpoint bond orders. Every neighbor enters the second term, including an atom without a direct attractive bond. The same force determines the virial and the pressure tensor. Forces cancel in pairs in the absence of clipping. The model has no angular bond-order term and is not a parameterization of any specific element.
+
+径向项取两端键序的平均。即使某个邻居没有直接吸引项，只要它影响配位数，第二项也会对它产生力。维里量和压强张量使用同一组力。未触发限幅时，每对粒子的内力相互抵消。此模型没有角度相关的键序项，示例参数仅用于数值测试。
+
+Choose one mode for the whole system. The conservative mode requires nonnegative amplitudes, decay constants and $\beta$, $n\ge1$ and $R\ge D\ge10^{-5}$. Both cutoff ranges $R+D$ must fit in `minGridSize` and be strictly shorter than half the shortest periodic edge. For this mode the engine computes $b$ using powers of $x$ or $1/x$ for $x=\beta z$, whichever is smaller, to avoid overflow. The usual short-distance exclusion and force limits still apply.
+
+全体系选择一种键序模式。保守模式要求振幅、衰减系数和 $\beta$ 非负，$n\ge1$ 且 $R\ge D\ge10^{-5}$。全局和各粒子对的 $R+D$ 都不得超过 `minGridSize`，并须小于最短周期边长的一半。为防止幂运算溢出，计算键序时用 $\beta z$ 和其倒数中较小的底数。通常的短距排除与力限幅仍然生效。
+
+[Five-particle input / 五粒子配置](../tools/examples/coordination.yml) · [Initial frame / 初始帧](../tools/examples/coordination.xyz) · [Energy and strain tests / 能量与应变测试](../crates/hive-core/tests/coordination.rs)
+
+```sh
+./particle-dance run tools/examples/coordination.yml --start-from tools/examples/coordination.xyz --steps 1000 --thermo-every 1 --backend cpu --out-csv coordination.csv
+```
+
+### External forces / 外力
 
 The external-force terms are $m\mathbf g$, $q_{\rm eff}\mathbf E$, $q_{\rm eff}(\mathbf v\times\mathbf B)$, a vortex around the $z$ axis, and $-k(\mathbf x-\mathbf c)$ for a harmonic trap. Electric and magnetic fields use $q_{\rm eff}=q$ when $|q|>10^{-6}$ and $q_{\rm eff}=1$ otherwise. Gravity, the electric field and the trap contribute $-m\mathbf g\cdot\mathbf x$, $-q_{\rm eff}\mathbf E\cdot\mathbf x$ and $k\lVert\mathbf x-\mathbf c\rVert^2/2$ to energy, respectively. The vortex adds tangential and radial components in the $xy$ plane without recording a potential energy.
 
@@ -109,6 +174,54 @@ Runtime force-field parameter edits refresh forces, energies and virial at the e
 实时力场参数修改后，引擎在原有位置重新计算力、势能和维里，使下一步的首次半步速度更新使用新力。仅修改控温目标或时间步长时，无需重复计算力。
 
 Sources / 源码：[CPU integration and reactions](../crates/hive-core/src/cpu_sim/integrator.rs), [GPU drift](../crates/hive-gpu/src/shaders/verlet_half.wgsl), [GPU kick](../crates/hive-gpu/src/shaders/forces_and_step.wgsl), [GPU thermostat](../crates/hive-gpu/src/shaders/reduce_stats.wgsl), [GPU reactions](../crates/hive-gpu/src/shaders/reactions.wgsl).
+
+<a id="magnetic-rotation"></a>
+
+### Magnetic rotation / 磁场旋转积分
+
+With `simulation.magneticRotation: true`, the position kicks exclude the magnetic term. A drift of duration $h$ solves for the new velocity by the implicit midpoint rule. The equation has a direct vector solution. Write $\mathbf t=q_{\rm eff}h\mathbf B/(2m)$.
+
+启用 `simulation.magneticRotation: true` 后，磁场项移至漂移阶段处理。时长为 $h$ 的漂移用隐式中点法求新速度。设 $\mathbf t=q_{\rm eff}h\mathbf B/(2m)$，可直接求解为
+
+$$
+\mathbf v_1-\mathbf v_0=(\mathbf v_0+\mathbf v_1)\times\mathbf t
+=\frac{2(\mathbf v_0+\mathbf v_0\times\mathbf t)\times\mathbf t}{1+\mathbf t\cdot\mathbf t},
+\qquad \Delta\mathbf x=\frac h2(\mathbf v_0+\mathbf v_1).
+$$
+
+Taking the scalar product with $\mathbf v_0+\mathbf v_1$ shows that the field does no work in exact arithmetic. The rotation angle has magnitude $2\arctan |\mathbf t|$. Check the phase by halving the time step. This rule applies once per Verlet drift and twice per Langevin step. The 2D equations use only $B_z$. The legacy field convention of unit effective charge when $|q|\le 10^{-6}$ still applies. Assign the field only to the intended species. Position-force limits apply to the kicks. Snapshots report the instantaneous total force at the current velocity.
+
+方程两边与 $\mathbf v_0+\mathbf v_1$ 做点积，可知精确算术下磁场不做功。每次旋转的角度大小为 $2\arctan |\mathbf t|$，可将步长减半核对相位。每个 Verlet 步旋转一次，每个 Langevin 步旋转两次。二维只取 $B_z$。仍沿用原有电荷约定，$|q|\le 10^{-6}$ 时按单位有效电荷处理，请只给需要的物种指定磁场。限力仅用于速度冲量，快照返回当前速度对应的瞬时总力。
+
+[Cyclotron example / 回旋运动示例](../tools/examples/cyclotron.yml) · [Initial frame / 初始帧](../tools/examples/cyclotron.xyz)
+
+<a id="compensated-drift"></a>
+
+### Accumulating small displacements / 逐步累积微小位移
+
+Set `simulation.compensatedDrift: true` when the distance moved per step approaches the spacing of two representable coordinates. The default is off. Each atom carries a separate three-component rounding error for the wrapped coordinate and the unwrapped trajectory. Each drift adds back its last error, computes the new position and retains the part lost to rounding. The two drift increments of Langevin BAOAB are combined before adding them to the coordinate.
+
+当单步位移接近相邻两个可表示坐标之间的间距时，可设置 `simulation.compensatedDrift: true`。默认关闭。每个粒子给盒内坐标和连续轨迹各保留一组三维舍入余量。每一步先加回上次的余量，再计算新坐标并保留本次被舍入的部分。Langevin BAOAB 的两次半步位移合并后再加到坐标上。
+
+For the [free-flight configuration](../tools/examples/compensated-drift.yml) and [initial frame](../tools/examples/compensated-drift.xyz), the position after 1,024 steps should be $(8192.25,11999.75,15360.125)$. The time step is $2^{-12}$. A single step is too small to move any of the three original coordinates in single precision.
+
+将[自由飞行配置](../tools/examples/compensated-drift.yml)与[初始帧](../tools/examples/compensated-drift.xyz)一起使用，1024 步后应得到 $(8192.25,11999.75,15360.125)$。时间步长为 $2^{-12}$。在单精度下，直接加一次位移不足以改变这三个初始坐标中的任何一个。
+
+```sh
+./particle-dance run tools/examples/compensated-drift.yml --start-from tools/examples/compensated-drift.xyz --steps 1024 --backend gpu --out-xyz flight.xyz
+```
+
+Only checkpoints preserve the residuals. Importing a trajectory frame starts with zero residuals. Coordinates used by the force kernel, velocities and forces remain single precision. The option costs 32 extra bytes per particle in each auxiliary buffer and 32 bytes per particle in the raw checkpoint. A volume move scales the wrapped residual only. Contacts with walls reset the affected component.
+
+只有检查点保存余量，导入轨迹帧时余量从零开始。力核读取的坐标、速度和力仍为单精度。每个辅助缓冲区每粒子增加 32 字节，原始检查点每粒子增加 32 字节。恒压缩放只改变盒内余量。粒子触壁时，仅重置受影响方向的余量。
+
+In this mode, periodic differences translate the coordinate on the high side of a face before subtracting the other coordinate. This retains small gaps in large boxes. For a pair whose only term is a smoothly switched Morse potential, the steep core also uses extra precision at distances up to the smaller of `re` and `switchOn`. This matters when two large repulsions nearly cancel. The CPU uses double precision up to the Cartesian projection. The GPU carries a high and low part through the distance and exponential, reducing the exponent by multiples of ln 2. Force, virial and stress share that projection. The stored vectors remain single precision. This work costs additional arithmetic, and results can vary with device rounding.
+
+这一模式在周期边界先平移高坐标一侧的粒子，再与另一粒子求差，从而保留大盒子中的微小间距。当粒子对只使用平滑截断的 Morse 势，且距离不超过 `re` 与 `switchOn` 的较小值时，引擎还会提高强排斥区的计算精度，减少两股大力相消时的误差。CPU 在投影到各坐标轴前使用双精度。GPU 保留距离和指数的高低两部分，并用 ln 2 的整数倍缩小指数自变量。受力、维里与应力共用投影结果。存储的向量仍为单精度。此选项增加运算量，不同设备的舍入方式也可能影响结果。
+
+Across a periodic face, compensated mode translates the larger coordinate before subtracting the smaller one. For two particles near $0$ and $L$ this avoids first forming a large difference close to $L$. The CPU scalar and vector paths, GPU force evaluation, coordination counts, reactions and pressure tensor all use this convention while the option is on.
+
+跨周期边界计算距离时，补偿模式先将靠近上边界的较大坐标平移，再减去较小坐标。两个粒子分别接近 $0$ 和 $L$ 时，这样可以避免先形成接近 $L$ 的大数差。启用该选项时，CPU 标量与向量计算、GPU 力计算、配位数、反应和压强张量均采用此方式。
 
 ## Constant pressure / 恒压
 

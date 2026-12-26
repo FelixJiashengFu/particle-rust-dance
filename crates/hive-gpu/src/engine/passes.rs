@@ -1,4 +1,4 @@
-use hive_core::{AuxParticleGpu, GpuStatsOut};
+use hive_core::GpuStatsOut;
 
 use super::GpuSimulation;
 
@@ -21,14 +21,16 @@ impl GpuSimulation {
             }
         }
 
-        // The dispatch was validated when the buffers were sized; a failure here means the grid
-        // was left unscanned for this pass, which the log records.
+        // An unscanned grid would silently mix unrelated cells. Mark this
+        // engine as failed so neither a trajectory nor a checkpoint can use it.
         if let Err(err) = self
             .pipelines
             .prefix_sum
             .encode(encoder, &self.buffers.prefix_sum_dispatch)
         {
-            log::error!("GPU prefix sum skipped: {err}");
+            self.health
+                .record(&anyhow::anyhow!("GPU prefix sum failed: {err}"));
+            return;
         }
 
         if self.particle_count > 0 {
@@ -128,6 +130,9 @@ impl GpuSimulation {
 
     /// Submits work that brings forces or totals up to date with the particles.
     pub(super) fn submit_update(&mut self, mut encoder: wgpu::CommandEncoder) {
+        if self.health.ensure_sound().is_err() {
+            return;
+        }
         self.health
             .encode_steps(&mut encoder, &self.buffers.particles_a, 1);
         self.queue.submit(Some(encoder.finish()));
@@ -199,7 +204,7 @@ impl GpuSimulation {
 
         let part_wg = self.particle_count.div_ceil(64).max(1);
         let need_local = self.effective_config.requires_local_count();
-        let a_bytes = (self.particle_count as u64) * (std::mem::size_of::<AuxParticleGpu>() as u64);
+        let a_bytes = self.aux_bytes();
         self.encode_force_evaluation(
             &mut encoder,
             part_wg,

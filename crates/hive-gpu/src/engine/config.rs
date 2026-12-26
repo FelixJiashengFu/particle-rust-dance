@@ -67,8 +67,8 @@ impl GpuSimulation {
         species
     }
 
-    fn upload_config_tables(
-        &self,
+    pub(super) fn upload_config_tables(
+        &mut self,
         species: &[SpeciesGpu],
         pair_table: &[PairInteractionGpu],
         sw_triplets: &[SwTripletGpu],
@@ -78,6 +78,16 @@ impl GpuSimulation {
             self.queue
                 .write_buffer(&self.buffers.species, 0, bytemuck::cast_slice(species));
         }
+        let precision = crate::compute::PairPrecision {
+            images: self.effective_config.simulation.compensated_drift,
+            coordination: self.effective_config.has_conservative_tersoff(),
+        };
+        if self.pipelines.set_image_mode(&self.device, precision) {
+            self.stress_pipelines = None;
+        }
+        self.pipelines
+            .force_variants
+            .select(&self.device, pair_table, precision);
         if !pair_table.is_empty() {
             self.queue.write_buffer(
                 &self.buffers.pair_table,
@@ -225,6 +235,7 @@ impl GpuSimulation {
             rxn_data.len(),
             total_cells,
             effective_config.has_stillinger_weber(),
+            effective_config.simulation.compensated_drift,
         )?;
         self.commit_buffer_transition(transition);
 
@@ -312,6 +323,7 @@ impl GpuSimulation {
             rxn_data.len(),
             total_cells,
             effective_config.has_stillinger_weber(),
+            effective_config.simulation.compensated_drift,
         )?;
         self.commit_buffer_transition(transition);
 

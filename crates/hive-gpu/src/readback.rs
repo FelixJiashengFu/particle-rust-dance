@@ -148,6 +148,10 @@ pub fn build_particle_snapshot(
 
     let mut pairs: Vec<(ParticleGpu, AuxParticleGpu)> = raw_p.into_iter().zip(raw_a).collect();
     pairs.sort_by_key(|(p, _)| p.meta[1]);
+    let fields = cfg
+        .simulation
+        .magnetic_rotation
+        .then(|| cfg.to_gpu_species());
 
     let mut positions = Vec::with_capacity(n);
     let mut velocities = Vec::with_capacity(n);
@@ -163,7 +167,7 @@ pub fn build_particle_snapshot(
     for (p, a) in pairs {
         positions.push([p.pos_radius[0], p.pos_radius[1], p.pos_radius[2]]);
         velocities.push([p.vel_inv_mass[0], p.vel_inv_mass[1], p.vel_inv_mass[2]]);
-        forces.push([p.force_pot[0], p.force_pot[1], p.force_pot[2]]);
+        forces.push(p.reported_force(fields.as_deref().unwrap_or_default()));
         potential_energies.push(p.force_pot[3]);
         unwrapped_positions.push([
             a.unwrapped_local[0],

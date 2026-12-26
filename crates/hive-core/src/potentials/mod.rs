@@ -1,5 +1,6 @@
 mod dispatch;
 mod external;
+mod magnetic;
 mod pair_cache;
 mod pairwise;
 mod rng;
@@ -7,7 +8,9 @@ mod three_body;
 
 pub use dispatch::{eval_pairwise_entry, eval_pairwise_entry_cached};
 pub use external::{eval_individual_forces, eval_soft_wall_forces};
+pub(crate) use magnetic::rotate_drift;
 pub use pair_cache::{eval_pairwise_r2_fast, CachedPairInvariants, PairCutoff, TWO_POW_1_6};
+pub(crate) use pairwise::coordination_order;
 pub use pairwise::{
     buckingham, gaussian, harmonic, lennard_jones, mie, mie_validated_norm, mie_with_norm, morse,
     shifted_force_lj, shifted_force_lj_with_cut, stillinger_weber_two_body, tersoff_b_ij,

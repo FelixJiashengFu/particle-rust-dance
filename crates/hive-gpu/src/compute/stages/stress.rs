@@ -36,6 +36,9 @@ pub const STRESS_THREE_BODY_STAGE: ComputeStageDescriptor = ComputeStageDescript
     bindings: &[
         BindingSpec::uniform(0, "uniforms", true, SIM_UNIFORM_SIZE),
         BindingSpec::storage(1, "particles", true),
+        BindingSpec::storage(3, "cell_offsets", true),
+        BindingSpec::storage(4, "cell_counts", true),
+        BindingSpec::storage(5, "pair_table", true),
         PARTIALS,
         BindingSpec::storage(8, "sw_bonds", true),
         BindingSpec::storage(9, "sw_counts", true),
@@ -76,16 +79,24 @@ pub(crate) struct StressPipelines {
 }
 
 impl StressPipelines {
-    pub(crate) fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, precision: crate::compute::PairPrecision) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(STRESS_PAIR_STAGE.shader_label),
             source: wgpu::ShaderSource::Wgsl(crate::shaders::STRESS.into()),
         });
         let pass = |stage: &ComputeStageDescriptor| {
             let layout = stage.create_bind_group_layout(device);
-            let pipeline_layout = stage.create_pipeline_layout(device, &layout);
-            let pipeline =
-                stage.make_pipeline(device, stage.name, &pipeline_layout, &module, stage.name);
+            let pipeline = stage.image_pipeline(
+                device,
+                stage.name,
+                &layout,
+                &module,
+                if stage.name == STRESS_REDUCE_STAGE.name {
+                    Default::default()
+                } else {
+                    precision
+                },
+            );
             Pass { pipeline, layout }
         };
         Self {
@@ -150,6 +161,9 @@ impl StressPasses {
                 &pipelines.three_body,
                 &[
                     &buffers.particles_a,
+                    &buffers.cell_offsets,
+                    &buffers.cell_counts,
+                    &buffers.pair_table,
                     &partials,
                     &sw.sw_bonds,
                     &sw.sw_counts,

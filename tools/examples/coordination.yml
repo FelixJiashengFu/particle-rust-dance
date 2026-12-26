@@ -1,0 +1,21 @@
+# Five-atom numerical test. Use with --start-from tools/examples/coordination.xyz.
+# Reduced units, illustrative parameters, no fit to an element.
+name: Conservative bond order
+simulation:
+  count: 5
+  threeDimensions: true
+  size: { width: 12, height: 12, depth: 12 }
+  boundary: periodic
+  minGridSize: 2.5
+  cutoffR: 2
+  cutoffD: 0.5
+  dT: 0.001
+  integrator: velocityVerlet
+  thermostat: none
+  maxForce: 100000
+  maxVelocity: 100
+particles:
+  A: { mass: 1.0, distribution: 1, radius: 0.35 }
+interactions:
+  tersoff_conservative:
+    A-A: { A: 40, B: 12, lambda1: 2.8, lambda2: 1.3, beta: 0.65, n: 2 }

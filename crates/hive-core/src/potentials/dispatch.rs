@@ -1,8 +1,9 @@
 //! Pairwise potential bitflag dispatch for cached and convenience entry evaluators.
 
 use crate::gpu_types::{
-    PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_GAUSSIAN, PAIR_HARMONIC, PAIR_LENNARD_JONES,
-    PAIR_MIE, PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
+    PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_GAUSSIAN, PAIR_HARMONIC,
+    PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE, PAIR_WCA,
+    PAIR_YUKAWA,
 };
 
 use super::{
@@ -11,15 +12,38 @@ use super::{
     CachedPairInvariants, StillingerWeberTwoBodyParams, TersoffSimpleParams,
 };
 
-#[inline(always)]
-fn accumulate_clamped(
-    total_v: &mut f32,
-    total_f: &mut f32,
-    vf: (f32, f32),
-    max_force_per_pair: f32,
-) {
-    *total_v += vf.0;
-    *total_f += vf.1.clamp(-max_force_per_pair, max_force_per_pair);
+/// The quintic smooth step and its negative radial derivative. Use the
+/// nearer endpoint to retain precision as the potential approaches zero.
+#[inline]
+fn switch(r: f32, on: f32, off: f32) -> (f32, f32) {
+    let width = off - on;
+    let t = ((r - on).min(off - r) / width).clamp(0.0, 0.5);
+    let y = t * t * t * (10.0 + t * (6.0 * t - 15.0));
+    let s = if r - on <= off - r { 1.0 - y } else { y };
+    let ds = 30.0 * t * t * (1.0 - t) * (1.0 - t) / width;
+    (s, ds)
+}
+
+struct PairSum {
+    energy: f32,
+    force: f32,
+    cap: f32,
+    mask: u32,
+    weight: f32,
+    slope: f32,
+}
+
+impl PairSum {
+    #[inline(always)]
+    fn add(&mut self, term: u32, (v, f): (f32, f32)) {
+        let (v, f) = if self.mask & term == 0 {
+            (v, f)
+        } else {
+            (v * self.weight, f * self.weight + v * self.slope)
+        };
+        self.energy += v;
+        self.force += f.clamp(-self.cap, self.cap);
+    }
 }
 
 #[inline(always)]
@@ -28,11 +52,9 @@ fn eval_primary_pairwise_cached(
     cache: &CachedPairInvariants,
     r: f32,
     tersoff_b_ij: f32,
-    max_force_per_pair: f32,
-    total_v: &mut f32,
-    total_f: &mut f32,
+    flags: u32,
+    sum: &mut PairSum,
 ) {
-    let flags = cache.flags;
     if flags & PAIR_LENNARD_JONES != 0 {
         let rc = entry.harm_gauss[2];
         let vf = if rc > 0.0 {
@@ -47,28 +69,26 @@ fn eval_primary_pairwise_cached(
         } else {
             lennard_jones(r, entry.lj_wca[0], entry.lj_wca[1])
         };
-        accumulate_clamped(total_v, total_f, vf, max_force_per_pair);
+        sum.add(PAIR_LENNARD_JONES, vf);
     }
     if flags & PAIR_MORSE != 0 {
-        accumulate_clamped(
-            total_v,
-            total_f,
+        sum.add(
+            PAIR_MORSE,
             morse(r, entry.morse[0], entry.morse[1], entry.morse[2]),
-            max_force_per_pair,
         );
     }
     if flags & PAIR_TERSOFF_SIMPLE != 0 {
-        accumulate_clamped(
-            total_v,
-            total_f,
-            tersoff_simple_with_b_ij(r, tersoff_b_ij, TersoffSimpleParams::from_pair_entry(entry)),
-            max_force_per_pair,
-        );
+        let params = TersoffSimpleParams::from_pair_entry(entry);
+        let radial = if flags & PAIR_COORDINATION != 0 {
+            super::pairwise::tersoff_radial::<true>(r, tersoff_b_ij, params)
+        } else {
+            tersoff_simple_with_b_ij(r, tersoff_b_ij, params)
+        };
+        sum.add(PAIR_TERSOFF_SIMPLE, radial);
     }
     if flags & PAIR_YUKAWA != 0 {
-        accumulate_clamped(
-            total_v,
-            total_f,
+        sum.add(
+            PAIR_YUKAWA,
             yukawa_with_shift(
                 r,
                 entry.yukawa_harm[0],
@@ -76,16 +96,10 @@ fn eval_primary_pairwise_cached(
                 entry.yukawa_harm[2],
                 cache.yukawa_v_shift,
             ),
-            max_force_per_pair,
         );
     }
     if flags & PAIR_WCA != 0 {
-        accumulate_clamped(
-            total_v,
-            total_f,
-            wca(r, entry.lj_wca[2], entry.lj_wca[3]),
-            max_force_per_pair,
-        );
+        sum.add(PAIR_WCA, wca(r, entry.lj_wca[2], entry.lj_wca[3]));
     }
 }
 
@@ -94,15 +108,12 @@ fn eval_secondary_pairwise_cached(
     entry: &PairInteractionGpu,
     cache: &CachedPairInvariants,
     r: f32,
-    max_force_per_pair: f32,
-    total_v: &mut f32,
-    total_f: &mut f32,
+    flags: u32,
+    sum: &mut PairSum,
 ) {
-    let flags = cache.flags;
     if flags & PAIR_BUCKINGHAM != 0 {
-        accumulate_clamped(
-            total_v,
-            total_f,
+        sum.add(
+            PAIR_BUCKINGHAM,
             buckingham(
                 r,
                 entry.buckingham[0],
@@ -110,26 +121,22 @@ fn eval_secondary_pairwise_cached(
                 entry.buckingham[2],
                 entry.buckingham[3],
             ),
-            max_force_per_pair,
         );
     }
     if flags & PAIR_HARMONIC != 0 {
-        accumulate_clamped(
-            total_v,
-            total_f,
+        sum.add(
+            PAIR_HARMONIC,
             harmonic(
                 r,
                 entry.yukawa_harm[3],
                 entry.harm_gauss[0],
                 entry.harm_gauss[1],
             ),
-            max_force_per_pair,
         );
     }
     if flags & PAIR_MIE != 0 {
-        accumulate_clamped(
-            total_v,
-            total_f,
+        sum.add(
+            PAIR_MIE,
             mie_with_norm(
                 r,
                 entry.mie_gauss[0],
@@ -138,29 +145,24 @@ fn eval_secondary_pairwise_cached(
                 cache.mie_m,
                 cache.mie_c,
             ),
-            max_force_per_pair,
         );
     }
     if flags & PAIR_GAUSSIAN != 0 {
-        accumulate_clamped(
-            total_v,
-            total_f,
+        sum.add(
+            PAIR_GAUSSIAN,
             gaussian(r, entry.gaussian[0], entry.gaussian[1], entry.gaussian[2]),
-            max_force_per_pair,
         );
     }
     if flags & PAIR_STILLINGER_WEBER != 0 {
-        accumulate_clamped(
-            total_v,
-            total_f,
+        sum.add(
+            PAIR_STILLINGER_WEBER,
             stillinger_weber_two_body(r, StillingerWeberTwoBodyParams::from_pair_entry(entry)),
-            max_force_per_pair,
         );
     }
 }
 
-/// Evaluates all active pairwise potentials using precomputed [`CachedPairInvariants`] and
-/// hoisted Tersoff bond-order factor `b_ij`.
+/// Radial part of the pairwise potentials at fixed bond order. Conservative
+/// dynamics also include the response of both neighborhoods in the force loop.
 #[inline]
 pub fn eval_pairwise_entry_cached(
     entry: &PairInteractionGpu,
@@ -172,29 +174,32 @@ pub fn eval_pairwise_entry_cached(
     if cache.flags == 0 {
         return (0.0, 0.0);
     }
-    let mut total_v = 0.0f32;
-    let mut total_f = 0.0f32;
-    eval_primary_pairwise_cached(
-        entry,
-        cache,
-        r,
-        tersoff_b_ij,
-        max_force_per_pair,
-        &mut total_v,
-        &mut total_f,
-    );
-    eval_secondary_pairwise_cached(
-        entry,
-        cache,
-        r,
-        max_force_per_pair,
-        &mut total_v,
-        &mut total_f,
-    );
-    (total_v, total_f)
+    let mut flags = cache.flags;
+    let mut sum = PairSum {
+        energy: 0.0,
+        force: 0.0,
+        cap: max_force_per_pair,
+        mask: 0,
+        weight: 1.0,
+        slope: 0.0,
+    };
+    let mask = entry.meta[3];
+    if mask != 0 {
+        let [_, _, on, off] = entry.sw_angle;
+        if r >= off {
+            flags &= !mask;
+        } else if r > on {
+            sum.mask = mask;
+            (sum.weight, sum.slope) = switch(r, on, off);
+        }
+    }
+    eval_primary_pairwise_cached(entry, cache, r, tersoff_b_ij, flags, &mut sum);
+    eval_secondary_pairwise_cached(entry, cache, r, flags, &mut sum);
+    (sum.energy, sum.force)
 }
 
-/// Evaluates all active pairwise potentials (including SW 2-body) for a pair entry at distance `r`.
+/// Radial pair energy and force (including SW 2-body) at fixed coordination.
+/// The complete conservative force depends on the rest of the configuration.
 /// Returns `(potential_energy, scalar_force)` where positive `scalar_force` is repulsive along `pos_i - pos_j`.
 #[inline]
 pub fn eval_pairwise_entry(
@@ -207,7 +212,9 @@ pub fn eval_pairwise_entry(
         return (0.0, 0.0);
     }
     let cache = CachedPairInvariants::from_entry(entry);
-    let b_ij = if cache.flags & PAIR_TERSOFF_SIMPLE != 0 {
+    let b_ij = if cache.flags & PAIR_COORDINATION != 0 && cache.flags & PAIR_TERSOFF_SIMPLE != 0 {
+        super::coordination_order(local_count, entry.tersoff_b[0], entry.tersoff_b[1]).0
+    } else if cache.flags & PAIR_TERSOFF_SIMPLE != 0 {
         tersoff_b_ij(local_count, entry.tersoff_b[0], entry.tersoff_b[1])
     } else {
         0.0

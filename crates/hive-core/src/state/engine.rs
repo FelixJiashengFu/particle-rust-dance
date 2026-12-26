@@ -23,6 +23,7 @@ pub struct EngineState {
     pub stats: GpuStatsOut,
     pub volume_moves: BarostatCounts,
     pub particles: Vec<ParticleGpu>,
+    /// N primary records followed, only in compensated mode, by two residuals per particle.
     pub aux: Vec<AuxParticleGpu>,
 }
 
@@ -41,6 +42,9 @@ struct Header {
 const HEADER_BYTES: usize = std::mem::size_of::<Header>();
 const PARTICLE_BYTES: usize = std::mem::size_of::<ParticleGpu>();
 const AUX_BYTES: usize = std::mem::size_of::<AuxParticleGpu>();
+// Counts are bounded by u32. An explicit layout bit prevents a truncated
+// compensated checkpoint from being accepted as a legacy state.
+const RESIDUALS: u64 = 1 << 63;
 
 fn read_all<T: Pod>(bytes: &[u8]) -> Vec<T> {
     bytes
@@ -63,7 +67,12 @@ impl EngineState {
         let header = Header {
             step: self.step,
             sim_time: self.sim_time,
-            particles: self.particles.len() as u64,
+            particles: self.particles.len() as u64
+                | if self.aux.len() > self.particles.len() {
+                    RESIDUALS
+                } else {
+                    0
+                },
             volume_moves: [moves.attempted, moves.accepted, moves.too_small],
             box_size: [
                 self.box_size.width,
@@ -86,9 +95,10 @@ impl EngineState {
             .split_at_checked(HEADER_BYTES)
             .context("the engine state is too short")?;
         let header: Header = bytemuck::pod_read_unaligned(header);
-        let count = usize::try_from(header.particles)?;
+        let count = usize::try_from(header.particles & !RESIDUALS)?;
+        let records = AuxParticleGpu::records_per_particle(header.particles & RESIDUALS != 0);
         ensure!(
-            count.checked_mul(PARTICLE_BYTES + AUX_BYTES) == Some(rest.len()),
+            count.checked_mul(PARTICLE_BYTES + AUX_BYTES * records) == Some(rest.len()),
             "the engine state does not have the size of {count} particles"
         );
         let (particles, aux) = rest.split_at(count * PARTICLE_BYTES);
@@ -116,10 +126,20 @@ impl EngineState {
 
     /// Refuses a state that cannot belong to an engine with `particles` particles.
     pub fn ensure_particles(&self, particles: usize) -> anyhow::Result<()> {
+        self.ensure_layout(particles, self.aux.len() > self.particles.len())
+    }
+
+    /// Check both particle count and auxiliary layout before changing any live state.
+    pub fn ensure_layout(&self, particles: usize, compensated: bool) -> anyhow::Result<()> {
         ensure!(
-            self.particles.len() == particles && self.aux.len() == particles,
+            self.particles.len() == particles,
             "the saved state has {} particles instead of {particles}",
             self.particles.len()
+        );
+        ensure!(
+            particles.checked_mul(AuxParticleGpu::records_per_particle(compensated))
+                == Some(self.aux.len()),
+            "the saved auxiliary state does not match compensatedDrift={compensated} for {particles} particles"
         );
         Ok(())
     }

@@ -1,4 +1,4 @@
-# Particle/Dance v0.18.2 完整使用指南
+# Particle/Dance v0.19.0 完整使用指南
 
 [科研流程、独立复算与 AI 工具](RESEARCH.md)
 
@@ -954,13 +954,49 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
   --out-md results/effects.md
 ```
 
+### `check-forces` 力与压强核对
+
+长时间运行前，先选一帧不对称构型检查。下面两个例子都使用约化单位。第一个读取五粒子团簇，第二个先推进规则晶格，打破初始对称性。
+
+```bash
+./particle-dance check-forces tools/examples/coordination.yml \
+  --start-from tools/examples/coordination.xyz \
+  --backend cpu --out-json cluster.json --strict
+./particle-dance check-forces tools/examples/switched-morse.yml \
+  --backend gpu --steps 20 --sample 12 --out-json morse.json --strict
+```
+
+可输入 YAML 文件或 `--preset ID`。用 `--start-from` 载入轨迹，`--start-frame` 指定从零开始的帧号或 `last`。引擎会重新计算受力。默认按原始 ID 排序后等间隔选八个粒子，也可用 `--ids 2,4` 指定粒子。JSON 输出路径须为新文件。
+
+参考计算使用当前参数，按最小镜像直接枚举粒子对，并以两种步长对双精度势能求差分。外层步长 `--displacement` 默认为 0.0001。允许误差为 `--atol` 加 `--rtol` 乘以参考值的绝对值，两个默认值分别为 0.0001 和 0.0005。粒子数不超过 1024 时还核对总势能，并通过仿真盒应变核对维里和压强张量。更大的体系可加 `--bulk` 启用这些耗时检查。稳定的差异记为 `Mismatch`，导数不确定或受力全部过小记为 `Inconclusive`。开启 `--strict` 后，两种情况都会先保存报告，再返回非零退出码。
+
+如有差异，先排查限力、粒子过近、突然截断和远邻漏算。参考计算不采用限力或引擎网格。检查前应移除磁场和涡旋。单帧通过只能说明该帧所检项目在容差内，物理参数和长期行为需要另行验证。
+
+在第二条命令中加入 `--monitor-every 5 --reject-caps`，可在第 0、5、10、15、20 步检查全体粒子。接近限力或限速时，保存报告后返回失败。查看 `monitor.summary` 中首次触及阈值的步数、每粒子能量和动量变化峰值。也可用 `--max-energy-change-per-particle` 限定能量变化。控温或外场可能改变总能量。采样间的瞬态可能漏掉，差分核对只在末帧执行。
+
+可在 `tools/examples/finite-range/` 中打开[有限作用范围示例](../tools/examples/finite-range/README.md)。原来的同名预设仍可用于复现。随机初始化设置 `simulation.initialCoreScale: 1.0` 时，中心间距至少为一个核心直径，检查包含周期边界另一侧。直径取该粒子对的 LJ、WCA、Mie 势中最大的正 σ，缺省时取两粒子的配置半径之和。单粒子尝试 2048 次后仍放不下会报错。该选项与 `initialCell` 和 `initialLattice` 互斥，只改变初始分布，不限制后续运动。
+
+[原理说明](THEORY.md)介绍了可选设置。`tersoff_conservative` 计入配位变化对受力的影响。`switchOn` 和 `switchOff` 让径向势平滑归零。`simulation.compensatedDrift: true` 保留小于坐标分辨率的位移。需要保留舍入余量时请使用检查点。
+
+模拟磁场运动时，可用 `simulation.magneticRotation: true` 启用中点旋转积分。原有磁场约定会将零电荷视为单位有效电荷，请只给目标物种指定磁场。运行下面的例子，检查动能是否保持在 0.5 附近。将步长减半还可以核对相位。
+
+```sh
+./particle-dance run tools/examples/cyclotron.yml \
+  --start-from tools/examples/cyclotron.xyz \
+  --steps 10000 --backend gpu --out-csv orbit.csv
+```
+
 ### `bench` 吞吐性能测试
 
 `--backend gpu|cpu` 默认为 GPU。`--counts N1,N2,...` 默认为 `1000,10000,50000,100000`。`--steps` 默认 `300`。`--seed` 默认 `42`。`--preset ID` 默认 `10_benchmark_100k`。盒子尺寸随粒子数缩放以大致保持密度，但受最小盒子尺寸约束。计时前先预热，输出总毫秒数、每步毫秒数和每秒百万粒子步。GPU 计时会等待计算完成。小系统也会计入任务派发开销。
 
 ```sh
 ./particle-dance bench --backend cpu --counts 64,128 --steps 10
+./particle-dance bench --config tools/examples/switched-morse.yml \
+  --backend gpu --warmup 20 --steps 500 --repeats 5 --out-json timing.json
 ```
+
+`--config FILE` 保留输入文件的粒子数、盒子和初始化方式，不能与 `--preset` 或 `--counts` 同用。每次重复都恢复同一份预热状态，结束后比较最终状态摘要。结果不一致会中止测试。表格给出中位数，新建的 JSON 会记录每次计时、种子、设备以及输入和状态的摘要。初始化、恢复检查点和计算摘要不计入运行时间。
 
 ### `render [CONFIG_YML]` 离屏图片
 

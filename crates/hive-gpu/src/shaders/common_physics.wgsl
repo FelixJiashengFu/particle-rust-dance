@@ -31,11 +31,3 @@ fn rand_normal2(s0: u32, s1: u32) -> vec2<f32> {
     let ang = 6.28318530718 * u2;
     return vec2<f32>(r * cos(ang), r * sin(ang));
 }
-
-fn wrap_i32(v: i32, n: i32) -> i32 {
-    let nu = u32(n);
-    if (v < 0) {
-        return n - 1 - i32(u32(-(v + 1)) % nu);
-    }
-    return i32(u32(v) % nu);
-}

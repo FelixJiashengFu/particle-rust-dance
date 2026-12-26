@@ -69,8 +69,15 @@ def inline(node, tag, header=False):
         elif kind in ("strong", "em"):
             pieces.append(f"#{'emph' if kind == 'em' else 'strong'}[{inline(item, tag, header)}]")
         elif kind == "link":
-            target = href(item.attrs["href"], tag)
-            pieces.append(f"#ext({string(target)},[{inline(item, tag, header)}])")
+            source = item.attrs["href"]
+            target = href(source, tag)
+            label = inline(item, tag, header)
+            if "-dev." in tag and not urlsplit(source).scheme:
+                # A local build has no public tag. Point at the packaged file.
+                rel = local_path(source).relative_to(ROOT).as_posix()
+                pieces.append(label + text(f" ({rel})"))
+            else:
+                pieces.append(f"#ext({string(target)},[{label}])")
         elif kind in ("softbreak", "hardbreak"):
             pieces.append(" " if kind == "softbreak" else "#linebreak()")
         else:

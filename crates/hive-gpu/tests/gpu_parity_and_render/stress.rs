@@ -67,6 +67,63 @@ fn gpu_tensor_matches_the_cpu_for_every_kind_of_force() {
 }
 
 #[test]
+fn smooth_switches_match_forces_energy_and_pressure_on_both_backends() {
+    let terms = [
+        ("morse", "De: 1, a: 2, re: 1"),
+        ("lennardJones", "sigma: 1, epsilon: 1"),
+        ("yukawa", "strength: 1.5, kappa: 0.5"),
+        ("gaussian", "A: 1, sigma: 0.5, r0: 1"),
+        ("harmonic", "k: 2, r0: 1"),
+        ("mie", "sigma: 1, epsilon: 1, n: 8, m: 4"),
+        ("buckingham", "A: 160, B: 4, C: 0.25, r_min: 0.5"),
+    ];
+    let mut gpu = GpuSimulation::new_headless(&config("", true), 11).unwrap();
+    for (kind, params) in terms {
+        // Preserve the A-B WCA term independently of the new profile.
+        let rules=format!("interactions:\n  wca:\n    A-B: {{ sigma: 1.05, epsilon: 0.02 }}\n  {kind}:\n    A-B: {{ {params}, switchOn: 1, switchOff: 2.4 }}\n");
+        let cfg = config(&rules, true);
+        hive_core::ensure_valid_config(&cfg).unwrap();
+        gpu.reload_config(&cfg, 11).unwrap();
+        let mut cpu = CpuSimulation::new(&cfg, 11);
+        for steps in [0, 3] {
+            gpu.step(steps);
+            cpu.step(steps);
+            let (actual, stats) = gpu.readback_snapshot_with_stats().unwrap();
+            let expected = cpu.snapshot();
+            let mut positions = vec![0; expected.len()];
+            for (i, &id) in expected.orig_ids.iter().enumerate() {
+                positions[id as usize] = i;
+            }
+            for (i, &id) in actual.orig_ids.iter().enumerate() {
+                let j = positions[id as usize];
+                for (f, g) in actual.forces[i].iter().zip(expected.forces[j]) {
+                    assert!(
+                        (f - g).abs() < 2e-4 * g.abs().max(1.0),
+                        "{kind} atom {id}: {f} vs {g}"
+                    );
+                }
+                assert!(
+                    (actual.potential_energies[i] - expected.potential_energies[j]).abs() < 5e-5,
+                    "{kind}"
+                );
+            }
+            let cpu_stats = cpu.stats();
+            assert!(
+                (stats.sum_virial - cpu_stats.sum_virial).abs()
+                    < 2e-4 * cpu_stats.sum_virial.abs().max(10.0),
+                "{kind}"
+            );
+            assert_close(
+                &gpu.pressure_tensor().unwrap(),
+                &cpu.pressure_tensor(),
+                2e-4,
+                kind,
+            );
+        }
+    }
+}
+
+#[test]
 fn recorded_series_equals_single_samples_and_leaves_the_run_unchanged() {
     for (name, forces) in [FORCES[1], FORCES[3]] {
         let cfg = config(forces, true);
@@ -105,7 +162,7 @@ fn recorded_series_equals_single_samples_and_leaves_the_run_unchanged() {
 }
 
 #[test]
-fn a_crowded_bond_list_is_an_error_instead_of_a_wrong_tensor() {
+fn crowded_bond_lists_include_cached_and_uncached_arms_in_the_tensor_and_series() {
     let mut cfg = config(FORCES[3].1, true);
     for edge in [
         &mut cfg.simulation.size.width,
@@ -114,7 +171,34 @@ fn a_crowded_bond_list_is_an_error_instead_of_a_wrong_tensor() {
     ] {
         *edge = 5.0;
     }
+    // At this spacing, even the |r| <= 2 lattice shells contain 32 bonds.
+    // The next two shells must also contribute, including pairs of two uncached arms.
     let mut gpu = GpuSimulation::new_headless(&cfg, 1).expect("GPU");
-    let error = gpu.pressure_tensor().expect_err("too many neighbors");
-    assert!(format!("{error:#}").contains("CPU backend"), "{error:#}");
+    let mut cpu = CpuSimulation::new(&cfg, 1);
+    let frame = cpu.snapshot();
+    let neighbors = frame.positions[1..]
+        .iter()
+        .filter(|&&p| {
+            frame
+                .min_image_delta(p, frame.positions[0])
+                .iter()
+                .map(|x| x * x)
+                .sum::<f32>()
+                < 1.8 * 1.8
+        })
+        .count();
+    assert!(neighbors > 34, "the test needs a pair of uncached arms");
+    assert_close(
+        &gpu.pressure_tensor().unwrap(),
+        &cpu.pressure_tensor(),
+        3e-5,
+        "crowded",
+    );
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    gpu.step_recording_stress(4, 2, &mut a).unwrap();
+    cpu.step_recording_stress(4, 2, &mut b);
+    assert_eq!(a.len(), 2);
+    for (p, q) in a.iter().zip(b) {
+        assert_close(p, &q, 5e-5, "moving dense sample");
+    }
 }

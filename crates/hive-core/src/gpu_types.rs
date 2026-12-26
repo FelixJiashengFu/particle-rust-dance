@@ -2,8 +2,8 @@ use bytemuck::{Pod, Zeroable};
 
 pub use crate::gpu_flags::{
     INDIV_ELECTRIC, INDIV_GRAVITY, INDIV_HARMONIC_TRAP, INDIV_MAGNETIC, INDIV_VORTEX,
-    PAIR_BUCKINGHAM, PAIR_GAUSSIAN, PAIR_HARMONIC, PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE,
-    PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
+    PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_GAUSSIAN, PAIR_HARMONIC, PAIR_LENNARD_JONES, PAIR_MIE,
+    PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
 };
 
 /// 64-byte primary particle state shared between CPU and WGSL compute/render shaders.
@@ -14,9 +14,11 @@ pub struct ParticleGpu {
     pub pos_radius: [f32; 4],
     /// `[vx, vy, vz, inv_mass]`
     pub vel_inv_mass: [f32; 4],
-    /// `[fx, fy, fz, potential_energy]`
+    /// `[fx, fy, fz, potential_energy]`. With magnetic rotation this stores
+    /// only the kick. Use `reported_force` for the instantaneous total.
     pub force_pot: [f32; 4],
-    /// `[type_id, orig_id, cluster_id (u32::MAX = unassigned), flags]`
+    /// `[type_id, orig_id, cluster_id (u32::MAX = unassigned), dU/dz as f32 bits]`.
+    /// The fourth lane is used only for conservative coordination forces.
     pub meta: [u32; 4],
 }
 
@@ -47,6 +49,19 @@ pub struct AuxParticleGpu {
     pub unwrapped_local: [f32; 4],
 }
 
+impl AuxParticleGpu {
+    /// In compensated mode the usual N records are followed by N pairs of
+    /// residuals (wrapped then unwrapped). Keeping this prefix unchanged lets
+    /// snapshots, renderers and analysis read the same layout in both modes.
+    pub const fn records_per_particle(compensated: bool) -> usize {
+        if compensated {
+            3
+        } else {
+            1
+        }
+    }
+}
+
 /// 144-byte per-species properties and individual force parameters (all 16-byte aligned).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
@@ -62,7 +77,7 @@ pub struct SpeciesGpu {
     pub gravity_vec: [f32; 4],
     /// `[ex, ey, ez, 0.0]`
     pub electric_vec: [f32; 4],
-    /// `[bx, by, bz, 0.0]`
+    /// `[bx, by, bz, effective_charge_if_using_magnetic_rotation_else_zero]`
     pub magnetic_vec: [f32; 4],
     /// `[cx, cy, cz, vortex_strength]`
     pub vortex_params: [f32; 4],
@@ -74,7 +89,7 @@ pub struct SpeciesGpu {
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
 pub struct PairInteractionGpu {
-    /// `[flags, bond_style (0=Solid,1=Dashed,2=Glow), has_bond (0/1), 0]`
+    /// `[flags, bond_style (0=Solid,1=Dashed,2=Glow), has_bond (0/1), switched_term_mask]`
     pub meta: [u32; 4],
     /// `[lj_sigma, lj_epsilon, wca_sigma, wca_epsilon]`
     pub lj_wca: [f32; 4],
@@ -98,9 +113,9 @@ pub struct PairInteractionGpu {
     pub sw_two: [f32; 4],
     /// `[sw_big_b, sw_p, sw_q, sw_lambda]`
     pub sw_three: [f32; 4],
-    /// `[sw_gamma, sw_cos_theta0, 0.0, 0.0]`
+    /// `[sw_gamma, sw_cos_theta0, switch_on, switch_off]`
     pub sw_angle: [f32; 4],
-    /// `[bond_cutoff, bond_radius, 0.0, 0.0]`
+    /// `[bond_cutoff, bond_radius, coordination_cutoff_r, coordination_cutoff_d]`
     pub bond_params: [f32; 4],
     /// `[r, g, b, a]`
     pub bond_color: [f32; 4],
@@ -144,7 +159,7 @@ pub struct SimUniformsGpu {
     pub counts: [u32; 4],
     /// `[integrator_mode (0=Verlet,1=Langevin,2=Minimize), thermostat_mode (0=None,1=Berendsen,2=Langevin,3=NoseHoover), step_index, step_rng_key]`
     pub modes: [u32; 4],
-    /// `[brush_mode (0=Off,1=Attract,2=Repel,3=Vortex,4=Heat,5=Freeze), sw_enabled (0/1), local_count_needed (0/1), reaction_count]`
+    /// `[brush_mode, sw_enabled, coordination (0/1/2) | 4 if compensated | 8 for magnetic rotation, reaction_count]`
     pub flags: [u32; 4],
     /// `[width, height, depth (0 in 2D), min_cell_size]` (shaders derive per-axis cell widths as `box_size.xyz / grid_cells.xyz`)
     pub box_size: [f32; 4],

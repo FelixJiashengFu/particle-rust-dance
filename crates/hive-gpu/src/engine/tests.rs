@@ -325,6 +325,80 @@ fn forces_dirty_coalesces_burst_spawns_and_survives_grid_refresh() {
 }
 
 #[test]
+fn invalid_scan_never_produces_a_completed_step_or_checkpoint() {
+    let Ok(mut sim) = super::GpuSimulation::new_headless(&sample_config(), 7) else {
+        eprintln!("Skipping prefix sum failure test: no wgpu adapter available");
+        return;
+    };
+    sim.buffers.prefix_sum_dispatch.num_l2 = u32::MAX;
+    let before = sim.step_count();
+    sim.step(3);
+    assert_eq!(sim.step_count(), before);
+    assert!(sim.fault().unwrap().contains("prefix sum failed"));
+    assert!(sim.readback_stats().is_err());
+    assert!(sim.readback_snapshot().is_err());
+    assert!(sim.engine_state().is_err());
+}
+
+#[test]
+fn specialized_force_dispatch_follows_the_live_table_across_reloads() {
+    let initial = sample_config();
+    let Ok(mut sim) = super::GpuSimulation::new_headless(&initial, 7) else {
+        eprintln!("Skipping force pipeline comparison: no wgpu adapter available");
+        return;
+    };
+    let input = include_str!("../../../../tools/examples/switched-morse.yml");
+    let plain = input.replace(", switchOn: 1.9, switchOff: 2.5", "");
+    let mixture = plain.replace(
+        "interactions:",
+        "  B: { mass: 2, radius: 0.45, distribution: 1 }\ninteractions:",
+    );
+    let uniform = format!(
+        "{mixture}\n    A-B: {{ De: 0.6, a: 2, re: 1.3 }}\n    B-B: {{ De: 1.4, a: 3, re: 1.2 }}"
+    );
+    for (yaml, specialized) in [
+        (plain.as_str(), true),
+        (input, false),
+        (&uniform, true),
+        (&mixture, true),
+        (&format!("{mixture}\n  wca:\n    A-B: {{ sigma: 1.25, epsilon: 0.2 }}"), true),
+        (&format!("{mixture}\n  wca:\n    A-B: {{ sigma: 1.25, epsilon: 0.2 }}\n  harmonic:\n    B-B: {{ k: 0.2, r0: 1.0 }}"), false),
+        (&plain.replace("De: 1.0", "De: 2.5"), true),
+    ] {
+        let cfg = parse_yaml_config(yaml).unwrap();
+        sim.reload_config(&cfg, 42).unwrap();
+        let general = &sim.pipelines.compute_forces_and_step;
+        assert_eq!(
+            sim.pipelines.force_variants.pipeline(general) != general,
+            specialized
+        );
+        let start = sim.engine_state().unwrap();
+        sim.step(3);
+        let fast = sim.readback_snapshot().unwrap();
+        sim.restore_engine_state(&start).unwrap();
+        sim.pipelines.force_variants.select(&sim.device, &[], Default::default());
+        sim.step(3);
+        let reference = sim.readback_snapshot().unwrap();
+        assert_eq!(fast.orig_ids, reference.orig_ids);
+        for (a, b) in fast
+            .forces
+            .iter()
+            .flatten()
+            .zip(reference.forces.iter().flatten())
+        {
+            assert!((a - b).abs() < 2e-4, "force {a} vs {b}");
+        }
+        for (a, b) in fast
+            .potential_energies
+            .iter()
+            .zip(reference.potential_energies)
+        {
+            assert!((a - b).abs() < 2e-5, "energy {a} vs {b}");
+        }
+    }
+}
+
+#[test]
 fn a_long_run_waits_for_its_older_batches() {
     let mut cfg = sample_config();
     cfg.simulation.count = 20_000;

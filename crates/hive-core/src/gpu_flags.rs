@@ -13,6 +13,8 @@ pub const PAIR_HARMONIC: u32 = 1 << 6;
 pub const PAIR_MIE: u32 = 1 << 7;
 pub const PAIR_GAUSSIAN: u32 = 1 << 8;
 pub const PAIR_STILLINGER_WEBER: u32 = 1 << 9;
+/// Include the response of both atoms' bond energies to their coordination.
+pub const PAIR_COORDINATION: u32 = 1 << 10;
 
 // Bitflags for `SpeciesGpu::convert_meta[1]`
 pub const INDIV_GRAVITY: u32 = 1 << 0;
@@ -32,6 +34,7 @@ pub const PAIR_FLAG_TABLE: &[(&str, u32)] = &[
     ("PAIR_MIE", PAIR_MIE),
     ("PAIR_GAUSSIAN", PAIR_GAUSSIAN),
     ("PAIR_STILLINGER_WEBER", PAIR_STILLINGER_WEBER),
+    ("PAIR_COORDINATION", PAIR_COORDINATION),
 ];
 
 pub const INDIV_FLAG_TABLE: &[(&str, u32)] = &[

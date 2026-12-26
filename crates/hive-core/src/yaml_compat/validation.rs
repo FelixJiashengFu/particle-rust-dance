@@ -447,17 +447,10 @@ fn validate_pairwise_rules(
                 });
             }
         }
+        let [a, b] = &rule.pair;
+        let name = rule.kind.canonical_name();
         for (k, &v) in &rule.params {
-            check_finite(
-                msgs,
-                &format!(
-                    "interactions.{}.{}-{}.{k}",
-                    rule.kind.canonical_name(),
-                    rule.pair[0],
-                    rule.pair[1]
-                ),
-                v,
-            );
+            check_finite(msgs, &format!("interactions.{name}.{a}-{b}.{k}"), v);
         }
         if rule.kind == ForceKind::LennardJones {
             validate_shifted_lj_rule(cfg, rule, &mut lj_pairs, msgs);
@@ -671,13 +664,19 @@ pub fn validate_config(cfg: &SimulationConfig) -> Vec<ValidationMessage> {
     let fin = validate_simulation_scalars(cfg, &mut msgs);
     validate_particles(cfg, &names, &mut msgs);
     validate_pairwise_rules(cfg, &names, &mut msgs);
+    if let Err(error) = cfg.pair_ranges() {
+        msgs.push(ValidationMessage {
+            level: ValidationLevel::Error,
+            message: error.to_string(),
+        });
+    }
     validate_three_body_rules(cfg, &names, &mut msgs);
     validate_individual_rules(cfg, &names, &mut msgs);
+    super::magnetic::validate(cfg, &mut msgs);
     validate_annealing_and_reactions(cfg, &names, &mut msgs);
     validate_bonds_and_live_params(cfg, &mut msgs);
     validate_grid_capacity(cfg, fin, &mut msgs);
     super::barostat_validation::validate_barostat(cfg, &mut msgs);
-
     msgs
 }
 

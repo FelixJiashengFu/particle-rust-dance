@@ -30,7 +30,7 @@ struct SavedParticles {
 }
 
 impl SavedParticles {
-    fn new(device: &wgpu::Device, capacity: usize) -> Self {
+    fn new(device: &wgpu::Device, capacity: usize, compensated: bool) -> Self {
         let buffer = |label, stride: usize| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -42,7 +42,11 @@ impl SavedParticles {
         Self {
             capacity,
             particles: buffer("saved_particles", std::mem::size_of::<ParticleGpu>()),
-            aux: buffer("saved_aux", std::mem::size_of::<AuxParticleGpu>()),
+            aux: buffer(
+                "saved_aux",
+                std::mem::size_of::<AuxParticleGpu>()
+                    * AuxParticleGpu::records_per_particle(compensated),
+            ),
             virial: buffer("saved_virial", std::mem::size_of::<f32>()),
         }
     }
@@ -156,9 +160,13 @@ impl GpuSimulation {
             .volume_moves
             .saved
             .as_ref()
-            .is_none_or(|saved| saved.capacity != capacity)
+            .is_none_or(|saved| saved.capacity != capacity || saved.aux.size() < plan.a_bytes)
         {
-            self.volume_moves.saved = Some(SavedParticles::new(&self.device, capacity));
+            self.volume_moves.saved = Some(SavedParticles::new(
+                &self.device,
+                capacity,
+                self.effective_config.simulation.compensated_drift,
+            ));
         }
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if let Some(saved) = &self.volume_moves.saved {
@@ -172,7 +180,7 @@ impl GpuSimulation {
                 timestamp_writes: None,
             });
             cpass.set_pipeline(&self.pipelines.barostat_rescale);
-            cpass.set_bind_group(0, &self.buffers.bg_reduce, &[0]);
+            cpass.set_bind_group(0, &self.buffers.bg_verlet, &[0]);
             cpass.dispatch_workgroups(plan.part_wg, 1, 1);
         }
         self.encode_spatial_hash(&mut encoder, 0);

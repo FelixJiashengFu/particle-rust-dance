@@ -85,7 +85,7 @@ fn refuse_overwriting(start: &Path, output: Option<&Path>) -> Result<()> {
 
 /// Reads one frame and adapts `cfg` to it. The particles, the box and the step come from the
 /// frame. Interactions, masses and all run settings stay as configured.
-fn load_start_frame(
+pub(super) fn load_start_frame(
     path: &Path,
     selector: FrameSelector,
     cfg: &mut SimulationConfig,
@@ -171,6 +171,7 @@ fn adopt_geometry(
     s.count = u32::try_from(snapshot.len()).context("too many particles in the start frame")?;
     s.initial_cell = None;
     s.initial_lattice = false;
+    s.initial_core_scale = None;
     if has_box {
         let [width, height, depth] = snapshot.box_size;
         s.size.width = width;

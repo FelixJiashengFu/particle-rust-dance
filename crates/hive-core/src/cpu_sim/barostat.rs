@@ -84,6 +84,12 @@ impl CpuSimulation {
 
     /// Scales positions and the box by `factor`, velocities by its inverse, and refreshes forces.
     fn rescale(&mut self, factor: f32, size: BoxSize) {
+        // The unwrapped trajectory measures drift and excludes the change in volume.
+        for errors in self.aux[self.particles.len()..].as_chunks_mut::<2>().0 {
+            for value in &mut errors[0].unwrapped_local[..3] {
+                *value *= factor;
+            }
+        }
         let edges = [size.width, size.height, size.depth];
         let axes = if self.effective_config.simulation.three_dimensions {
             3

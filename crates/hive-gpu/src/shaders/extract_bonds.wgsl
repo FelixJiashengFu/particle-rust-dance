@@ -60,7 +60,7 @@ fn extract_bonds(@builtin(global_invocation_id) gid: vec3<u32>) {
         max(uniforms.grid_cells.y, 1u),
         max(uniforms.grid_cells.z, 1u),
     );
-    let max_bonds = visual.select_meta.z;
+    let max_bonds = min(visual.select_meta.z, arrayLength(&bond_instances));
     let rad_scale = max(visual.range_params.w, 0.1);
 
     let pos_i = pi.pos_radius.xyz;
@@ -137,7 +137,7 @@ fn extract_bonds(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(1, 1, 1)
 fn clamp_bond_indirect() {
-    let max_bonds = visual.select_meta.z;
+    let max_bonds = min(visual.select_meta.z, arrayLength(&bond_instances));
     let cnt = atomicLoad(&bond_indirect.instance_count);
     if (cnt > max_bonds) {
         atomicStore(&bond_indirect.instance_count, max_bonds);

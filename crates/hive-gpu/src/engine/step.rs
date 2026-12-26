@@ -1,4 +1,4 @@
-use hive_core::{AuxParticleGpu, IntegratorMode, ParticleGpu, SimUniformsGpu, ThermostatMode};
+use hive_core::{IntegratorMode, ParticleGpu, SimUniformsGpu, ThermostatMode};
 
 use crate::compute::BATCH_UNIFORM_SLOTS;
 
@@ -104,7 +104,7 @@ impl GpuSimulation {
         StepPlan {
             part_wg: self.particle_count.div_ceil(64).max(1),
             p_bytes: (self.particle_count as u64) * (std::mem::size_of::<ParticleGpu>() as u64),
-            a_bytes: (self.particle_count as u64) * (std::mem::size_of::<AuxParticleGpu>() as u64),
+            a_bytes: self.aux_bytes(),
             need_local: self.effective_config.requires_local_count(),
             sw_enabled: self.effective_config.has_stillinger_weber(),
             need_thermostat,
@@ -206,6 +206,16 @@ impl GpuSimulation {
             0,
             plan.p_bytes,
         );
+        if plan.need_local && self.effective_config.has_conservative_tersoff() {
+            // Species changes leave z unchanged but invalidate dE/dz.
+            let mut response = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("refresh_product_coordination"),
+                timestamp_writes: None,
+            });
+            response.set_pipeline(&self.pipelines.local_count);
+            response.set_bind_group(0, &self.buffers.bg_local_count, &[dyn_off]);
+            response.dispatch_workgroups_indirect(&self.buffers.reaction_claims, 0);
+        }
         if plan.sw_enabled {
             self.encode_sw_three_body_indirect(encoder, dyn_off);
         }
@@ -248,7 +258,12 @@ impl GpuSimulation {
                 label: Some("verlet_half"),
                 timestamp_writes: None,
             });
-            cpass.set_pipeline(&self.pipelines.verlet_half);
+            let s = &self.effective_config.simulation;
+            cpass.set_pipeline(if s.compensated_drift || s.magnetic_rotation {
+                &self.pipelines.extended_drift
+            } else {
+                &self.pipelines.verlet_half
+            });
             cpass.set_bind_group(0, &self.buffers.bg_verlet, &[dyn_off]);
             cpass.dispatch_workgroups(plan.part_wg, 1, 1);
         }
@@ -276,7 +291,11 @@ impl GpuSimulation {
                 label: Some("forces_and_step"),
                 timestamp_writes: None,
             });
-            cpass.set_pipeline(&self.pipelines.compute_forces_and_step);
+            cpass.set_pipeline(
+                self.pipelines
+                    .force_variants
+                    .pipeline(&self.pipelines.compute_forces_and_step),
+            );
             cpass.set_bind_group(0, &self.buffers.bg_forces, &[dyn_off]);
             cpass.dispatch_workgroups(plan.part_wg, 1, 1);
         }
@@ -371,6 +390,7 @@ impl GpuSimulation {
                 }
             }
 
+            self.health.ensure_sound()?;
             let last_off = ((chunk - 1) as u64) * stride;
             encoder.copy_buffer_to_buffer(
                 &self.buffers.uniform_ring,

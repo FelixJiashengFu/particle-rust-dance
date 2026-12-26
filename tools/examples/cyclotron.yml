@@ -1,0 +1,21 @@
+# Use with --start-from tools/examples/cyclotron.xyz. Reduced units.
+# A unit mass at speed 1 should orbit (16,15.5) at radius 0.5.
+name: Uniform magnetic field
+simulation:
+  count: 1
+  minGridSize: 8
+  dT: 0.01
+  maxVelocity: 200
+  maxForce: 100000
+  threeDimensions: true
+  boundary: periodic
+  integrator: velocityVerlet
+  thermostat: none
+  magneticRotation: true
+  compensatedDrift: true
+  size: { width: 32, height: 32, depth: 32 }
+particles:
+  ion: { mass: 1.0, radius: 0.2, charge: 1.0 }
+interactions:
+  magnetic_field:
+    ion: { bx: 0, by: 0, bz: 2 }

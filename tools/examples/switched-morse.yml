@@ -1,0 +1,20 @@
+# Uniformly bounded Morse interaction in reduced units, for numerical checks.
+name: Switched Morse fluid
+simulation:
+  count: 216
+  size: { width: 8, height: 8, depth: 8 }
+  threeDimensions: true
+  boundary: periodic
+  initialLattice: true
+  minGridSize: 2.5
+  dT: 0.002
+  integrator: velocityVerlet
+  thermostat: none
+  maxVelocity: 200
+  maxForce: 100000
+  initTemperature: 0.6
+particles:
+  A: { mass: 1, radius: 0.45, distribution: 1 }
+interactions:
+  morse:
+    A-A: { De: 1.0, a: 4.0, re: 1.1, switchOn: 1.9, switchOff: 2.5 }

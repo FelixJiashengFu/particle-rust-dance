@@ -1,5 +1,5 @@
 use anyhow::Context;
-use hive_core::{AuxParticleGpu, GpuStatsOut, ParticleGpu, ParticleSnapshot};
+use hive_core::{GpuStatsOut, ParticleGpu, ParticleSnapshot};
 
 use crate::readback::{
     build_particle_snapshot, map_buffer_read_sync, InspectReadbackRequest, InspectedParticle,
@@ -112,7 +112,7 @@ impl GpuSimulation {
             return;
         }
         let p_bytes = (self.particle_count as u64) * (std::mem::size_of::<ParticleGpu>() as u64);
-        let a_bytes = (self.particle_count as u64) * (std::mem::size_of::<AuxParticleGpu>() as u64);
+        let a_bytes = self.aux_bytes();
         self.encode_spatial_hash(encoder, 0);
         encoder.copy_buffer_to_buffer(
             &self.buffers.particles_b,
@@ -128,7 +128,7 @@ impl GpuSimulation {
     pub(super) fn encode_local_count_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
         let part_wg = self.particle_count.div_ceil(64).max(1);
         let p_bytes = (self.particle_count as u64) * (std::mem::size_of::<ParticleGpu>() as u64);
-        let a_bytes = (self.particle_count as u64) * (std::mem::size_of::<AuxParticleGpu>() as u64);
+        let a_bytes = self.aux_bytes();
         encoder.copy_buffer_to_buffer(
             &self.buffers.particles_a,
             0,
@@ -145,6 +145,16 @@ impl GpuSimulation {
         cpass.set_bind_group(0, &self.buffers.bg_local_count, &[0]);
         cpass.dispatch_workgroups(part_wg, 1, 1);
         drop(cpass);
+        if self.effective_config.has_conservative_tersoff() {
+            // Pressure queries on an uploaded frame can precede force evaluation.
+            encoder.copy_buffer_to_buffer(
+                &self.buffers.particles_b,
+                0,
+                &self.buffers.particles_a,
+                0,
+                p_bytes,
+            );
+        }
         encoder.copy_buffer_to_buffer(&self.buffers.aux_b, 0, &self.buffers.aux_a, 0, a_bytes);
         self.local_count_fresh = true;
     }
@@ -326,7 +336,16 @@ impl GpuSimulation {
     /// Advances pending single-particle mappings non-blockingly (`PollType::Poll`) and returns
     /// the newest completed particle matching the current `buffer_generation`.
     pub fn poll_particle_readback(&mut self) -> Option<InspectedParticle> {
-        self.inspect_ring.poll(&self.device, self.buffer_generation)
+        let mut record = self
+            .inspect_ring
+            .poll(&self.device, self.buffer_generation)?;
+        if self.effective_config.simulation.magnetic_rotation {
+            let observed = record
+                .particle
+                .reported_force(&self.effective_config.to_gpu_species());
+            record.particle.force_pot[..3].copy_from_slice(&observed);
+        }
+        Some(record)
     }
 
     /// Returns true if a targeted single-particle readback is currently in-flight.

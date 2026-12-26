@@ -32,25 +32,35 @@ fn eval_morse(r: f32, de: f32, a: f32, re: f32) -> vec2<f32> {
     return vec2<f32>(v, f);
 }
 
-fn eval_tersoff(r: f32, local_count: f32, ta: vec4<f32>, tb: vec4<f32>) -> vec2<f32> {
+fn eval_tersoff(r: f32, z_pair: vec2<f32>, conservative: bool, ta: vec4<f32>, tb: vec4<f32>) -> vec2<f32> {
     let fc_pair = tersoff_cutoff(r, tb.z, tb.w);
     let fc = fc_pair.x;
     let dfc = fc_pair.y;
     if (fc <= 0.0 && dfc == 0.0) {
         return vec2<f32>(0.0, 0.0);
     }
-    let z = max(local_count, 0.0);
-    let n_safe = max(tb.y, 1e-3);
-    let bz = max(tb.x, 0.0) * z;
-    var bz_n = 0.0;
-    if (bz > TERSOFF_BZ_MIN) {
-        bz_n = exp(clamp(n_safe * log(bz), EXP_CLAMP_MIN, EXP_CLAMP_MAX));
+    var b_ij = 1.0;
+    var decay: vec2<f32>;
+    if (conservative) {
+        let b_i = coordination_order(z_pair.x, tb.x, tb.y).x;
+        let b_j = coordination_order(z_pair.y, tb.x, tb.y).x;
+        b_ij = 0.5 * (b_i + b_j);
+        decay = vec2<f32>(coordination_decay(ta.z, r), coordination_decay(ta.w, r));
+    } else {
+        let z = max(z_pair.x, 0.0);
+        let n_safe = max(tb.y, 1e-3);
+        let bz = max(tb.x, 0.0) * z;
+        var bz_n = 0.0;
+        if (bz > TERSOFF_BZ_MIN) {
+            bz_n = exp(clamp(n_safe * log(bz), EXP_CLAMP_MIN, EXP_CLAMP_MAX));
+        }
+        b_ij = pow(1.0 + bz_n, -1.0 / (2.0 * n_safe));
+        decay = exp(clamp(-ta.zw * r, vec2<f32>(EXP_CLAMP_MIN), vec2<f32>(EXP_REPULSIVE_MAX)));
     }
-    let b_ij = pow(1.0 + bz_n, -1.0 / (2.0 * n_safe));
 
-    let vr = ta.x * exp(clamp(-ta.z * r, EXP_CLAMP_MIN, EXP_REPULSIVE_MAX));
+    let vr = ta.x * decay.x;
     let dvr = -ta.z * vr;
-    let va = -b_ij * ta.y * exp(clamp(-ta.w * r, EXP_CLAMP_MIN, EXP_REPULSIVE_MAX));
+    let va = -b_ij * ta.y * decay.y;
     let dva = -ta.w * va;
 
     let inner = vr + va;
@@ -152,10 +162,39 @@ fn eval_sw_two_body(r: f32, sw_two: vec4<f32>, sw_three: vec4<f32>) -> vec2<f32>
     return vec2<f32>(v, f);
 }
 
-fn eval_pairwise(pair_idx: u32, flags: u32, r: f32, local_count: f32, max_f_pair: f32) -> vec2<f32> {
-    if (flags == 0u) {
-        return vec2<f32>(0.0, 0.0);
+// The multiplier S and -dS/dr in the switching interval. Work from
+// the closer endpoint to avoid cancellation at switchOff.
+fn switch_profile(r: f32, on: f32, off: f32) -> vec2<f32> {
+    let width = off - on;
+    let t = clamp(min(r-on, off-r) / width, 0.0, 0.5);
+    let y = t*t*t*(10.0 + t*(6.0*t-15.0));
+    let slope = 30.0*t*t*(1.0-t)*(1.0-t) / width;
+    return vec2<f32>(select(y, 1.0-y, r-on <= off-r), slope);
+}
+
+fn switched(vf: vec2<f32>, enabled: u32, profile: vec2<f32>) -> vec2<f32> {
+    if (enabled == 0u) { return vf; }
+    return vec2<f32>(vf.x * profile.x, vf.y * profile.x + vf.x * profile.y);
+}
+
+override RADIAL_SWITCHES: bool = true;
+// #include "common/morse_core.wgsl"
+
+fn eval_pairwise(pair_idx: u32, terms: u32, r: f32, z_pair: vec2<f32>, response: f32, max_f_pair: f32) -> vec2<f32> {
+    var flags = terms;
+    var mask = 0u;
+    var profile = vec2<f32>(1.0, 0.0);
+    if (RADIAL_SWITCHES && pair_table[pair_idx].p_meta.w != 0u) {
+        let requested = pair_table[pair_idx].p_meta.w;
+        let interval = pair_table[pair_idx].sw_angle.zw;
+        if (r >= interval.y) {
+            flags &= ~requested;
+        } else if (r > interval.x) {
+            mask = requested;
+            profile = switch_profile(r, interval.x, interval.y);
+        }
     }
+    if (flags == 0u) { return vec2<f32>(0.0); }
     var total_v = 0.0;
     var total_f = 0.0;
 
@@ -168,25 +207,26 @@ fn eval_pairwise(pair_idx: u32, flags: u32, r: f32, local_count: f32, max_f_pair
                 let edge = eval_lj(rc, lj_params.x, lj_params.y);
                 vf = vec2<f32>(vf.x - edge.x + (r - rc) * edge.y, vf.y - edge.y);
             }
+            vf = switched(vf, mask & PAIR_LENNARD_JONES, profile);
             total_v += vf.x;
             total_f += clamp(vf.y, -max_f_pair, max_f_pair);
         }
     }
     if ((flags & PAIR_MORSE) != 0u) {
         let morse_params = pair_table[pair_idx].morse.xyz;
-        let vf = eval_morse(r, morse_params.x, morse_params.y, morse_params.z);
+        let vf = switched(eval_morse(r, morse_params.x, morse_params.y, morse_params.z), mask & PAIR_MORSE, profile);
         total_v += vf.x;
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);
     }
     if ((flags & PAIR_TERSOFF_SIMPLE) != 0u) {
-        let vf = eval_tersoff(r, local_count, pair_table[pair_idx].tersoff_a, pair_table[pair_idx].tersoff_b);
+        let vf = eval_tersoff(r, z_pair, (flags & PAIR_COORDINATION) != 0u, pair_table[pair_idx].tersoff_a, pair_table[pair_idx].tersoff_b);
         total_v += vf.x;
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);
     }
     if ((flags & PAIR_YUKAWA) != 0u) {
         let yukawa_params = pair_table[pair_idx].yukawa_harm.xyz;
         let v_shift = pair_table[pair_idx].harm_gauss.w;
-        let vf = eval_yukawa(r, yukawa_params.x, yukawa_params.y, yukawa_params.z, v_shift);
+        let vf = switched(eval_yukawa(r, yukawa_params.x, yukawa_params.y, yukawa_params.z, v_shift), mask & PAIR_YUKAWA, profile);
         total_v += vf.x;
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);
     }
@@ -198,27 +238,27 @@ fn eval_pairwise(pair_idx: u32, flags: u32, r: f32, local_count: f32, max_f_pair
     }
     if ((flags & PAIR_BUCKINGHAM) != 0u) {
         let buck = pair_table[pair_idx].buckingham;
-        let vf = eval_buckingham(r, buck.x, buck.y, buck.z, buck.w);
+        let vf = switched(eval_buckingham(r, buck.x, buck.y, buck.z, buck.w), mask & PAIR_BUCKINGHAM, profile);
         total_v += vf.x;
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);
     }
     if ((flags & PAIR_HARMONIC) != 0u) {
         let harm_k = pair_table[pair_idx].yukawa_harm.w;
         let harm_params = pair_table[pair_idx].harm_gauss.xy;
-        let vf = eval_harmonic(r, harm_k, harm_params.x, harm_params.y);
+        let vf = switched(eval_harmonic(r, harm_k, harm_params.x, harm_params.y), mask & PAIR_HARMONIC, profile);
         total_v += vf.x;
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);
     }
     if ((flags & PAIR_MIE) != 0u) {
         let mie_params = pair_table[pair_idx].mie_gauss;
         let mie_c = pair_table[pair_idx].gaussian.w;
-        let vf = eval_mie(r, mie_params.x, mie_params.y, mie_params.z, mie_params.w, mie_c);
+        let vf = switched(eval_mie(r, mie_params.x, mie_params.y, mie_params.z, mie_params.w, mie_c), mask & PAIR_MIE, profile);
         total_v += vf.x;
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);
     }
     if ((flags & PAIR_GAUSSIAN) != 0u) {
         let gauss_params = pair_table[pair_idx].gaussian.xyz;
-        let vf = eval_gaussian(r, gauss_params.x, gauss_params.y, gauss_params.z);
+        let vf = switched(eval_gaussian(r, gauss_params.x, gauss_params.y, gauss_params.z), mask & PAIR_GAUSSIAN, profile);
         total_v += vf.x;
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);
     }
@@ -228,5 +268,10 @@ fn eval_pairwise(pair_idx: u32, flags: u32, r: f32, local_count: f32, max_f_pair
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);
     }
 
+    if ((flags & PAIR_COORDINATION) != 0u) {
+        let cut = pair_table[pair_idx].bond_params.zw;
+        let dw = tersoff_cutoff(r, cut.x, cut.y).y;
+        total_f += clamp(-response * dw, -max_f_pair, max_f_pair);
+    }
     return vec2<f32>(total_v, total_f);
 }

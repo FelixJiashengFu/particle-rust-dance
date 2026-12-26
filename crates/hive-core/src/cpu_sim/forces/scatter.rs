@@ -195,7 +195,7 @@ fn add_parts(
     let mut left = || add_parts(p_left, &mut left[..count], block_len, params);
     let mut right = || add_parts(p_right, &mut right[..count], block_len, params);
     // Small systems finish sooner without waking another thread.
-    if mid >= 256 {
+    if mid >= 1024 {
         rayon::join(left, right);
     } else {
         left();

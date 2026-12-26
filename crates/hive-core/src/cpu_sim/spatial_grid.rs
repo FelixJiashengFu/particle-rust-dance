@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::ops::ControlFlow;
 
 use glam::Vec3;
@@ -6,6 +7,7 @@ use rayon::prelude::*;
 use crate::config::{BoundaryMode, SimulationConfig, MAX_GRID_CELLS};
 use crate::gpu_types::{AuxParticleGpu, ParticleGpu};
 
+mod neighbors;
 mod radix;
 use radix::{
     build_cell_bounds_parallel, prefix_sum_radix_hist, scatter_radix_pass, RADIX_BITS,
@@ -14,7 +16,7 @@ use radix::{
 
 /// Minimum particle count to enable parallel spatial grid hashing, counting, and scatter.
 /// Below this threshold, serial counting sort avoids thread synchronization overhead.
-const PARALLEL_GRID_THRESHOLD: usize = 2048;
+const PARALLEL_GRID_THRESHOLD: usize = 16_384;
 
 /// Upper bound on histogram chunks so `radix_hist` stays capped at 64 KiB (`32 * 512 * 4` bytes)
 /// and force chunk scratch stays bounded.
@@ -89,12 +91,27 @@ pub(super) fn min_image_vec(
     inv_box: [f32; 3],
     is_3d: bool,
     is_pbc: bool,
+    compensated: bool,
 ) -> Vec3 {
     let mut d = a - b;
     if !is_3d {
         d.z = 0.0;
     }
     if is_pbc {
+        if compensated {
+            // Across a face, translate the coordinate nearest the high
+            // edge first. Forming a-b before subtracting L loses low bits
+            // from the smaller coordinate in a large periodic cell.
+            let component = |k: usize| {
+                let shift = (d[k] * inv_box[k]).round() * box_arr[k];
+                (a[k] - shift.max(0.0)) - (b[k] + shift.min(0.0))
+            };
+            return Vec3::new(
+                component(0),
+                component(1),
+                if is_3d { component(2) } else { 0.0 },
+            );
+        }
         d.x -= (d.x * inv_box[0]).round() * box_arr[0];
         d.y -= (d.y * inv_box[1]).round() * box_arr[1];
         if is_3d {
@@ -102,40 +119,6 @@ pub(super) fn min_image_vec(
         }
     }
     d
-}
-
-/// Precomputes the 1 to 3 valid strided neighbor cell offsets along a single axis
-/// without integer division, preserving exact `-1, 0, +1` (or `0`, `0, +1` for small PBC) order.
-#[inline]
-fn axis_neighbor_cells(coord: i32, nc: i32, stride: usize, is_pbc: bool) -> ([usize; 3], usize) {
-    if is_pbc {
-        if nc == 1 {
-            ([0, 0, 0], 1)
-        } else if nc == 2 {
-            let n0 = coord as usize * stride;
-            let n1 = (if coord + 1 == nc { 0 } else { coord + 1 }) as usize * stride;
-            ([n0, n1, 0], 2)
-        } else {
-            let nm = (if coord == 0 { nc - 1 } else { coord - 1 }) as usize * stride;
-            let n0 = coord as usize * stride;
-            let np = (if coord + 1 == nc { 0 } else { coord + 1 }) as usize * stride;
-            ([nm, n0, np], 3)
-        }
-    } else {
-        let mut out = [0usize; 3];
-        let mut len = 0usize;
-        if coord > 0 {
-            out[len] = (coord - 1) as usize * stride;
-            len += 1;
-        }
-        out[len] = coord as usize * stride;
-        len += 1;
-        if coord + 1 < nc {
-            out[len] = (coord + 1) as usize * stride;
-            len += 1;
-        }
-        (out, len)
-    }
 }
 
 /// Persistent spatial grid workspace partitioning sorted particle buffers by grid cell.
@@ -248,8 +231,9 @@ impl SpatialGrid {
         if self.scratch_particles.len() != n {
             self.scratch_particles.resize(n, ParticleGpu::default());
         }
-        if self.scratch_aux.len() != n {
-            self.scratch_aux.resize(n, AuxParticleGpu::default());
+        if self.scratch_aux.len() != aux.len() {
+            self.scratch_aux
+                .resize(aux.len(), AuxParticleGpu::default());
         }
 
         if n == 0 {
@@ -329,6 +313,11 @@ impl SpatialGrid {
             self.counts[c] += 1;
             self.scratch_particles[dst] = particles[i];
             self.scratch_aux[dst] = aux[i];
+            let n = particles.len();
+            if aux.len() > n {
+                self.scratch_aux[n + 2 * dst] = aux[n + 2 * i];
+                self.scratch_aux[n + 2 * dst + 1] = aux[n + 2 * i + 1];
+            }
         }
     }
 
@@ -427,6 +416,17 @@ impl SpatialGrid {
                 *dst_p = particles[src_idx];
                 *dst_a = aux[src_idx];
             });
+        let n = particles.len();
+        if aux.len() > n {
+            self.scratch_aux[n..]
+                .par_chunks_exact_mut(2)
+                .zip(sorted.par_iter())
+                .with_min_len(512)
+                .for_each(|(dst, &entry)| {
+                    let src = n + 2 * (entry as u32) as usize;
+                    dst.copy_from_slice(&aux[src..src + 2]);
+                });
+        }
 
         // Populate `cell_starts` and `cell_ends` in one parallel pass over cell boundaries.
         build_cell_bounds_parallel(
@@ -435,61 +435,6 @@ impl SpatialGrid {
             &mut self.cell_ends,
             total_cells,
         );
-    }
-
-    /// Visits every particle index `j` in the `3^d` spatial neighborhood of sorted
-    /// particle `particle_idx`, stopping early if `visit` returns `ControlFlow::Break(())`.
-    #[inline]
-    pub(super) fn for_each_neighbor<F>(
-        &self,
-        particle_idx: usize,
-        is_3d: bool,
-        is_pbc: bool,
-        order: VisitOrder,
-        mut visit: F,
-    ) where
-        F: FnMut(usize) -> ControlFlow<()>,
-    {
-        let c = self.sorted_cell_coords[particle_idx];
-        let nx = self.cells[0] as usize;
-        let ny = self.cells[1] as usize;
-        let stride_y = nx;
-        let stride_z = nx * ny;
-        let (xs, x_len) = axis_neighbor_cells(c[0], self.cells[0] as i32, 1, is_pbc);
-        let (ys, y_len) = axis_neighbor_cells(c[1], self.cells[1] as i32, stride_y, is_pbc);
-        let (zs, z_len) = if is_3d {
-            axis_neighbor_cells(c[2], self.cells[2] as i32, stride_z, is_pbc)
-        } else {
-            ([0; 3], 1)
-        };
-
-        // Reactions consume RNG in z/y/x order. Keep x/y/z order for the
-        // force and coordination sums to preserve their rounding behavior.
-        let (outer, inner) = if matches!(order, VisitOrder::Reactions) {
-            (&zs[..z_len], &xs[..x_len])
-        } else {
-            (&xs[..x_len], &zs[..z_len])
-        };
-        let center = (c[0] as usize) + (c[1] as usize) * stride_y + (c[2] as usize) * stride_z;
-        for &a in outer {
-            for &cy in &ys[..y_len] {
-                let ab = a + cy;
-                for &b in inner {
-                    let nc = ab + b;
-                    let start = match order {
-                        VisitOrder::Half(_) if nc < center => continue,
-                        VisitOrder::Half(i) if nc == center => i + 1,
-                        _ => self.cell_starts[nc] as usize,
-                    };
-                    let end = self.cell_ends[nc] as usize;
-                    for j in start..end {
-                        if visit(j).is_break() {
-                            return;
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

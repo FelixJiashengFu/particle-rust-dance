@@ -1,6 +1,6 @@
 // First half of integration step: Velocity Verlet half-kick + drift,
 // Langevin BAOAB (B-A-O-A), or steepest-descent Minimize.
-// Updates AuxParticleGpu.unwrapped_local.xyz for exact MSD across periodic boundaries.
+// Updates AuxParticleGpu.unwrapped_local.xyz for MSD across periodic boundaries.
 
 // #include "common/sim_types.wgsl"
 // #include "common_physics.wgsl"
@@ -11,6 +11,26 @@
 @group(0) @binding(1) var<storage, read_write> particles: array<ParticleGpu>;
 @group(0) @binding(2) var<storage, read_write> aux: array<AuxParticleGpu>;
 @group(0) @binding(3) var<storage, read> cluster_by_orig: array<i32>;
+@group(0) @binding(4) var<storage, read> species: array<SpeciesGpu>;
+
+// Compile out the alternative drift arithmetic on legacy trajectories.
+// A dynamic branch can change multiply-add contraction even when never taken.
+override EXTENDED_DRIFT: bool = false;
+
+// The implicit midpoint rotation preserves speed in a uniform magnetic field.
+// Return the displacement and leave the rotated velocity for the next kick.
+fn drift(v: ptr<function, vec3<f32>>, h: f32, inv_mass: f32, kind: u32) -> vec3<f32> {
+    let initial = *v;
+    if (kind >= uniforms.counts.y) { return h * initial; }
+    let field = species[kind].magnetic_vec;
+    if (field.w == 0.0) { return h * initial; }
+    let t = (field.xyz * field.w) * (0.5 * h * inv_mass);
+    let inv_scale = 1.0 / max(1.0, max(abs(t.x), max(abs(t.y), abs(t.z))));
+    let axis = t * inv_scale;
+    let factor = 2.0 / (inv_scale * inv_scale + dot(axis, axis));
+    *v = initial + cross(initial * inv_scale + cross(initial, axis), axis) * factor;
+    return (initial + *v) * (0.5 * h);
+}
 
 @compute @workgroup_size(64, 1, 1)
 fn apply_clusters(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -95,6 +115,11 @@ fn verlet_half(@builtin(global_invocation_id) gid: vec3<u32>) {
         force.z = 0.0;
     }
 
+    let compensated = EXTENDED_DRIFT && (uniforms.flags.z & 4u) != 0u;
+    let rotate = EXTENDED_DRIFT && (uniforms.flags.z & 8u) != 0u;
+    if (compensated) {
+        pos = vec3<f32>(0.0);
+    }
     if (integrator == 2u) {
         // Minimize: steepest descent step proportional to force
         let step_vec = force * inv_mass * dt;
@@ -106,7 +131,11 @@ fn verlet_half(@builtin(global_invocation_id) gid: vec3<u32>) {
         // Langevin BAOAB: B (half-kick), A (half-drift), O (OU noise), A (half-drift)
         vel += 0.5 * dt * force * inv_mass;
         vel = clamp_vel(vel, v_max);
-        pos += 0.5 * dt * vel;
+        if (rotate) {
+            pos += drift(&vel, 0.5 * dt, inv_mass, p.p_meta.x);
+        } else {
+            pos += 0.5 * dt * vel;
+        }
 
         let dim = select(2.0, 3.0, is_3d);
         let kT = max(target_v2 / dim, 0.0);
@@ -124,11 +153,19 @@ fn verlet_half(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         vel = c1 * vel + sigma_v * noise;
         vel = clamp_vel(vel, v_max);
-        pos += 0.5 * dt * vel;
+        if (rotate) {
+            pos += drift(&vel, 0.5 * dt, inv_mass, p.p_meta.x);
+        } else {
+            pos += 0.5 * dt * vel;
+        }
     } else {
         // Velocity Verlet: half-kick + full drift
         vel += 0.5 * dt * force * inv_mass;
-        pos += dt * vel;
+        if (rotate) {
+            pos += drift(&vel, dt, inv_mass, p.p_meta.x);
+        } else {
+            pos += dt * vel;
+        }
     }
 
     if (!is_3d) {
@@ -136,16 +173,34 @@ fn verlet_half(@builtin(global_invocation_id) gid: vec3<u32>) {
         vel.z = 0.0;
     }
 
-    // Track unwrapped coordinates for exact MSD before wrapping/reflecting
+    // With compensation the variable pos holds just the two accumulated drifts.
     let raw_disp = pos - old_pos;
     var unwrapped = a_data.unwrapped_local.xyz + raw_disp;
+    let index = uniforms.counts.x + 2u * id;
+    var error = vec3<f32>(0.0);
+    var continuous_error = vec3<f32>(0.0);
+    if (compensated) {
+        let x = add_drift(old_pos, pos, aux[index].unwrapped_local.xyz);
+        let u = add_drift(a_data.unwrapped_local.xyz, pos, aux[index + 1u].unwrapped_local.xyz);
+        error = x.error;
+        continuous_error = u.error;
+        pos = x.value;
+        unwrapped = u.value;
+    }
+    let predicted = pos;
 
     // Apply boundary conditions
     let bx = max(uniforms.box_size.x, 1e-3);
     let by = max(uniforms.box_size.y, 1e-3);
     let bz = max(uniforms.box_size.z, 1e-3);
 
-    if (boundary == 0u) {
+    if (boundary == 0u && compensated) {
+        let x = wrap_drift(pos.x, bx, error.x);
+        let y = wrap_drift(pos.y, by, error.y);
+        let z = wrap_drift(pos.z, bz, error.z);
+        pos = vec3<f32>(x.x, y.x, select(0.0, z.x, is_3d));
+        error = vec3<f32>(x.y, y.y, select(0.0, z.y, is_3d));
+    } else if (boundary == 0u) {
         pos.x = grid_wrap_coord(pos.x, bx);
         pos.y = grid_wrap_coord(pos.y, by);
         if (is_3d) {
@@ -177,10 +232,77 @@ fn verlet_half(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (!is_3d) {
         unwrapped.z = 0.0;
     }
+    if (compensated) {
+        if (boundary != 0u) {
+            error = select(error, vec3<f32>(0.0), predicted != pos);
+            continuous_error = error;
+        }
+        aux[index].unwrapped_local = vec4<f32>(error, 0.0);
+        aux[index + 1u].unwrapped_local = vec4<f32>(continuous_error, 0.0);
+    }
 
     p.pos_radius = vec4<f32>(pos, p.pos_radius.w);
     p.vel_inv_mass = vec4<f32>(vel, inv_mass);
     a_data.unwrapped_local = vec4<f32>(unwrapped, a_data.unwrapped_local.w);
     particles[id] = p;
     aux[id] = a_data;
+}
+
+struct DriftSum {
+    value: vec3<f32>,
+    error: vec3<f32>,
+};
+
+// Use the actual single-precision representation. Plain (a+b)-a can be
+// reassociated into b by a fast-math driver, erasing the very error we need.
+// Flush subnormals consistently with devices that already do so.
+fn drift_f32(value: vec3<f32>) -> vec3<f32> {
+    let bits = bitcast<vec3<u32>>(value);
+    let normal = (bits & vec3<u32>(0x7f800000u)) != vec3<u32>(0u);
+    return bitcast<vec3<f32>>(select(vec3<u32>(0u), bits, normal));
+}
+
+fn add_drift(base: vec3<f32>, step: vec3<f32>, carry: vec3<f32>) -> DriftSum {
+    let delta = step + carry;
+    // FastTwoSum with the larger operand first on each axis.
+    let swap = abs(delta) > abs(base);
+    let large = select(base, delta, swap);
+    let small = select(delta, base, swap);
+    let sum = drift_f32(large + small);
+    let rounded = drift_f32(sum - large);
+    return DriftSum(sum, small - rounded);
+}
+
+fn wrap_drift(x: f32, edge: f32, carry: f32) -> vec2<f32> {
+    if (x >= 0.0 && x < edge) { return vec2<f32>(x, carry); }
+    if (x < 0.0 && x >= -edge) {
+        let y = drift_f32(vec3<f32>(x + edge)).x;
+        let offset = drift_f32(vec3<f32>(y - edge)).x;
+        return vec2<f32>(select(0.0, y, y < edge), carry + (x - offset));
+    }
+    if (x >= edge && x - edge < edge) { return vec2<f32>(x - edge, carry); }
+    return vec2<f32>(grid_wrap_coord(x, edge), carry);
+}
+
+// Move into the new live box. Unwrapped positions and their residuals
+// accumulate only integrated displacements and must not follow box motion.
+@compute @workgroup_size(64, 1, 1)
+fn barostat_rescale(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let id = gid.x;
+    if (id >= uniforms.counts.x) { return; }
+    let factor = uniforms.thermo_params.w;
+    let axes = select(vec3<bool>(true, true, false), vec3<bool>(true), uniforms.counts.z != 0u);
+    let p = particles[id];
+    let scaled = p.pos_radius.xyz * factor;
+    // Rounding can land exactly on the upper edge, which is the same point as zero.
+    let inside = select(vec3<f32>(0.0), scaled, scaled < uniforms.box_size.xyz);
+    particles[id].pos_radius = vec4<f32>(select(p.pos_radius.xyz, inside, axes), p.pos_radius.w);
+    particles[id].vel_inv_mass = vec4<f32>(
+        select(p.vel_inv_mass.xyz, p.vel_inv_mass.xyz / factor, axes),
+        p.vel_inv_mass.w,
+    );
+    if ((uniforms.flags.z & 4u) != 0u) {
+        let index = uniforms.counts.x + 2u * id;
+        aux[index].unwrapped_local *= factor;
+    }
 }
