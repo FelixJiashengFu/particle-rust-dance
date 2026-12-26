@@ -10,6 +10,8 @@ use crate::config::{SimulationConfig, MAX_PARTICLE_COUNT, MAX_SPECIES_COUNT};
 use crate::gpu_types::{AuxParticleGpu, ParticleGpu};
 use crate::state::ParticleSnapshot;
 
+mod separation;
+
 /// A placed particle's position and radius.
 type PlacedSite = ([f32; 3], f32);
 
@@ -374,6 +376,7 @@ pub fn try_init_particles(
         .fold(0.5f32, f32::max);
     // Slightly more than the largest separation that `has_overlap` asks for.
     let cell_spacing = (max_radius * 1.2).max(0.5);
+    let mut strict = separation::Placement::new(config, box_arr)?;
     let mut placement = RandomPlacement {
         occupied: HashMap::new(),
         cell_spacing,
@@ -411,12 +414,18 @@ pub fn try_init_particles(
             },
         ];
 
-        let mut chosen =
-            initial_candidate_position(orig_id, cell, lattice, box_arr, margins, is_3d, &mut rng);
-
-        if cell.is_none() && lattice.is_none() {
-            chosen = placement.place(chosen, radius, margins, &mut rng);
-        }
+        let chosen = if let Some(sampler) = strict.as_mut() {
+            sampler.place(orig_id, type_id as usize, &mut rng)?
+        } else {
+            let candidate = initial_candidate_position(
+                orig_id, cell, lattice, box_arr, margins, is_3d, &mut rng,
+            );
+            if cell.is_none() && lattice.is_none() {
+                placement.place(candidate, radius, margins, &mut rng)
+            } else {
+                candidate
+            }
+        };
 
         particles.push(ParticleGpu {
             pos_radius: [chosen[0], chosen[1], chosen[2], radius],

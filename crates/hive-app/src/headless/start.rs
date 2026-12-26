@@ -171,6 +171,7 @@ fn adopt_geometry(
     s.count = u32::try_from(snapshot.len()).context("too many particles in the start frame")?;
     s.initial_cell = None;
     s.initial_lattice = false;
+    s.initial_core_scale = None;
     if has_box {
         let [width, height, depth] = snapshot.box_size;
         s.size.width = width;

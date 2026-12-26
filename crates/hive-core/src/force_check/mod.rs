@@ -82,6 +82,8 @@ pub struct Report {
     pub dimensions: usize,
     pub settings: Settings,
     pub net_force: [f64; 3],
+    pub near_force_cap: usize,
+    pub near_velocity_cap: usize,
     pub rms_force_error: f64,
     pub max_force_error: f64,
     pub atoms: Vec<Atom>,
@@ -172,6 +174,16 @@ impl Settings {
     }
 }
 
+/// The final norm can be just below the cap after rounding. Proximity alone
+/// cannot establish which intermediate pair or kick was clipped.
+fn near_limit(values: &[[f32; 3]], limit: f32) -> usize {
+    let threshold = f64::from(limit) * (1.0 - 1e-5);
+    values
+        .iter()
+        .filter(|v| v.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>() >= threshold * threshold)
+        .count()
+}
+
 /// Compare selected forces with independent derivatives. Supplying the full
 /// stress tensor also checks total potential, virial and the pressure tensor.
 pub fn check(
@@ -200,6 +212,13 @@ pub fn check(
     }
     if !cfg.individual.is_empty() || cfg.simulation.boundary == crate::BoundaryMode::SoftWall {
         notes.push("The net force includes fields and walls. Strain derivatives use internal interactions only.".into());
+    }
+    let near_force_cap = near_limit(&frame.forces, cfg.simulation.max_force.max(1e-3));
+    let near_velocity_cap = near_limit(&frame.velocities, cfg.simulation.max_velocity.max(1e-3));
+    if near_force_cap > 0 || near_velocity_cap > 0 {
+        notes.push(format!(
+            "{near_force_cap} particles at or near maxForce and {near_velocity_cap} at or near maxVelocity. Check the initial spacing and time step. The reference does not clip forces."
+        ));
     }
     let mut atoms = Vec::new();
     for i in settings.selected(frame)? {
@@ -253,6 +272,8 @@ pub fn check(
         dimensions: model.axes,
         settings,
         net_force,
+        near_force_cap,
+        near_velocity_cap,
         rms_force_error,
         max_force_error,
         atoms,

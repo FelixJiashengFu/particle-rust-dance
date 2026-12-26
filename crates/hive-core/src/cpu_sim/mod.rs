@@ -16,7 +16,7 @@ use crate::gpu_types::{
     AuxParticleGpu, GpuStatsOut, PairInteractionGpu, ParticleGpu, ReactionRuleGpu, SpeciesGpu,
     SwTripletGpu,
 };
-use crate::init::{init_particles, try_init_particles};
+use crate::init::try_init_particles;
 use crate::state::{pack_snapshot_particles, ParticleSnapshot};
 use crate::yaml_compat::{OverrideUpdateError, ValidatedConfig};
 
@@ -215,20 +215,36 @@ impl CpuSimulation {
     }
 
     pub fn reload_config(&mut self, config: &SimulationConfig, seed: u64) {
-        self.base_config = config.clone();
-        self.effective_config =
-            match ValidatedConfig::try_new(config.apply_overrides(&self.overrides)) {
-                Ok(eff) => eff.into_inner(),
-                Err(err) => {
-                    log::warn!(
+        if let Err(err) = self.try_reload_config(config, seed) {
+            log::error!("Keeping the current CPU simulation after reload failed: {err:#}");
+        }
+    }
+
+    /// Prepare the placement and interaction tables before changing the
+    /// active run. An infeasible initial spacing leaves the old state intact.
+    pub fn try_reload_config(
+        &mut self,
+        config: &SimulationConfig,
+        seed: u64,
+    ) -> anyhow::Result<()> {
+        let mut overrides = self.overrides.clone();
+        let effective = match ValidatedConfig::try_new(config.apply_overrides(&self.overrides)) {
+            Ok(eff) => eff.into_inner(),
+            Err(err) => {
+                log::warn!(
                     "Clearing incompatible RuntimeOverrides in CpuSimulation::reload_config: {err}"
                 );
-                    self.overrides.clear();
-                    config.clone()
-                }
-            };
+                overrides.clear();
+                ValidatedConfig::try_new(config.clone())?.into_inner()
+            }
+        };
+        let init = try_init_particles(&effective, seed)?;
+        let pairs = effective.try_to_gpu_pair_table()?;
+        let triplets = effective.try_to_gpu_sw_triplets()?;
+        self.base_config = config.clone();
+        self.effective_config = effective;
+        self.overrides = overrides;
         self.seed = seed;
-        let init = init_particles(&self.effective_config, seed);
         self.particles = init.particles;
         self.aux = init.aux;
         if self.effective_config.simulation.compensated_drift {
@@ -236,9 +252,9 @@ impl CpuSimulation {
                 .resize(3 * self.particles.len(), AuxParticleGpu::default());
         }
         self.species_gpu = self.effective_config.to_gpu_species();
-        self.pair_table = self.effective_config.to_gpu_pair_table();
+        self.pair_table = pairs;
         self.pair_cache = CpuPairCache::from_pair_table(&self.pair_table, self.species_gpu.len());
-        self.sw_triplets = self.effective_config.to_gpu_sw_triplets();
+        self.sw_triplets = triplets;
         self.reactions_gpu = self.effective_config.to_gpu_reactions();
         self.step = 0;
         self.sim_time = 0.0;
@@ -253,6 +269,7 @@ impl CpuSimulation {
             self.force_scratch.clear();
         }
         self.initialize_forces();
+        Ok(())
     }
 
     /// Rebuilds the grid and cached forces before integrating from the current positions.

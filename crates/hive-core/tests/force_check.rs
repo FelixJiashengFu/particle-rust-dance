@@ -138,6 +138,24 @@ fn discontinuity_no_signal_and_bad_inputs_cannot_receive_a_pass() {
 }
 
 #[test]
+fn report_counts_near_limit_particles_across_the_entire_frame() {
+    let sim = simulation(
+        "  harmonic:\n    A-A: { k: 2, r0: 1, cutoff: 2.5 }",
+        true,
+        &POINTS,
+    );
+    let mut frame = sim.snapshot();
+    frame.forces[2] = [0.0, sim.config().simulation.max_force, 0.0];
+    frame.velocities[1] = [-sim.config().simulation.max_velocity, 0.0, 0.0];
+    let settings = Settings {
+        sample: 1,
+        ..Default::default()
+    };
+    let result = check(sim.config(), &frame, &sim.stats(), None, settings).unwrap();
+    assert_eq!((result.near_force_cap, result.near_velocity_cap), (1, 1));
+}
+
+#[test]
 fn diagnostics_use_the_supplied_forces_and_deterministic_particle_ids() {
     let sim = simulation(
         "  harmonic:\n    A-A: { k: 2, r0: 1, cutoff: 2.5 }",
