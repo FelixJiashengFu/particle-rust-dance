@@ -100,7 +100,7 @@ fn compute_particle_forces(id: u32, p_i: ParticleGpu, local_i: f32) -> ForceEval
                     if (num_species != 1u && max_cutoff_sq > 0.0 && dist_sq >= max_cutoff_sq) {
                         continue;
                     }
-                    let r = sqrt(dist_sq);
+                    let r = pair_distance(dist_sq);
                     var z_j = 0.0;
                     var response = 0.0;
                     if ((flags & PAIR_COORDINATION) != 0u) {

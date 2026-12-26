@@ -1,5 +1,6 @@
 //! Compile away unused potentials while preserving access to each pair's
 //! own numerical coefficients. Retain only one specialized pipeline per engine.
+use crate::compute::PairPrecision;
 use hive_core::PairInteractionGpu;
 use wgpu::{ComputePipeline, Device, PipelineLayout, ShaderModule};
 
@@ -13,10 +14,11 @@ pub(crate) struct ForceVariants {
 struct Terms {
     fixed: u32,
     possible: u32,
+    precision: PairPrecision,
 }
 
 impl Terms {
-    fn for_table(table: &[PairInteractionGpu]) -> Option<Self> {
+    fn for_table(table: &[PairInteractionGpu], precision: PairPrecision) -> Option<Self> {
         let first = table.first()?.meta[0];
         let mut possible = 0;
         let mut uniform = true;
@@ -32,6 +34,7 @@ impl Terms {
         (possible.count_ones() <= 2).then_some(Self {
             fixed: if uniform { first } else { u32::MAX },
             possible,
+            precision,
         })
     }
 }
@@ -47,8 +50,13 @@ impl ForceVariants {
 
     /// Called at the same point as uploading a new table, including overrides
     /// and snapshot reloads. Numeric-only changes reuse the selected pipeline.
-    pub(crate) fn select(&mut self, device: &Device, table: &[PairInteractionGpu]) {
-        let key = Terms::for_table(table);
+    pub(crate) fn select(
+        &mut self,
+        device: &Device,
+        table: &[PairInteractionGpu],
+        precision: PairPrecision,
+    ) {
+        let key = Terms::for_table(table, precision);
         if key == self.active.as_ref().map(|(previous, _)| *previous) {
             return;
         }
@@ -62,6 +70,7 @@ impl ForceVariants {
                     constants: &[
                         ("FIXED_PAIR_FLAGS", f64::from(terms.fixed)),
                         ("POSSIBLE_PAIR_FLAGS", f64::from(terms.possible)),
+                        terms.precision.constant(),
                         ("RADIAL_SWITCHES", 0.0),
                     ],
                     ..Default::default()
@@ -85,46 +94,35 @@ mod tests {
     #[test]
     fn specialize_uniform_and_mixed_tables_without_inventing_interactions() {
         let mut table = [PairInteractionGpu::default(); 4];
-        assert_eq!(Terms::for_table(&[]), None);
-        assert_eq!(
-            Terms::for_table(&table),
-            Some(Terms {
-                fixed: 0,
-                possible: 0
-            })
-        );
+        let profile = |p: &[PairInteractionGpu]| {
+            Terms::for_table(p, PairPrecision::default()).map(|t| (t.fixed, t.possible))
+        };
+        assert_eq!(profile(&[]), None);
+        assert_eq!(profile(&table), Some((0, 0)));
         table[0].meta[0] = PAIR_MORSE;
-        assert_eq!(
-            Terms::for_table(&table),
-            Some(Terms {
-                fixed: u32::MAX,
-                possible: PAIR_MORSE
-            })
-        );
+        assert_eq!(profile(&table), Some((u32::MAX, PAIR_MORSE)));
         table = [table[0]; 4];
         table[2].morse[0] = 10.0;
-        assert_eq!(Terms::for_table(&table).unwrap().fixed, PAIR_MORSE);
+        assert_eq!(profile(&table), Some((PAIR_MORSE, PAIR_MORSE)));
+        assert_ne!(
+            Terms::for_table(
+                &table,
+                PairPrecision {
+                    images: true,
+                    coordination: false
+                }
+            ),
+            Terms::for_table(&table, PairPrecision::default())
+        );
         table[2].meta[3] = PAIR_MORSE;
-        assert_eq!(Terms::for_table(&table), None);
+        assert_eq!(profile(&table), None);
         table[2].meta[3] = 0;
         table[2].meta[0] |= PAIR_WCA;
         let possible = PAIR_WCA | PAIR_MORSE;
-        assert_eq!(
-            Terms::for_table(&table),
-            Some(Terms {
-                fixed: u32::MAX,
-                possible
-            })
-        );
+        assert_eq!(profile(&table), Some((u32::MAX, possible)));
         table = [table[2]; 4];
-        assert_eq!(
-            Terms::for_table(&table),
-            Some(Terms {
-                fixed: possible,
-                possible
-            })
-        );
+        assert_eq!(profile(&table), Some((possible, possible)));
         table[0].meta[0] |= PAIR_LENNARD_JONES;
-        assert_eq!(Terms::for_table(&table), None);
+        assert_eq!(profile(&table), None);
     }
 }

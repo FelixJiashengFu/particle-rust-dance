@@ -40,8 +40,16 @@ impl CpuSimulation {
                                 return ControlFlow::Continue(());
                             }
                             let other = Vec3::from_slice(&q.pos_radius);
-                            let r2 =
-                                min_image_vec(pos, other, size, inv, is_3d, pbc).length_squared();
+                            let r2 = min_image_vec(
+                                pos,
+                                other,
+                                size,
+                                inv,
+                                is_3d,
+                                pbc,
+                                s.compensated_drift,
+                            )
+                            .length_squared();
                             if r2 >= 1e-10 {
                                 let r = r2.sqrt();
                                 let [beta, power, center, width] = entry.tersoff_b;

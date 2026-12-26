@@ -76,7 +76,7 @@ fn environment_sum(id: u32, z: f32) -> f32 {
                     if (d2 < 1e-10) {
                         continue;
                     }
-                    let r = sqrt(d2);
+                    let r = pair_distance(d2);
                     if (z < 0.0) {
                         count_acc += tersoff_fc(r, cutoff_r, cutoff_d);
                     } else {
@@ -89,7 +89,7 @@ fn environment_sum(id: u32, z: f32) -> f32 {
                         let weight = tersoff_fc(r, tb.z, tb.w);
                         if (weight > 0.0) {
                             let db = coordination_order(z, tb.x, tb.y).y;
-                            count_acc -= 0.5 * weight * ta.y * exp(-ta.w * r) * db;
+                            count_acc -= 0.5 * weight * ta.y * coordination_decay(ta.w, r) * db;
                         }
                     }
                 }

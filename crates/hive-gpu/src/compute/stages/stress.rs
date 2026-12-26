@@ -79,16 +79,24 @@ pub(crate) struct StressPipelines {
 }
 
 impl StressPipelines {
-    pub(crate) fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, precision: crate::compute::PairPrecision) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(STRESS_PAIR_STAGE.shader_label),
             source: wgpu::ShaderSource::Wgsl(crate::shaders::STRESS.into()),
         });
         let pass = |stage: &ComputeStageDescriptor| {
             let layout = stage.create_bind_group_layout(device);
-            let pipeline_layout = stage.create_pipeline_layout(device, &layout);
-            let pipeline =
-                stage.make_pipeline(device, stage.name, &pipeline_layout, &module, stage.name);
+            let pipeline = stage.image_pipeline(
+                device,
+                stage.name,
+                &layout,
+                &module,
+                if stage.name == STRESS_REDUCE_STAGE.name {
+                    Default::default()
+                } else {
+                    precision
+                },
+            );
             Pass { pipeline, layout }
         };
         Self {

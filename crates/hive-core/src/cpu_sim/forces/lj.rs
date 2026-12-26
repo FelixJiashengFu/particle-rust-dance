@@ -28,7 +28,11 @@ fn delta(x: f32, other: Vec4, params: ForceEvalParams, axis: usize) -> Vec4 {
     } else {
         q.round() * edge
     };
-    raw - shift
+    if params.compensated {
+        (Vec4::splat(x) - shift.max(Vec4::ZERO)) - (other + shift.min(Vec4::ZERO))
+    } else {
+        raw - shift
+    }
 }
 
 /// Same operations and guards as `shifted_force_lj_with_cut`. The caller
@@ -127,6 +131,7 @@ pub(super) fn accumulate(
                     params.inv_box,
                     params.is_3d,
                     params.is_pbc,
+                    params.compensated,
                 );
                 let r2 = dr.length_squared();
                 if r2 < 1e-10 || r2 > cache.max_r_cut_sq {
@@ -205,6 +210,8 @@ mod tests {
                 cfg.simulation.initial_lattice = false;
                 cfg.simulation.max_force = 3.5;
                 cfg.simulation.count = 97;
+                compare(&cfg, true);
+                cfg.simulation.compensated_drift = true;
                 compare(&cfg, true);
             }
         }

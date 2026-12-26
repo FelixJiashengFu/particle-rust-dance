@@ -49,3 +49,14 @@ Free flight ends at $(8192.25,11999.75,15360.125)$. The cyclotron test has kinet
 每次重复从同一份预热状态出发，在计时结束后核对完整终态摘要。比较两台设备时，应对照受力、守恒误差和统计量。不同硬件及驱动的浮点运算次序可能不同。
 
 Every repeat starts from one warm state. The complete final state is hashed after timing. Compare forces, conserved quantities and observables across devices. Hardware and drivers can round floating-point operations differently.
+
+## 十万粒子对照 / A large-system control
+
+预设 10 用于测吞吐量。大量粒子达到限速时，受力核对仍可能通过。另有一份[低密度晶格](../tools/examples/morse-sheet-100k.yml)，使用相同粒子数、Morse 系数、步长和上限，但改变了密度、初温及排布并启用位移补偿。请分别查看两份报告中的限速计数。该规模默认只核对抽样力。
+
+Preset 10 measures throughput. Correct force derivatives can coexist with many particles hitting the speed cap. A [lower-density sheet](../tools/examples/morse-sheet-100k.yml) keeps the particle count, Morse coefficients, time step and limits but changes density, temperature and placement and enables compensated drift. Inspect the near-limit counts in both reports. Only sampled forces are checked by default at this size.
+
+```powershell
+.\particle-dance.exe check-forces tools/examples/finite-range/10_benchmark_100k.yml --backend gpu --steps 20 --out-json throughput.json
+.\particle-dance.exe check-forces tools/examples/morse-sheet-100k.yml --backend gpu --steps 20 --out-json sheet.json
+```

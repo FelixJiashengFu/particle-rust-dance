@@ -105,7 +105,15 @@ impl CpuSimulation {
                         return ControlFlow::Continue(());
                     }
                     let other = Vec3::from_slice(&q.pos_radius);
-                    let dr = min_image_vec(pos, other, box_arr, inv_box, is_3d, is_pbc);
+                    let dr = min_image_vec(
+                        pos,
+                        other,
+                        box_arr,
+                        inv_box,
+                        is_3d,
+                        is_pbc,
+                        s.compensated_drift,
+                    );
                     let r2 = dr.length_squared();
                     if r2 < 1e-10 || r2 > cache.max_r_cut_sq {
                         return ControlFlow::Continue(());

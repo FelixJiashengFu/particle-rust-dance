@@ -54,9 +54,9 @@ impl Recorder for StressRecorder<'_> {
 
 impl GpuSimulation {
     fn stress_passes(&mut self) -> StressPasses {
-        let pipelines = self
-            .stress_pipelines
-            .get_or_insert_with(|| StressPipelines::new(&self.device));
+        let pipelines = self.stress_pipelines.get_or_insert_with(|| {
+            StressPipelines::new(&self.device, self.pipelines.pair_precision)
+        });
         StressPasses::new(&self.device, pipelines, &self.buffers, self.particle_count)
     }
 

@@ -71,6 +71,11 @@ fn grid_cell_id(nc: vec3<i32>, grid_cells: vec3<u32>) -> u32 {
     return (u32(nc.z) * grid_cells.y + u32(nc.y)) * grid_cells.x + u32(nc.x);
 }
 
+// Select at pipeline creation so legacy distances keep their original
+// rounding and no per-neighbor mode check is needed in either mode.
+// Bit 0 protects small periodic gaps. Bit 1 refines coordination distances.
+override PAIR_PRECISION: u32 = 0u;
+
 fn min_image_delta(a: vec3<f32>, b: vec3<f32>, box_size: vec3<f32>, boundary: u32, is_3d: bool) -> vec3<f32> {
     var dr = a - b;
     if (!is_3d) {
@@ -79,6 +84,15 @@ fn min_image_delta(a: vec3<f32>, b: vec3<f32>, box_size: vec3<f32>, boundary: u3
     if (boundary == 0u) {
         let bx = max(box_size.x, 1e-3);
         let by = max(box_size.y, 1e-3);
+        if ((PAIR_PRECISION & 1u) != 0u) {
+            let edges = vec3<f32>(bx, by, max(box_size.z, 1e-3));
+            let shift = round(dr / edges) * edges;
+            // Measure the two distances to the face separately. Otherwise
+            // a-b discards small offsets long before the image is translated.
+            let through_face = (abs(shift) - max(a, b)) + min(a, b);
+            let corrected = select(through_face, -through_face, shift > vec3<f32>(0.0));
+            return select(dr, corrected, shift != vec3<f32>(0.0));
+        }
         dr.x -= round(dr.x / bx) * bx;
         dr.y -= round(dr.y / by) * by;
         if (is_3d) {

@@ -1,0 +1,28 @@
+# A lower-density control for the throughput case. Triangular 2D lattice,
+# nearest-neighbor spacing 5, two sites per rectangular cell, reduced units.
+# No material fit. Use sampling at multiple times to check numerical limits.
+name: "100K | Morse sheet in free dynamics"
+description: "A periodic triangular sheet at low initial temperature for checking the drift and force limits of a large run."
+simulation:
+  count: 100000
+  threeDimensions: false
+  boundary: periodic
+  size: { width: 1250, height: 1732.0508, depth: 1 }
+  initialCell:
+    repeat: [250, 200, 1]
+    sites:
+      - { at: [0.25, 0.25, 0] }
+      - { at: [0.75, 0.75, 0] }
+  minGridSize: 10
+  dT: 0.008
+  maxVelocity: 2
+  maxForce: 10000
+  initTemperature: 0.08
+  integrator: velocityVerlet
+  thermostat: none
+  compensatedDrift: true
+particles:
+  argon: { color: "e2e8f0", radius: 1, distribution: 1, mass: 1 }
+interactions:
+  morse:
+    argon-argon: { De: 3.405, a: 1.0, re: 5.0, switchOn: 8, switchOff: 10 }

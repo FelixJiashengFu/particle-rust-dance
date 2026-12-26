@@ -91,12 +91,27 @@ pub(super) fn min_image_vec(
     inv_box: [f32; 3],
     is_3d: bool,
     is_pbc: bool,
+    compensated: bool,
 ) -> Vec3 {
     let mut d = a - b;
     if !is_3d {
         d.z = 0.0;
     }
     if is_pbc {
+        if compensated {
+            // Across a face, translate the coordinate nearest the high
+            // edge first. Forming a-b before subtracting L loses low bits
+            // from the smaller coordinate in a large periodic cell.
+            let component = |k: usize| {
+                let shift = (d[k] * inv_box[k]).round() * box_arr[k];
+                (a[k] - shift.max(0.0)) - (b[k] + shift.min(0.0))
+            };
+            return Vec3::new(
+                component(0),
+                component(1),
+                if is_3d { component(2) } else { 0.0 },
+            );
+        }
         d.x -= (d.x * inv_box[0]).round() * box_arr[0];
         d.y -= (d.y * inv_box[1]).round() * box_arr[1];
         if is_3d {

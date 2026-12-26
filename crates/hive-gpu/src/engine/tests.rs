@@ -376,7 +376,7 @@ fn specialized_force_dispatch_follows_the_live_table_across_reloads() {
         sim.step(3);
         let fast = sim.readback_snapshot().unwrap();
         sim.restore_engine_state(&start).unwrap();
-        sim.pipelines.force_variants.select(&sim.device, &[]);
+        sim.pipelines.force_variants.select(&sim.device, &[], Default::default());
         sim.step(3);
         let reference = sim.readback_snapshot().unwrap();
         assert_eq!(fast.orig_ids, reference.orig_ids);

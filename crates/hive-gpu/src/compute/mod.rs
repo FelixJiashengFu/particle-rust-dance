@@ -1,5 +1,7 @@
 mod buffers;
 pub mod descriptors;
+mod images;
+pub(crate) use images::PairPrecision;
 pub mod stages;
 mod sw_buffers;
 
@@ -43,6 +45,7 @@ pub const COMMON_PHYSICS_WGSL: &str = include_str!("../shaders/common_physics.wg
 pub struct PadSimUniform(pub SimUniformsGpu, pub [u32; 24]);
 
 pub struct ComputePipelines {
+    pub(crate) pair_precision: PairPrecision,
     pub prefix_sum: PrefixSumPipeline,
     pub zero_cells: wgpu::ComputePipeline,
     pub count_cells: wgpu::ComputePipeline,
@@ -103,6 +106,7 @@ impl ComputePipelines {
         let pick = stages::visualization::build_pick_stage(device);
 
         Ok(Self {
+            pair_precision: PairPrecision::default(),
             prefix_sum,
             zero_cells: spatial_hash.zero_cells,
             count_cells: spatial_hash.count_cells,

@@ -78,9 +78,16 @@ impl GpuSimulation {
             self.queue
                 .write_buffer(&self.buffers.species, 0, bytemuck::cast_slice(species));
         }
+        let precision = crate::compute::PairPrecision {
+            images: self.effective_config.simulation.compensated_drift,
+            coordination: self.effective_config.has_conservative_tersoff(),
+        };
+        if self.pipelines.set_image_mode(&self.device, precision) {
+            self.stress_pipelines = None;
+        }
         self.pipelines
             .force_variants
-            .select(&self.device, pair_table);
+            .select(&self.device, pair_table, precision);
         if !pair_table.is_empty() {
             self.queue.write_buffer(
                 &self.buffers.pair_table,

@@ -87,7 +87,15 @@ impl CpuSimulation {
                 let p_j = particles[j];
                 let tj = p_j.meta[0];
                 let pos_j = Vec3::new(p_j.pos_radius[0], p_j.pos_radius[1], p_j.pos_radius[2]);
-                let dr = min_image_vec(pos_i, pos_j, box_arr, inv_box, is_3d, is_pbc);
+                let dr = min_image_vec(
+                    pos_i,
+                    pos_j,
+                    box_arr,
+                    inv_box,
+                    is_3d,
+                    is_pbc,
+                    cfg.simulation.compensated_drift,
+                );
                 let d2 = dr.length_squared();
 
                 for rxn in reactions_gpu {

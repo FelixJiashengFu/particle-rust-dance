@@ -40,11 +40,12 @@ fn eval_tersoff(r: f32, z_pair: vec2<f32>, conservative: bool, ta: vec4<f32>, tb
         return vec2<f32>(0.0, 0.0);
     }
     var b_ij = 1.0;
-    var exponents = -ta.zw * r;
+    var decay: vec2<f32>;
     if (conservative) {
         let b_i = coordination_order(z_pair.x, tb.x, tb.y).x;
         let b_j = coordination_order(z_pair.y, tb.x, tb.y).x;
         b_ij = 0.5 * (b_i + b_j);
+        decay = vec2<f32>(coordination_decay(ta.z, r), coordination_decay(ta.w, r));
     } else {
         let z = max(z_pair.x, 0.0);
         let n_safe = max(tb.y, 1e-3);
@@ -54,12 +55,12 @@ fn eval_tersoff(r: f32, z_pair: vec2<f32>, conservative: bool, ta: vec4<f32>, tb
             bz_n = exp(clamp(n_safe * log(bz), EXP_CLAMP_MIN, EXP_CLAMP_MAX));
         }
         b_ij = pow(1.0 + bz_n, -1.0 / (2.0 * n_safe));
-        exponents = clamp(exponents, vec2<f32>(EXP_CLAMP_MIN), vec2<f32>(EXP_REPULSIVE_MAX));
+        decay = exp(clamp(-ta.zw * r, vec2<f32>(EXP_CLAMP_MIN), vec2<f32>(EXP_REPULSIVE_MAX)));
     }
 
-    let vr = ta.x * exp(exponents.x);
+    let vr = ta.x * decay.x;
     let dvr = -ta.z * vr;
-    let va = -b_ij * ta.y * exp(exponents.y);
+    let va = -b_ij * ta.y * decay.y;
     let dva = -ta.w * va;
 
     let inner = vr + va;

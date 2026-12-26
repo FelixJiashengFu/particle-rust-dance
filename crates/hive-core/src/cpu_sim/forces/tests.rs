@@ -27,11 +27,7 @@ fn reference_full_shell_forces(sim: &CpuSimulation) -> (Vec<[f32; 4]>, f32) {
     for i in 0..n {
         let p_i = &sim.particles[i];
         let pos_i = Vec3::new(p_i.pos_radius[0], p_i.pos_radius[1], p_i.pos_radius[2]);
-        let vel_i = Vec3::new(
-            p_i.vel_inv_mass[0],
-            p_i.vel_inv_mass[1],
-            p_i.vel_inv_mass[2],
-        );
+        let vel_i = Vec3::from_slice(&p_i.vel_inv_mass);
         let type_i = p_i.meta[0] as usize;
         let lc_i = sim.aux[i].unwrapped_local[3];
 
@@ -53,7 +49,15 @@ fn reference_full_shell_forces(sim: &CpuSimulation) -> (Vec<[f32; 4]>, f32) {
                     return ControlFlow::Continue(());
                 }
                 let pos_j = Vec3::new(p_j.pos_radius[0], p_j.pos_radius[1], p_j.pos_radius[2]);
-                let dr = min_image_vec(pos_i, pos_j, box_arr, inv_box, is_3d, is_pbc);
+                let dr = min_image_vec(
+                    pos_i,
+                    pos_j,
+                    box_arr,
+                    inv_box,
+                    is_3d,
+                    is_pbc,
+                    cfg.simulation.compensated_drift,
+                );
                 let r2 = dr.length_squared();
                 if r2 < 1e-10 {
                     return ControlFlow::Continue(());

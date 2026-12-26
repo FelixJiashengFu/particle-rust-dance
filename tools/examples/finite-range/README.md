@@ -13,6 +13,10 @@ These variants keep the particle counts, boxes, species, time steps and force li
 | 17 | Switch Morse for Li–Site from 6 to 8 | Li–Site 的 Morse 平滑区间为 6 至 8 |
 | 19, 20 | Switch every Morse pair from 2.2 to 3 | 两个薄膜例子中的全部 Morse 项从 2.2 至 3 平滑归零 |
 
+Use **10 for throughput only**. In its small box, many particles reach the speed limit even after changing the cutoff. For a separate free-dynamics check, try [the 100,000-particle Morse sheet](../morse-sheet-100k.yml). It retains the same pair coefficients, time step and limits. It uses a larger box, a triangular lattice, low initial temperature and compensated drift. These are different physical initial conditions.
+
+**10 仅用于吞吐测试**。小盒子中有大量粒子达到限速，改变截断方式后仍然如此。需要单独观察自由动力学时，可使用[十万粒子 Morse 薄层](../morse-sheet-100k.yml)。它保留相同的粒子对参数、步长和限值，改用更大的盒子、三角晶格、较低初温及位移补偿。两者初始物理条件不同。
+
 Except for 05, each file sets `simulation.initialCoreScale: 1.0`. During random initialization the minimum distance of a pair is its largest positive Lennard–Jones, WCA or Mie sigma multiplied by this scale. When none is present, the diameter is the sum of the two configured radii. Periodic faces are included. If a particle cannot be placed in 2,048 trials the run stops before stepping. Use a larger box, a lower scale or a prepared lattice.
 
 除 05 外，所有变体都启用 `simulation.initialCoreScale: 1.0`。随机初始化时，最小间距等于粒子对的 Lennard–Jones、WCA 或 Mie 势中最大的正 σ 乘以该系数。若没有上述 σ，则用两个配置半径之和作为直径。检查包含周期边界另一侧的粒子。单个粒子尝试 2048 次后仍无法放置，程序会在积分前报错。可增大盒子、降低系数或改用预先构建的晶格。

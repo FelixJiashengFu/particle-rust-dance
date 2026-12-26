@@ -215,6 +215,10 @@ Only checkpoints preserve the residuals. Importing a trajectory frame starts wit
 
 只有检查点保存余量，导入轨迹帧时余量从零开始。力核读取的坐标、速度和力仍为单精度。每个辅助缓冲区每粒子增加 32 字节，原始检查点每粒子增加 32 字节。恒压缩放只改变盒内余量。粒子触壁时，仅重置受影响方向的余量。
 
+Across a periodic face, compensated mode translates the larger coordinate before subtracting the smaller one. For two particles near $0$ and $L$ this avoids first forming a large difference close to $L$. The CPU scalar and vector paths, GPU force evaluation, coordination counts, reactions and pressure tensor all use this convention while the option is on.
+
+跨周期边界计算距离时，补偿模式先将靠近上边界的较大坐标平移，再减去较小坐标。两个粒子分别接近 $0$ 和 $L$ 时，这样可以避免先形成接近 $L$ 的大数差。启用该选项时，CPU 标量与向量计算、GPU 力计算、配位数、反应和压强张量均采用此方式。
+
 ## Constant pressure / 恒压
 
 With `simulation.barostat: cellRescale` the box volume fluctuates around the value that belongs to `targetPressure` $P_0$. Every `barostatEvery` steps the code proposes a new $`\lambda=\sqrt V`$ with the isotropic stochastic cell rescaling step of [Bernetti and Bussi (2020)](https://doi.org/10.1063/5.0020514). For $\lambda$ the noise amplitude is constant. With $\Delta$ the time between two moves, $\beta_T$ = `compressibility`, $\tau_p$ = `barostatTau`, and a standard normal number $\eta$,

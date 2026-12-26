@@ -73,6 +73,38 @@ fn growing_an_already_full_buffer_keeps_every_residual() {
 }
 
 #[test]
+fn small_periodic_gap_in_a_large_box_matches_the_force_and_strain_reference() {
+    let cfg = parse_yaml_config(
+        &(EXAMPLE.replace("count: 1", "count: 0")
+            + "\ninteractions:\n  harmonic:\n    A-A: { k: 2, r0: 1, cutoff: 3 }\n"),
+    )
+    .unwrap();
+    let mut gpu = GpuSimulation::new_headless(&cfg, 42).unwrap();
+    gpu.spawn_particle(0, [0.2166, 1500., 1.0], [0.0; 3]);
+    gpu.spawn_particle(0, [32767.0, 1500., 1.0], [0.0; 3]);
+    let start = gpu.readback_snapshot().unwrap();
+    gpu.restart_from_snapshot(&cfg, &start, 42).unwrap();
+    let cpu = CpuSimulation::from_snapshot(&cfg, &start, 42).unwrap();
+    for (frame, stats, tensor) in [
+        (
+            gpu.readback_snapshot().unwrap(),
+            gpu.readback_stats().unwrap(),
+            gpu.pressure_tensor().unwrap(),
+        ),
+        (cpu.snapshot(), cpu.stats(), cpu.pressure_tensor()),
+    ] {
+        use hive_core::force_check::{check, Outcome, Settings};
+        let result = check(&cfg, &frame, &stats, Some(tensor), Settings::default()).unwrap();
+        assert_eq!(result.outcome, Outcome::Pass, "{result:#?}");
+        assert!(result.max_force_error < 2e-6);
+        for (i, &id) in frame.orig_ids.iter().enumerate() {
+            let expected = if id == 0 { -0.4332 } else { 0.4332 };
+            assert!((frame.forces[i][0] - expected).abs() < 2e-6);
+        }
+    }
+}
+
+#[test]
 fn compensated_free_flight_matches_cpu_with_each_boundary() {
     let mut cfg = parse_yaml_config(EXAMPLE).unwrap();
     cfg.simulation.count = 0;

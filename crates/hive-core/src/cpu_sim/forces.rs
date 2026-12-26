@@ -93,6 +93,7 @@ fn precompute_tersoff_b_row(
 struct ForceEvalParams {
     is_3d: bool,
     is_pbc: bool,
+    compensated: bool,
     is_soft_wall: bool,
     box_arr: [f32; 3],
     inv_box: [f32; 3],
@@ -206,7 +207,15 @@ fn eval_particle_forces<const HALF: bool, const SW: bool>(
             }
             let pos_j = Vec3::new(p_j.pos_radius[0], p_j.pos_radius[1], p_j.pos_radius[2]);
             let (bx, ib) = (params.box_arr, params.inv_box);
-            let dr = min_image_vec(pos_i, pos_j, bx, ib, params.is_3d, params.is_pbc);
+            let dr = min_image_vec(
+                pos_i,
+                pos_j,
+                bx,
+                ib,
+                params.is_3d,
+                params.is_pbc,
+                params.compensated,
+            );
             let r2 = dr.length_squared();
             if r2 < 1e-10 || r2 > cache.max_r_cut_sq {
                 return ControlFlow::Continue(());
@@ -305,7 +314,15 @@ impl CpuSimulation {
                     }
                     let p_j = &particles[j];
                     let pos_j = Vec3::new(p_j.pos_radius[0], p_j.pos_radius[1], p_j.pos_radius[2]);
-                    let dr = min_image_vec(pos_i, pos_j, box_arr, inv_box, is_3d, is_pbc);
+                    let dr = min_image_vec(
+                        pos_i,
+                        pos_j,
+                        box_arr,
+                        inv_box,
+                        is_3d,
+                        is_pbc,
+                        cfg.simulation.compensated_drift,
+                    );
                     let r2 = dr.length_squared();
                     if r2 >= 1e-10 && r2 <= upper_sq {
                         lc += if lower > 0.0 && r2 <= lower_sq {
@@ -330,6 +347,7 @@ impl CpuSimulation {
         let params = ForceEvalParams {
             is_3d,
             is_pbc: cfg.simulation.boundary == BoundaryMode::Periodic,
+            compensated: cfg.simulation.compensated_drift,
             is_soft_wall: cfg.simulation.boundary == BoundaryMode::SoftWall,
             box_arr: cfg.simulation.size.as_array(is_3d),
             inv_box: self.grid.inv_box(),
