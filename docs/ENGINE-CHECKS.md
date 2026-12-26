@@ -29,6 +29,20 @@ Each sampled particle is checked against every other particle. Coordination and 
 
 Inspect `notes`, `near_force_cap` and `near_velocity_cap`. These counts describe only the current frame and cannot count earlier clipping. Vary `--displacement` and select specific atoms with `--ids 2,4`. Check the physical range before changing the tolerance. Magnetic and vortex forces need separate tests.
 
+## 监测中间帧 / Monitoring intermediate frames
+
+```powershell
+.\particle-dance.exe check-forces tools/examples/coordination.yml --start-from tools/examples/coordination.xyz --backend cpu --steps 1000 --monitor-every 16 --reject-caps --max-energy-change-per-particle 0.0001 --strict --out-json monitored.json
+```
+
+`--monitor-every` 从起始帧开始，每隔指定步数读取一次全体粒子，也包含不足一个间隔的末帧。上例共检查 64 帧。每帧以双精度累加报告的粒子势能、动能和动量，记录相对初始帧的最大 $|E-E_0|/N$ 和 $|\mathbf P-\mathbf P_0|/N$ 以及对应步数。汇总不保留整段轨迹。GPU 每次采样都要回读，测速度时请关闭监测。
+
+The interval starts at the initial frame. The last frame is always included, even for a short final interval. This example samples 64 frames. Each sample reduces reported particle potential energies, kinetic energies and momenta in double precision. The summary retains peak $|E-E_0|/N$ and $|\mathbf P-\mathbf P_0|/N$ and their steps without storing the full trajectory. GPU monitoring requires a readback per sample. Disable it for timing.
+
+`--reject-caps` 在任一观测帧有粒子受力或速度达到相应上限的 99.999% 时返回失败。即使每步采样，也看不到单步内部的所有裁剪。`--max-energy-change-per-particle` 指定允许的每粒子能量变化峰值，示例阈值只适用于本次数值实验。控温、控压、反应、外力或墙壁可能改变能量或动量。仅末帧进行受力差分。判断结果请同时看 `report.outcome`、`monitor.summary` 和 `failures`。监测阈值独立于 `--strict`，超出阈值时仍写出报告。
+
+`--reject-caps` returns failure if a particle reaches 99.999% of a force or speed limit in any sampled frame. Sampling every step can still miss clipping within a step. The energy threshold in the example applies only to this numerical test. Thermostats, barostats, reactions, fields or walls may change energy or momentum. The final frame alone receives the force derivative check. Read `report.outcome`, `monitor.summary` and `failures` together. The monitoring limits operate independently of `--strict` and preserve the report on threshold failure.
+
 ## 解析轨迹与守恒性 / Analytic trajectories and conservation
 
 ```powershell

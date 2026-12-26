@@ -1,6 +1,8 @@
 use anyhow::{ensure, Result};
-use hive_core::force_check::{check, Comparison, Outcome, Report, Settings, DEFAULT_BULK_LIMIT};
-use hive_core::{ensure_valid_config, RuntimeOverrides};
+use hive_core::force_check::{
+    check, Comparison, Outcome, Report, Settings, TrajectoryMonitor, DEFAULT_BULK_LIMIT,
+};
+use hive_core::{ensure_valid_config, GpuStatsOut, ParticleSnapshot, RuntimeOverrides};
 
 use super::{json_report, start::load_start_frame, SimBackend};
 use crate::cli::CheckForcesArgs;
@@ -48,6 +50,53 @@ fn print_report(report: &Report) {
     }
 }
 
+fn print_monitor(m: &TrajectoryMonitor) {
+    println!(
+        "Monitored {} frames | peak |dE|/N {:.6e} at step {} | peak |dP|/N {:.6e} at step {}",
+        m.samples,
+        m.max_energy_change_per_particle,
+        m.max_energy_change_step,
+        m.max_momentum_change_per_particle,
+        m.max_momentum_change_step
+    );
+    println!(
+        "Frames near caps {} | peak particle counts {} force, {} speed",
+        m.near_cap_frames, m.peak_near_force_cap, m.peak_near_velocity_cap
+    );
+    if let Some(step) = m.first_near_cap_step {
+        println!("First observed near a cap at step {step}");
+    }
+}
+
+/// The default path still has only one readback. A monitored run reuses
+/// its final readback for the independent derivative check.
+fn advance(
+    sim: &mut SimBackend<'_>,
+    steps: u32,
+    every: Option<std::num::NonZeroU32>,
+) -> Result<(ParticleSnapshot, GpuStatsOut, Option<TrajectoryMonitor>)> {
+    let Some(every) = every else {
+        sim.step(steps);
+        let (snapshot, stats) = sim.snapshot_with_stats()?;
+        return Ok((snapshot, stats, None));
+    };
+    let mut left = steps;
+    let mut monitor: Option<TrajectoryMonitor> = None;
+    loop {
+        let (snapshot, stats) = sim.snapshot_with_stats()?;
+        match &mut monitor {
+            None => monitor = Some(TrajectoryMonitor::new(sim.config(), &snapshot)?),
+            Some(m) => m.observe(sim.config(), &snapshot)?,
+        }
+        if left == 0 {
+            return Ok((snapshot, stats, monitor));
+        }
+        let batch = left.min(every.get());
+        sim.step(batch);
+        left -= batch;
+    }
+}
+
 pub fn cmd_check_forces(args: CheckForcesArgs) -> Result<()> {
     let settings = Settings {
         sample: args.sample,
@@ -57,6 +106,12 @@ pub fn cmd_check_forces(args: CheckForcesArgs) -> Result<()> {
         relative: args.rtol,
     };
     settings.validate()?;
+    if let Some(limit) = args.max_energy_change_per_particle {
+        ensure!(
+            limit.is_finite() && limit >= 0.0 && args.steps > 0,
+            "the energy bound needs a finite nonnegative limit and at least one step"
+        );
+    }
     let loaded = args
         .source
         .require_and_load("check-forces", "10_benchmark_100k")?;
@@ -80,8 +135,7 @@ pub fn cmd_check_forces(args: CheckForcesArgs) -> Result<()> {
     } else {
         SimBackend::try_new(&cfg, args.backend, args.seed, &overrides)?
     };
-    sim.step(args.steps);
-    let (snapshot, stats) = sim.snapshot_with_stats()?;
+    let (snapshot, stats, monitor) = advance(&mut sim, args.steps, args.monitor_every)?;
     let tensor = if args.bulk || snapshot.len() <= DEFAULT_BULK_LIMIT {
         Some(sim.pressure_tensor()?)
     } else {
@@ -95,8 +149,27 @@ pub fn cmd_check_forces(args: CheckForcesArgs) -> Result<()> {
         sim.hardware()
     );
     print_report(&report);
+    let mut failures = Vec::new();
+    if args.strict && report.outcome != Outcome::Pass {
+        failures.push(format!("force check did not pass ({:?})", report.outcome));
+    }
+    if let Some(m) = &monitor {
+        print_monitor(m);
+        if let Some(step) = m.first_near_cap_step.filter(|_| args.reject_caps) {
+            failures.push(format!("force or speed near a cap at step {step}"));
+        }
+        if let Some(limit) = args
+            .max_energy_change_per_particle
+            .filter(|&limit| m.max_energy_change_per_particle > limit)
+        {
+            failures.push(format!(
+                "energy change per particle exceeded {limit} at step {}",
+                m.max_energy_change_step
+            ));
+        }
+    }
     if let Some(path) = &args.out_json {
-        let result = serde_json::json!({
+        let mut result = serde_json::json!({
             "schema": "particle-dance.force-check.v1",
             "version": env!("CARGO_PKG_VERSION"),
             "system": cfg.name, "seed": args.seed,
@@ -105,12 +178,17 @@ pub fn cmd_check_forces(args: CheckForcesArgs) -> Result<()> {
             "start": start.map(|s| s.provenance),
             "report": report,
         });
+        if let Some(m) = &monitor {
+            result["monitor"] = serde_json::json!({
+                "every": args.monitor_every,
+                "reject_caps": args.reject_caps,
+                "energy_limit_per_particle": args.max_energy_change_per_particle,
+                "summary": m,
+            });
+        }
+        result["failures"] = serde_json::json!(failures);
         json_report::publish(path, &result)?;
     }
-    ensure!(
-        !args.strict || report.outcome == Outcome::Pass,
-        "force check did not pass ({:?})",
-        report.outcome
-    );
+    ensure!(failures.is_empty(), "{}", failures.join(", "));
     Ok(())
 }

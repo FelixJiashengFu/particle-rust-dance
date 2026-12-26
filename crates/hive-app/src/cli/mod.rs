@@ -134,6 +134,15 @@ pub struct CheckForcesArgs {
     /// Steps to take before checking (use a few on a symmetric lattice)
     #[arg(long, default_value_t = 0)]
     pub steps: u32,
+    /// Sample caps, energy and momentum at the start, every N steps and at the end
+    #[arg(long, value_name = "N")]
+    pub monitor_every: Option<std::num::NonZeroU32>,
+    /// Fail after reporting if a monitored frame reaches 99.999% of a force or speed cap
+    #[arg(long, requires = "monitor_every")]
+    pub reject_caps: bool,
+    /// Fail if any sampled |E - E_initial| / count exceeds this bound in simulation units
+    #[arg(long, requires = "monitor_every", value_name = "LIMIT")]
+    pub max_energy_change_per_particle: Option<f64>,
     /// Number of particles selected at evenly spaced ranks in original ID order
     #[arg(long, default_value_t = 8)]
     pub sample: usize,

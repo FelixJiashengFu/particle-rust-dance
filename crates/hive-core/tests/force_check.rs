@@ -1,4 +1,4 @@
-use hive_core::force_check::{check, Outcome, Report, Settings};
+use hive_core::force_check::{check, Outcome, Report, Settings, TrajectoryMonitor};
 use hive_core::{
     ensure_valid_config, parse_yaml_config, AuxParticleGpu, CpuSimulation, ParticleGpu,
 };
@@ -54,6 +54,47 @@ const POINTS: [[f32; 3]; 5] = [
     [2.5, 4.0, 5.1],
     [11.6, 6.03, 4.17],
 ];
+
+#[test]
+fn monitor_records_transients_even_when_the_last_frame_is_quiet() {
+    let sim = simulation(
+        "  harmonic:\n    A-A: { k: 2, r0: 1, cutoff: 2.5 }",
+        true,
+        &POINTS,
+    );
+    let cfg = sim.config();
+    let mut frame = sim.snapshot();
+    frame.step = 31;
+    frame.velocities.fill([0.0; 3]);
+    frame.forces.fill([0.0; 3]);
+    frame.potential_energies.fill(0.0);
+    frame.potential_energies[0] = 1.0e8;
+    let mut monitor = TrajectoryMonitor::new(cfg, &frame).unwrap();
+    assert!(monitor.observe(cfg, &frame).is_err());
+    let mut spike = frame.clone();
+    spike.step = 34;
+    spike.velocities[1] = [0.25, 0.0, 0.0];
+    spike.forces[2][1] = cfg.simulation.max_force;
+    monitor.observe(cfg, &spike).unwrap();
+    frame.step = 36;
+    monitor.observe(cfg, &frame).unwrap();
+    assert_eq!(monitor.samples, 3);
+    assert_eq!(monitor.max_energy_change_per_particle, 0.0625 / 5.0);
+    assert_eq!(monitor.max_energy_change_step, 34);
+    assert_eq!(monitor.max_momentum_change_per_particle, 0.5 / 5.0);
+    assert_eq!(monitor.max_momentum_change_step, 34);
+    assert_eq!(monitor.near_cap_frames, 1);
+    assert_eq!(monitor.first_near_cap_step, Some(34));
+    assert_eq!(monitor.peak_near_force_cap, 1);
+    assert_eq!(monitor.last.near_force_cap, 0);
+    assert_eq!(monitor.last.energy, monitor.initial.energy);
+    frame.step += 1;
+    frame.velocities[1][2] = f32::NAN;
+    assert!(monitor.observe(cfg, &frame).is_err());
+    frame.velocities.clear();
+    assert!(monitor.observe(cfg, &frame).is_err());
+    assert_eq!(monitor.samples, 3);
+}
 
 #[test]
 fn reference_checks_radial_angular_and_environment_terms_and_all_tensor_components() {

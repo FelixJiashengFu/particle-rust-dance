@@ -87,6 +87,96 @@ fn run(path: &Path, extra: &[&str]) -> Output {
 }
 
 #[test]
+fn monitor_includes_initial_and_tail_frames_without_changing_the_trajectory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("model.yml"),
+        CFG.replace("maxVelocity: 100", "maxVelocity: 1"),
+    )
+    .unwrap();
+    // The first atom starts at the speed threshold, moving against the force.
+    fs::write(
+        dir.join("start.xyz"),
+        XYZ.replace("A 3.00 4.00 4.00 0 ", "A 3.00 4.00 4.00 1 "),
+    )
+    .unwrap();
+    let read = |name: &str| -> Value {
+        serde_json::from_slice(&fs::read(dir.join(name)).unwrap()).unwrap()
+    };
+    assert!(run(dir, &["--steps", "11", "--out-json", "plain.json"])
+        .status
+        .success());
+    let plain = read("plain.json");
+    assert!(plain.get("monitor").is_none());
+    let output = run(
+        dir,
+        &[
+            "--steps",
+            "11",
+            "--monitor-every",
+            "4",
+            "--reject-caps",
+            "--out-json",
+            "guard.json",
+        ],
+    );
+    assert!(!output.status.success());
+    let guarded = read("guard.json");
+    let m = &guarded["monitor"]["summary"];
+    assert_eq!(m["samples"], 4);
+    assert_eq!(m["first_near_cap_step"], 0);
+    assert_eq!(m["last"]["step"], 11);
+    assert_eq!(m["last"]["near_velocity_cap"], 0);
+    assert_eq!(m["peak_near_velocity_cap"], 1);
+    assert_eq!(guarded["report"], plain["report"]);
+    assert_eq!(guarded["report"]["outcome"], "pass");
+    assert!(guarded["failures"][0]
+        .as_str()
+        .unwrap()
+        .contains("near a cap"));
+    let output = run(
+        dir,
+        &[
+            "--monitor-every",
+            "4",
+            "--steps",
+            "11",
+            "--max-energy-change-per-particle",
+            "0",
+            "--out-json",
+            "energy.json",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(read("energy.json")["failures"][0]
+        .as_str()
+        .unwrap()
+        .contains("energy change"));
+    assert!(
+        run(dir, &["--monitor-every", "3", "--out-json", "initial.json"])
+            .status
+            .success()
+    );
+    assert_eq!(read("initial.json")["monitor"]["summary"]["samples"], 1);
+    assert!(!run(dir, &["--monitor-every", "0"]).status.success());
+    assert!(!run(dir, &["--reject-caps"]).status.success());
+    assert!(!run(
+        dir,
+        &[
+            "--monitor-every",
+            "1",
+            "--steps",
+            "2",
+            "--max-energy-change-per-particle",
+            "NaN"
+        ]
+    )
+    .status
+    .success());
+}
+
+#[test]
 fn force_check_recomputes_imported_frames_writes_once_and_propagates_strict_failures() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

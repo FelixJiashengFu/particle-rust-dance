@@ -47,6 +47,39 @@ struct Arm {
     factor: f64,
 }
 
+pub(super) fn validate_particles(frame: &ParticleSnapshot, species_count: usize) -> Result<()> {
+    let n = frame.positions.len();
+    ensure!(
+        n > 0
+            && [
+                frame.types.len(),
+                frame.velocities.len(),
+                frame.potential_energies.len(),
+                frame.forces.len(),
+                frame.orig_ids.len(),
+            ]
+            .iter()
+            .all(|&len| len == n),
+        "expected a non-empty frame with complete per-particle data"
+    );
+    ensure!(
+        frame.types.iter().all(|&t| (t as usize) < species_count),
+        "unknown particle type"
+    );
+    ensure!(
+        frame
+            .positions
+            .iter()
+            .chain(&frame.velocities)
+            .chain(&frame.forces)
+            .flatten()
+            .chain(&frame.potential_energies)
+            .all(|v| v.is_finite()),
+        "frame contains non-finite values"
+    );
+    Ok(())
+}
+
 impl<'a> Model<'a> {
     pub fn new(cfg: &SimulationConfig, frame: &'a ParticleSnapshot) -> Result<Self> {
         let s = &cfg.simulation;
@@ -56,35 +89,7 @@ impl<'a> Model<'a> {
             species.iter().all(|p| p.convert_meta[1] as u32 & (INDIV_MAGNETIC | INDIV_VORTEX) == 0 && p.magnetic_vec[3] == 0.0),
             "magnetic and vortex forces have no position-only potential. Remove those fields to check the other forces"
         );
-        let n = frame.positions.len();
-        ensure!(
-            n > 0
-                && [
-                    frame.types.len(),
-                    frame.velocities.len(),
-                    frame.potential_energies.len(),
-                    frame.forces.len(),
-                    frame.orig_ids.len(),
-                ]
-                .iter()
-                .all(|&len| len == n),
-            "expected a non-empty frame with complete per-particle data"
-        );
-        ensure!(
-            frame.types.iter().all(|&t| (t as usize) < species.len()),
-            "unknown particle type"
-        );
-        ensure!(
-            frame
-                .positions
-                .iter()
-                .chain(&frame.velocities)
-                .chain(&frame.forces)
-                .flatten()
-                .chain(&frame.potential_energies)
-                .all(|v| v.is_finite()),
-            "frame contains non-finite values"
-        );
+        validate_particles(frame, species.len())?;
         let mut edges = DVec3::from_array(frame.box_size.map(f64::from));
         if axes == 2 {
             edges.z = 1.0;
