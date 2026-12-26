@@ -127,7 +127,7 @@ Configuration caps are 1,000,000 particles, 256 species, 262,144 simulation grid
 5. **[`forces_and_step.wgsl`](../crates/hive-gpu/src/shaders/forces_and_step.wgsl)（力场计算与后半步积分）**：
    - 启用 3 体 Stillinger–Weber 时先从 `particles_out` 读入 `sw_eval_three_body` 预计算的三体力、势能与维里作为初值，再对 $`3^d`$ 邻域内的非自相互作用粒子累加全部 **9 种两体势**、**5 种个体外力**、**SoftWall WCA 边界力**以及**交互式鼠标笔刷**（`Attract` / `Repel` / `Vortex` / `Heat` / `Freeze`）。
    - 执行力裁剪与后半步速度更新，并将重排后的粒子写入 `particles_a`（同时将更新后的 `aux_b` 拷回 `aux_a`）。
-   - 每次上传相互作用表时，[GPU 管线选择](../crates/hive-gpu/src/compute/stages/forces/variants.rs)检查所有粒子对的势类型。各项都使用同一种势且没有平滑开关，或全部没有粒子对势时，按需编译和复用专用管线。数值参数仍来自当前粒子对表。混合势和开启平滑开关的配置使用通用管线。
+   - 每次上传相互作用表时，[GPU 管线选择](../crates/hive-gpu/src/compute/stages/forces/variants.rs)检查整张表的势类型。最多两种标志且没有平滑开关时，只编译可能出现的项。各物种对使用不同势时仍读取各自的掩码，所有数值参数均来自当前粒子对表。每个引擎只保留一条额外的专用力管线。更多种势或启用平滑开关时使用通用管线。
 6. **`reduce_stats.wgsl`（树形统计归约与控温器）**：
    - 两级工作组树形归约计算出 `GpuStatsOut = [sum_v2, sum_ke, sum_pe, sum_virial]`。
    - 对 `VelocityVerlet`，Berendsen 和 Nosé–Hoover 使用控温前的归约量计算缩放，Langevin 速度更新直接使用随机项。最后一步按调度归约更新后的状态。

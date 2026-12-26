@@ -21,6 +21,7 @@
 // A homogeneous table can use a pipeline constant instead of loading and
 // dispatching every potential for every neighbor. The default is general.
 override FIXED_PAIR_FLAGS: u32 = 0xffffffffu;
+override POSSIBLE_PAIR_FLAGS: u32 = 0xffffffffu;
 
 struct ForceEvalResult {
     force: vec3<f32>,
@@ -90,7 +91,7 @@ fn compute_particle_forces(id: u32, p_i: ParticleGpu, local_i: f32) -> ForceEval
                     let pair_idx = select(type_i * num_species + type_j, 0u, num_species == 1u);
                     var flags = FIXED_PAIR_FLAGS;
                     if (FIXED_PAIR_FLAGS == 0xffffffffu) {
-                        flags = pair_table[pair_idx].p_meta.x;
+                        flags = pair_table[pair_idx].p_meta.x & POSSIBLE_PAIR_FLAGS;
                     }
                     if (flags == 0u) {
                         continue;

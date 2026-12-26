@@ -360,7 +360,9 @@ fn specialized_force_dispatch_follows_the_live_table_across_reloads() {
         (plain.as_str(), true),
         (input, false),
         (&uniform, true),
-        (&mixture, false),
+        (&mixture, true),
+        (&format!("{mixture}\n  wca:\n    A-B: {{ sigma: 1.25, epsilon: 0.2 }}"), true),
+        (&format!("{mixture}\n  wca:\n    A-B: {{ sigma: 1.25, epsilon: 0.2 }}\n  harmonic:\n    B-B: {{ k: 0.2, r0: 1.0 }}"), false),
         (&plain.replace("De: 1.0", "De: 2.5"), true),
     ] {
         let cfg = parse_yaml_config(yaml).unwrap();
