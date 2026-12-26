@@ -13,6 +13,7 @@ pub const VERLET_STAGE: ComputeStageDescriptor = ComputeStageDescriptor {
         BindingSpec::storage(1, "particles", false),
         BindingSpec::storage(2, "aux", false),
         BindingSpec::storage(3, "cluster_by_orig", true),
+        BindingSpec::storage(4, "species", true),
     ],
 };
 
@@ -50,6 +51,7 @@ pub(crate) struct VerletBgBuffers<'a> {
     pub particles_a: &'a wgpu::Buffer,
     pub aux_a: &'a wgpu::Buffer,
     pub cluster_upload: &'a wgpu::Buffer,
+    pub species: &'a wgpu::Buffer,
 }
 
 pub(crate) fn create_verlet_bg(
@@ -66,6 +68,7 @@ pub(crate) fn create_verlet_bg(
             buffers.particles_a.as_entire_binding(),
             buffers.aux_a.as_entire_binding(),
             buffers.cluster_upload.as_entire_binding(),
+            buffers.species.as_entire_binding(),
         ],
     )
 }

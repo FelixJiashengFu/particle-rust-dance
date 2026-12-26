@@ -355,7 +355,7 @@ impl CpuSimulation {
         for (p, a) in self.particles.iter().zip(self.aux.iter()) {
             positions.push([p.pos_radius[0], p.pos_radius[1], p.pos_radius[2]]);
             velocities.push([p.vel_inv_mass[0], p.vel_inv_mass[1], p.vel_inv_mass[2]]);
-            forces.push([p.force_pot[0], p.force_pot[1], p.force_pot[2]]);
+            forces.push(p.reported_force(&self.species_gpu));
             potential_energies.push(p.force_pot[3]);
             unwrapped_positions.push([
                 a.unwrapped_local[0],

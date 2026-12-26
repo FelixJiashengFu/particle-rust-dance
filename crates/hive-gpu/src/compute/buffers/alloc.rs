@@ -431,6 +431,7 @@ impl GpuBuffers {
                     particles_a: &particles.particles_a,
                     aux_a: &particles.aux_a,
                     cluster_upload: &particles.cluster_upload,
+                    species: &interactions.species,
                 },
             ),
             bg_local_count: create_local_count_bg(

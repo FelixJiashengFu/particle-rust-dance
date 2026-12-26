@@ -14,7 +14,8 @@ pub struct ParticleGpu {
     pub pos_radius: [f32; 4],
     /// `[vx, vy, vz, inv_mass]`
     pub vel_inv_mass: [f32; 4],
-    /// `[fx, fy, fz, potential_energy]`
+    /// `[fx, fy, fz, potential_energy]`. With magnetic rotation this stores
+    /// only the kick. Use `reported_force` for the instantaneous total.
     pub force_pot: [f32; 4],
     /// `[type_id, orig_id, cluster_id (u32::MAX = unassigned), dU/dz as f32 bits]`.
     /// The fourth lane is used only for conservative coordination forces.
@@ -76,7 +77,7 @@ pub struct SpeciesGpu {
     pub gravity_vec: [f32; 4],
     /// `[ex, ey, ez, 0.0]`
     pub electric_vec: [f32; 4],
-    /// `[bx, by, bz, 0.0]`
+    /// `[bx, by, bz, effective_charge_if_using_magnetic_rotation_else_zero]`
     pub magnetic_vec: [f32; 4],
     /// `[cx, cy, cz, vortex_strength]`
     pub vortex_params: [f32; 4],
@@ -158,7 +159,7 @@ pub struct SimUniformsGpu {
     pub counts: [u32; 4],
     /// `[integrator_mode (0=Verlet,1=Langevin,2=Minimize), thermostat_mode (0=None,1=Berendsen,2=Langevin,3=NoseHoover), step_index, step_rng_key]`
     pub modes: [u32; 4],
-    /// `[brush_mode, sw_enabled, coordination (0=none,1=legacy,2=conservative) | 4 if compensated, reaction_count]`
+    /// `[brush_mode, sw_enabled, coordination (0/1/2) | 4 if compensated | 8 for magnetic rotation, reaction_count]`
     pub flags: [u32; 4],
     /// `[width, height, depth (0 in 2D), min_cell_size]` (shaders derive per-axis cell widths as `box_size.xyz / grid_cells.xyz`)
     pub box_size: [f32; 4],

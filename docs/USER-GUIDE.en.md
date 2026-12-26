@@ -968,7 +968,13 @@ The reference differentiates double-precision energy at two step sizes. It uses 
 
 Inspect force caps, near contacts, abrupt cutoffs and missing long-range neighbors first. The reference omits clipping and does not use the engine grid. Remove magnetic fields and vortices for this test. Passing one frame does not validate the physical parameters or long-time dynamics.
 
-The [theory notes](THEORY.md) explain three optional settings. `tersoff_conservative` includes the effect of changing coordination. `switchOn` and `switchOff` smoothly taper a radial potential. `simulation.compensatedDrift: true` retains sub-resolution motion. Preserve an exact checkpoint to keep the rounding residuals.
+The [theory notes](THEORY.md) explain the optional settings. `tersoff_conservative` includes the effect of changing coordination. `switchOn` and `switchOff` smoothly taper a radial potential. `simulation.compensatedDrift: true` retains sub-resolution motion. Preserve an exact checkpoint to keep the rounding residuals.
+
+For magnetic dynamics use `simulation.magneticRotation: true` to integrate the field as a midpoint rotation. The legacy field convention treats zero charge as unit effective charge. Target the field only at intended species. To test the orbit, run the following command and check that the kinetic energy stays close to 0.5. Halve the time step to check the phase.
+
+```sh
+./particle-dance run tools/examples/cyclotron.yml --start-from tools/examples/cyclotron.xyz --steps 10000 --backend gpu --out-csv orbit.csv
+```
 
 ### `bench`
 

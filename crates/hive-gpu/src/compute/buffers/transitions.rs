@@ -185,6 +185,7 @@ impl GpuBuffers {
                     particles_a: &self.particles_a,
                     aux_a: &self.aux_a,
                     cluster_upload: &self.cluster_upload,
+                    species: &self.species,
                 },
             );
         }

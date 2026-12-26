@@ -5,7 +5,8 @@ use glam::Vec3;
 use rayon::prelude::*;
 
 use crate::config::{BoundaryMode, IntegratorMode, ThermostatMode};
-use crate::gpu_types::{AuxParticleGpu, ParticleGpu};
+use crate::gpu_types::{AuxParticleGpu, ParticleGpu, SpeciesGpu};
+use crate::potentials::rotate_drift;
 use crate::potentials::{derive_rng_seed, rand_normal3, step_rng_key, SOFT_WALL_CLAMP_EPS};
 
 use super::ordered_sum::ordered_sum;
@@ -165,10 +166,15 @@ impl CpuSimulation {
     }
 
     fn integrate_positions_and_boundaries(&mut self, p: StepParams) {
+        let fields = if self.effective_config.simulation.magnetic_rotation {
+            self.species_gpu.as_slice()
+        } else {
+            &[]
+        };
         let (aux, residuals) = self.aux.split_at_mut(self.particles.len());
         if residuals.is_empty() {
             for_each_pair_mut(&mut self.particles, aux, DRIFT_GRAIN, |(part, a)| {
-                Self::drift_particle(part, a, None, p);
+                Self::drift_particle(part, a, None, p, fields);
             });
         } else if aux.len() < 2 * DRIFT_GRAIN || rayon::current_num_threads() == 1 {
             for ((part, a), errors) in self
@@ -177,7 +183,7 @@ impl CpuSimulation {
                 .zip(aux)
                 .zip(residuals.as_chunks_mut::<2>().0)
             {
-                Self::drift_particle(part, a, Some(errors), p);
+                Self::drift_particle(part, a, Some(errors), p, fields);
             }
         } else {
             self.particles
@@ -185,7 +191,9 @@ impl CpuSimulation {
                 .zip(aux.par_iter_mut())
                 .zip(residuals.par_chunks_exact_mut(2))
                 .with_min_len(DRIFT_GRAIN)
-                .for_each(|((part, a), errors)| Self::drift_particle(part, a, Some(errors), p));
+                .for_each(|((part, a), errors)| {
+                    Self::drift_particle(part, a, Some(errors), p, fields)
+                });
         }
     }
 
@@ -195,7 +203,11 @@ impl CpuSimulation {
         aux: &mut AuxParticleGpu,
         residuals: Option<&mut [AuxParticleGpu]>,
         p: StepParams,
+        fields: &[SpeciesGpu],
     ) {
+        let field = fields
+            .get(part.type_id() as usize)
+            .and_then(SpeciesGpu::rotation_field);
         let mut pos = Vec3::new(part.pos_radius[0], part.pos_radius[1], part.pos_radius[2]);
         let mut vel = sanitize_vec3(Vec3::new(
             part.vel_inv_mass[0],
@@ -218,13 +230,13 @@ impl CpuSimulation {
         match p.integrator {
             IntegratorMode::VelocityVerlet => {
                 vel += acc * (0.5 * p.dt);
-                pos += vel * p.dt;
+                pos += rotate_drift(&mut vel, p.dt, inv_mass, field);
             }
             IntegratorMode::Langevin => {
                 // BAOAB: B (half) -> A (half) -> O -> A (half)
                 vel += acc * (0.5 * p.dt);
                 vel = clamp_vec3_finite(vel, p.max_vel);
-                pos += vel * (0.5 * p.dt);
+                pos += rotate_drift(&mut vel, 0.5 * p.dt, inv_mass, field);
                 let sigma_v = ((1.0 - p.c1 * p.c1) * p.target_kt * inv_mass)
                     .max(0.0)
                     .sqrt();
@@ -237,7 +249,7 @@ impl CpuSimulation {
                 if !p.is_3d {
                     vel.z = 0.0;
                 }
-                pos += vel * (0.5 * p.dt);
+                pos += rotate_drift(&mut vel, 0.5 * p.dt, inv_mass, field);
             }
             IntegratorMode::Minimize => {
                 let max_disp = (p.max_vel * p.dt).min(p.min_grid_size * 0.25);

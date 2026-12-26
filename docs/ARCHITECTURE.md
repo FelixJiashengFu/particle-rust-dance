@@ -75,7 +75,7 @@ Rust 的共享结构体在 [gpu_types.rs](../crates/hive-core/src/gpu_types.rs) 
 
 计算阶段按每阶段最多 8 个存储缓冲区设计。[compute 模块](../crates/hive-gpu/src/compute/mod.rs)（[compute/stages/](../crates/hive-gpu/src/compute/stages/mod.rs)）将整个计算管线拆分为 16 个独立绑定组，每个组绑定数量如下：
 - `bgl_spatial_hash`：8 个 Storage Buffer（`particles_src`, `aux_src`, `cell_counts`, `cell_offsets`, `cell_cursor`, `particles_dst`, `aux_dst`, `cell_items`）
-- `bgl_verlet`：3 个 Storage Buffer
+- `bgl_verlet`：4 个 Storage Buffer（`particles`, `aux`, `cluster_by_orig`, `species`）
 - `bgl_local_count`：5 个 Storage Buffer，含作用参数表
 - `bgl_sw_build`：6 个 Storage Buffer（`particles_in`, `cell_offsets`, `cell_counts`, `pair_table`, `sw_bonds`, `sw_counts`）
 - `bgl_sw_eval`：8 个 Storage Buffer（`particles_in`, `cell_offsets`, `cell_counts`, `pair_table`, `sw_bonds`, `sw_counts`, `particles_out`, `sw_triplets`）
@@ -92,7 +92,7 @@ Rust 的共享结构体在 [gpu_types.rs](../crates/hive-core/src/gpu_types.rs) 
 - `bgl_stress_reduce`：2 个 Storage Buffer（`partials`, `series`）
 
 ### English Summary
-Shared Rust/WGSL layouts use mostly four-component, 16-byte field blocks. Layout tests compare sizes and field offsets (`ParticleGpu` 64 B, `AuxParticleGpu` 16 B, `SpeciesGpu` 144 B, `PairInteractionGpu` 240 B, `SimUniformsGpu` 160 B, `GpuStatsOut` 16 B, `ReactionRuleGpu` 32 B, `VisualUniformsGpu` 144 B, `CameraUniformsGpu` 336 B, `BondInstanceGpu` 48 B, `DrawIndirectArgsGpu` 16 B, `ThermoStateGpu` 32 B). Every one of the 16 compute bind-group layouts in [compute/mod.rs](../crates/hive-gpu/src/compute/mod.rs) ([forces.rs](../crates/hive-gpu/src/compute/stages/forces.rs), [visualization.rs](../crates/hive-gpu/src/compute/stages/visualization.rs), [stress.rs](../crates/hive-gpu/src/compute/stages/stress.rs)) uses at most 8 storage buffers (`bgl_sw_eval`/`bgl_forces`/`bgl_spatial_hash`/`bgl_stress_three_body` = 8, `bgl_reactions`/`bgl_color`/`bgl_bonds` = 7, `bgl_sw_build`/`bgl_stress_pairs` = 6, `bgl_reduce`/`bgl_local_count` = 5, `bgl_verlet`/`bgl_trail_update`/`bgl_pick` = 3, `bgl_stress_reduce` = 2, `bgl_progress` = 1).
+Shared Rust/WGSL layouts use mostly four-component, 16-byte field blocks. Layout tests compare sizes and field offsets (`ParticleGpu` 64 B, `AuxParticleGpu` 16 B, `SpeciesGpu` 144 B, `PairInteractionGpu` 240 B, `SimUniformsGpu` 160 B, `GpuStatsOut` 16 B, `ReactionRuleGpu` 32 B, `VisualUniformsGpu` 144 B, `CameraUniformsGpu` 336 B, `BondInstanceGpu` 48 B, `DrawIndirectArgsGpu` 16 B, `ThermoStateGpu` 32 B). Every one of the 16 compute bind-group layouts in [compute/mod.rs](../crates/hive-gpu/src/compute/mod.rs) ([forces.rs](../crates/hive-gpu/src/compute/stages/forces.rs), [visualization.rs](../crates/hive-gpu/src/compute/stages/visualization.rs), [stress.rs](../crates/hive-gpu/src/compute/stages/stress.rs)) uses at most 8 storage buffers (`bgl_sw_eval`/`bgl_forces`/`bgl_spatial_hash`/`bgl_stress_three_body` = 8, `bgl_reactions`/`bgl_color`/`bgl_bonds` = 7, `bgl_sw_build`/`bgl_stress_pairs` = 6, `bgl_reduce`/`bgl_local_count` = 5, `bgl_verlet` = 4, `bgl_trail_update`/`bgl_pick` = 3, `bgl_stress_reduce` = 2, `bgl_progress` = 1).
 
 
 配置上限为 1,000,000 个粒子、256 个物种、262,144 个模拟网格单元和每帧 200 步。GPU 每批最多 64 个时间步，并校验设备允许的工作组调度维度、缓冲区大小与绑定范围。缓冲区大小与存储绑定的上限取自显卡，其余限制保持 WebGPU 默认值，因此着色器仍可移植。实际可用规模取决于设备限制。

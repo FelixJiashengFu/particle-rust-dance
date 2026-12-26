@@ -53,7 +53,7 @@ impl<'a> Model<'a> {
         let axes = if s.three_dimensions { 3 } else { 2 };
         let species = cfg.to_gpu_species();
         ensure!(
-            species.iter().all(|p| p.convert_meta[1] as u32 & (INDIV_MAGNETIC | INDIV_VORTEX) == 0),
+            species.iter().all(|p| p.convert_meta[1] as u32 & (INDIV_MAGNETIC | INDIV_VORTEX) == 0 && p.magnetic_vec[3] == 0.0),
             "magnetic and vortex forces have no position-only potential. Remove those fields to check the other forces"
         );
         let n = frame.positions.len();

@@ -11,6 +11,22 @@
 @group(0) @binding(1) var<storage, read_write> particles: array<ParticleGpu>;
 @group(0) @binding(2) var<storage, read_write> aux: array<AuxParticleGpu>;
 @group(0) @binding(3) var<storage, read> cluster_by_orig: array<i32>;
+@group(0) @binding(4) var<storage, read> species: array<SpeciesGpu>;
+
+// The implicit midpoint rotation preserves speed in a uniform magnetic field.
+// Return the displacement and leave the rotated velocity for the next kick.
+fn drift(v: ptr<function, vec3<f32>>, h: f32, inv_mass: f32, kind: u32) -> vec3<f32> {
+    let initial = *v;
+    if ((uniforms.flags.z & 8u) == 0u || kind >= uniforms.counts.y) { return h * initial; }
+    let field = species[kind].magnetic_vec;
+    if (field.w == 0.0) { return h * initial; }
+    let t = (field.xyz * field.w) * (0.5 * h * inv_mass);
+    let inv_scale = 1.0 / max(1.0, max(abs(t.x), max(abs(t.y), abs(t.z))));
+    let axis = t * inv_scale;
+    let factor = 2.0 / (inv_scale * inv_scale + dot(axis, axis));
+    *v = initial + cross(initial * inv_scale + cross(initial, axis), axis) * factor;
+    return (initial + *v) * (0.5 * h);
+}
 
 @compute @workgroup_size(64, 1, 1)
 fn apply_clusters(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -110,7 +126,7 @@ fn verlet_half(@builtin(global_invocation_id) gid: vec3<u32>) {
         // Langevin BAOAB: B (half-kick), A (half-drift), O (OU noise), A (half-drift)
         vel += 0.5 * dt * force * inv_mass;
         vel = clamp_vel(vel, v_max);
-        pos += 0.5 * dt * vel;
+        pos += drift(&vel, 0.5 * dt, inv_mass, p.p_meta.x);
 
         let dim = select(2.0, 3.0, is_3d);
         let kT = max(target_v2 / dim, 0.0);
@@ -128,11 +144,11 @@ fn verlet_half(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         vel = c1 * vel + sigma_v * noise;
         vel = clamp_vel(vel, v_max);
-        pos += 0.5 * dt * vel;
+        pos += drift(&vel, 0.5 * dt, inv_mass, p.p_meta.x);
     } else {
         // Velocity Verlet: half-kick + full drift
         vel += 0.5 * dt * force * inv_mass;
-        pos += dt * vel;
+        pos += drift(&vel, dt, inv_mass, p.p_meta.x);
     }
 
     if (!is_3d) {

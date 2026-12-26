@@ -969,7 +969,13 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 
 如有差异，先排查限力、粒子过近、突然截断和远邻漏算。参考计算不采用限力或引擎网格。检查前应移除磁场和涡旋。单帧通过只能说明该帧所检项目在容差内，物理参数和长期行为需要另行验证。
 
-[原理说明](THEORY.md)介绍三个可选设置。`tersoff_conservative` 计入配位变化对受力的影响。`switchOn` 和 `switchOff` 让径向势平滑归零。`simulation.compensatedDrift: true` 保留小于坐标分辨率的位移。需要保留舍入余量时请使用检查点。
+[原理说明](THEORY.md)介绍了可选设置。`tersoff_conservative` 计入配位变化对受力的影响。`switchOn` 和 `switchOff` 让径向势平滑归零。`simulation.compensatedDrift: true` 保留小于坐标分辨率的位移。需要保留舍入余量时请使用检查点。
+
+模拟磁场运动时，可用 `simulation.magneticRotation: true` 启用中点旋转积分。原有磁场约定会将零电荷视为单位有效电荷，请只给目标物种指定磁场。运行下面的例子，检查动能是否保持在 0.5 附近。将步长减半还可以核对相位。
+
+```sh
+./particle-dance run tools/examples/cyclotron.yml --start-from tools/examples/cyclotron.xyz --steps 10000 --backend gpu --out-csv orbit.csv
+```
 
 ### `bench` 吞吐性能测试
 

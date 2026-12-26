@@ -175,6 +175,26 @@ Runtime force-field parameter edits refresh forces, energies and virial at the e
 
 Sources / 源码：[CPU integration and reactions](../crates/hive-core/src/cpu_sim/integrator.rs), [GPU drift](../crates/hive-gpu/src/shaders/verlet_half.wgsl), [GPU kick](../crates/hive-gpu/src/shaders/forces_and_step.wgsl), [GPU thermostat](../crates/hive-gpu/src/shaders/reduce_stats.wgsl), [GPU reactions](../crates/hive-gpu/src/shaders/reactions.wgsl).
 
+<a id="magnetic-rotation"></a>
+
+### Magnetic rotation / 磁场旋转积分
+
+With `simulation.magneticRotation: true`, the position kicks exclude the magnetic term. A drift of duration $h$ solves for the new velocity by the implicit midpoint rule. The equation has a direct vector solution. Write $\mathbf t=q_{\rm eff}h\mathbf B/(2m)$.
+
+启用 `simulation.magneticRotation: true` 后，磁场项移至漂移阶段处理。时长为 $h$ 的漂移用隐式中点法求新速度。设 $\mathbf t=q_{\rm eff}h\mathbf B/(2m)$，可直接求解为
+
+$$
+\mathbf v_1-\mathbf v_0=(\mathbf v_0+\mathbf v_1)\times\mathbf t
+=\frac{2(\mathbf v_0+\mathbf v_0\times\mathbf t)\times\mathbf t}{1+\mathbf t\cdot\mathbf t},
+\qquad \Delta\mathbf x=\frac h2(\mathbf v_0+\mathbf v_1).
+$$
+
+Taking the scalar product with $\mathbf v_0+\mathbf v_1$ shows that the field does no work in exact arithmetic. The rotation angle has magnitude $2\arctan |\mathbf t|$. Check the phase by halving the time step. This rule applies once per Verlet drift and twice per Langevin step. The 2D equations use only $B_z$. The legacy field convention of unit effective charge when $|q|\le 10^{-6}$ still applies. Assign the field only to the intended species. Position-force limits apply to the kicks. Snapshots report the instantaneous total force at the current velocity.
+
+方程两边与 $\mathbf v_0+\mathbf v_1$ 做点积，可知精确算术下磁场不做功。每次旋转的角度大小为 $2\arctan |\mathbf t|$，可将步长减半核对相位。每个 Verlet 步旋转一次，每个 Langevin 步旋转两次。二维只取 $B_z$。仍沿用原有电荷约定，$|q|\le 10^{-6}$ 时按单位有效电荷处理，请只给需要的物种指定磁场。限力仅用于速度冲量，快照返回当前速度对应的瞬时总力。
+
+[Cyclotron example / 回旋运动示例](../tools/examples/cyclotron.yml) · [Initial frame / 初始帧](../tools/examples/cyclotron.xyz)
+
 <a id="compensated-drift"></a>
 
 ### Accumulating small displacements / 逐步累积微小位移

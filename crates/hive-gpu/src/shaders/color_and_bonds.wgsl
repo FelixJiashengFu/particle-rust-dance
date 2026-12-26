@@ -24,6 +24,10 @@ fn scalar_metric(id: u32, mode: u32) -> f32 {
     if (mode == 1u) {
         return length(p.vel_inv_mass.xyz);
     } else if (mode == 2u) {
+        if ((uniforms.flags.z & 8u) != 0u && p.p_meta.x < uniforms.counts.y) {
+            let field = species[p.p_meta.x].magnetic_vec;
+            return length(p.force_pot.xyz + cross(p.vel_inv_mass.xyz, field.xyz * field.w));
+        }
         return length(p.force_pot.xyz);
     } else if (mode == 3u) {
         return p.force_pot.w;

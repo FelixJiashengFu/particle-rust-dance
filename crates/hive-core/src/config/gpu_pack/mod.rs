@@ -63,7 +63,8 @@ impl SimulationConfig {
                     2
                 } else {
                     u32::from(self.requires_local_count())
-                }) | (u32::from(self.simulation.compensated_drift) << 2),
+                }) | (u32::from(self.simulation.compensated_drift) << 2)
+                    | (u32::from(self.simulation.magnetic_rotation) << 3),
                 self.gpu_reaction_count() as u32,
             ],
             box_size: [box_arr[0], box_arr[1], box_arr[2], grid_size],
@@ -157,6 +158,20 @@ impl SimulationConfig {
                     }
                 }
 
+                if self.simulation.magnetic_rotation && indiv_flags & INDIV_MAGNETIC != 0 {
+                    // Keep v×B out of the cached position kick. The rotation
+                    // uses the same effective charge as the legacy force.
+                    indiv_flags &= !INDIV_MAGNETIC;
+                    mag[3] = if sp.def.charge.abs() > 1e-6 {
+                        sp.def.charge
+                    } else {
+                        1.0
+                    };
+                    if !self.simulation.three_dimensions {
+                        mag[0] = 0.0;
+                        mag[1] = 0.0;
+                    }
+                }
                 SpeciesGpu {
                     color: sp.def.color_rgba(),
                     phys: [sp.def.radius, mass, 1.0 / mass, sp.def.charge],

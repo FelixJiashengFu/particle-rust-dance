@@ -233,13 +233,13 @@ enum ParamTarget<'a> {
 impl SimulationConfig {
     /// Whether replacing this configuration invalidates cached forces at fixed positions.
     pub fn force_parameters_differ(&self, other: &Self) -> bool {
-        let prev = &self.simulation;
-        let next = &other.simulation;
+        let (prev, next) = (&self.simulation, &other.simulation);
         prev.size != next.size
             || prev.boundary != next.boundary
             || prev.three_dimensions != next.three_dimensions
             || prev.min_grid_size != next.min_grid_size
             || prev.max_force != next.max_force
+            || prev.magnetic_rotation != next.magnetic_rotation
             || prev.wall_sigma != next.wall_sigma
             || prev.wall_epsilon != next.wall_epsilon
             || prev.cutoff_r != next.cutoff_r

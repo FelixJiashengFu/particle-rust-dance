@@ -336,7 +336,16 @@ impl GpuSimulation {
     /// Advances pending single-particle mappings non-blockingly (`PollType::Poll`) and returns
     /// the newest completed particle matching the current `buffer_generation`.
     pub fn poll_particle_readback(&mut self) -> Option<InspectedParticle> {
-        self.inspect_ring.poll(&self.device, self.buffer_generation)
+        let mut record = self
+            .inspect_ring
+            .poll(&self.device, self.buffer_generation)?;
+        if self.effective_config.simulation.magnetic_rotation {
+            let observed = record
+                .particle
+                .reported_force(&self.effective_config.to_gpu_species());
+            record.particle.force_pot[..3].copy_from_slice(&observed);
+        }
+        Some(record)
     }
 
     /// Returns true if a targeted single-particle readback is currently in-flight.

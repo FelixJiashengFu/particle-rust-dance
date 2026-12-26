@@ -64,16 +64,28 @@ pub fn pack_snapshot_particles(
     let mut aux = Vec::with_capacity(n);
     let mut max_orig_id_plus_one: u32 = 0;
     let mut oob_type_count: usize = 0;
+    let rotating = config
+        .simulation
+        .magnetic_rotation
+        .then(|| config.to_gpu_species());
     let mut max_oob_type_id: u32 = 0;
 
     for i in 0..n {
         let pos = sanitize_vec3(snapshot.positions[i]);
         let vel = sanitize_vec3(snapshot.velocities.get(i).copied().unwrap_or([0.0; 3]));
-        let force = sanitize_vec3(snapshot.forces.get(i).copied().unwrap_or([0.0; 3]));
+        let mut force = sanitize_vec3(snapshot.forces.get(i).copied().unwrap_or([0.0; 3]));
         let pot = sanitize_f32(snapshot.potential_energies.get(i).copied().unwrap_or(0.0));
         let unwrapped = sanitize_vec3(snapshot.unwrapped_positions.get(i).copied().unwrap_or(pos));
         let local_count = sanitize_f32(snapshot.local_counts.get(i).copied().unwrap_or(0.0));
         let type_id = snapshot.types.get(i).copied().unwrap_or(0);
+        if let Some(field) = rotating
+            .as_ref()
+            .and_then(|table| table.get(type_id as usize))
+            .and_then(|sp| sp.rotation_field())
+        {
+            force = (glam::Vec3::from_array(force) - glam::Vec3::from_array(vel).cross(field))
+                .to_array();
+        }
         if (type_id as usize) >= num_species {
             oob_type_count += 1;
             max_oob_type_id = max_oob_type_id.max(type_id);
