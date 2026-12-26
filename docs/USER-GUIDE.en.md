@@ -971,6 +971,8 @@ The reference differentiates double-precision energy at two step sizes. It uses 
 
 Inspect force caps, near contacts, abrupt cutoffs and missing long-range neighbors first. The reference omits clipping and does not use the engine grid. Remove magnetic fields and vortices for this test. Passing one frame does not validate the physical parameters or long-time dynamics.
 
+Add `--monitor-every 5 --reject-caps` to the second command to check all particles at steps 0, 5, 10, 15 and 20. A force or speed near its limit triggers failure after saving the report. Inspect `monitor.summary` for the first such step and peak changes in energy and momentum per particle. Set an energy bound with `--max-energy-change-per-particle` if appropriate. Thermostats and fields can exchange energy. Sampling can miss transients. Only the final frame undergoes derivative checks.
+
 For [finite-range alternatives](../tools/examples/finite-range/README.md), open the YAML files in `tools/examples/finite-range/`. The corresponding historical presets remain available. Set `simulation.initialCoreScale: 1.0` for random starts to require at least one core diameter between centers, including across periodic faces. The diameter is the largest positive LJ, WCA or Mie sigma for this pair, or the sum of the configured radii if absent. Placement fails after 2,048 unsuccessful trials for one particle. This option excludes `initialCell` and `initialLattice`. It changes the starting distribution. It does not restrict motion later.
 
 The [theory notes](THEORY.md) explain the optional settings. `tersoff_conservative` includes the effect of changing coordination. `switchOn` and `switchOff` smoothly taper a radial potential. `simulation.compensatedDrift: true` retains sub-resolution motion. Preserve an exact checkpoint to keep the rounding residuals.
@@ -1038,7 +1040,9 @@ Use periodic HIVE Extended XYZ files with particle IDs, species, times and box g
 | `structure-factor` | Use `--k-max` and `--bins` for radial S(k) or `--per-mode` for each ±k pair. `--species` restricts normalization to the selected particles. |
 | `silicon-order` | In 3D check coordination, tetrahedral order and neighbor changes. Defaults are species Si and cutoff 2.8. Use `--per-site` for individual sites. |
 
-For contact survival, tracer dynamics and charge transport, `--max-lag` counts saved frames. Use `--with-provenance` for CSV comments or `--format json` for replica statistics and provenance. `--omit-curves` reduces the JSON size. HTML is available for mixing. These short examples test file handling and units. They cannot establish residence times or long-time conductivity.
+For contact survival, tracer dynamics and charge transport, `--max-lag` counts saved frames. Use `--with-provenance` for CSV comments or `--format json` for replica statistics and provenance.
+
+Use `--omit-curves` to reduce the JSON size. HTML is available for mixing. These short examples test file handling and units. They cannot establish residence times or long-time conductivity.
 
 ```sh
 ./particle-dance run --preset 17 --backend cpu --steps 40 \

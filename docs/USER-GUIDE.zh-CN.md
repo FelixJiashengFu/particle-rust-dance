@@ -972,6 +972,8 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 
 如有差异，先排查限力、粒子过近、突然截断和远邻漏算。参考计算不采用限力或引擎网格。检查前应移除磁场和涡旋。单帧通过只能说明该帧所检项目在容差内，物理参数和长期行为需要另行验证。
 
+在第二条命令中加入 `--monitor-every 5 --reject-caps`，可在第 0、5、10、15、20 步检查全体粒子。接近限力或限速时，保存报告后返回失败。查看 `monitor.summary` 中首次触及阈值的步数、每粒子能量和动量变化峰值。也可用 `--max-energy-change-per-particle` 限定能量变化。控温或外场可能改变总能量。采样间的瞬态可能漏掉，差分核对只在末帧执行。
+
 可在 `tools/examples/finite-range/` 中打开[有限作用范围示例](../tools/examples/finite-range/README.md)。原来的同名预设仍可用于复现。随机初始化设置 `simulation.initialCoreScale: 1.0` 时，中心间距至少为一个核心直径，检查包含周期边界另一侧。直径取该粒子对的 LJ、WCA、Mie 势中最大的正 σ，缺省时取两粒子的配置半径之和。单粒子尝试 2048 次后仍放不下会报错。该选项与 `initialCell` 和 `initialLattice` 互斥，只改变初始分布，不限制后续运动。
 
 [原理说明](THEORY.md)介绍了可选设置。`tersoff_conservative` 计入配位变化对受力的影响。`switchOn` 和 `switchOff` 让径向势平滑归零。`simulation.compensatedDrift: true` 保留小于坐标分辨率的位移。需要保留舍入余量时请使用检查点。
