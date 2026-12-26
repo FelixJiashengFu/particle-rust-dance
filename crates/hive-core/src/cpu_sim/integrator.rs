@@ -2,13 +2,16 @@
 
 use super::parallel::{for_each_mut, for_each_pair_mut};
 use glam::Vec3;
+use rayon::prelude::*;
 
 use crate::config::{BoundaryMode, IntegratorMode, ThermostatMode};
-use crate::gpu_types::ParticleGpu;
+use crate::gpu_types::{AuxParticleGpu, ParticleGpu};
 use crate::potentials::{derive_rng_seed, rand_normal3, step_rng_key, SOFT_WALL_CLAMP_EPS};
 
 use super::ordered_sum::ordered_sum;
 use super::{clamp_vec3_finite, sanitize_vec3, CpuSimulation};
+
+mod compensated;
 
 const VELOCITY_GRAIN: usize = 2048;
 const DRIFT_GRAIN: usize = 512;
@@ -162,90 +165,117 @@ impl CpuSimulation {
     }
 
     fn integrate_positions_and_boundaries(&mut self, p: StepParams) {
-        for_each_pair_mut(
-            &mut self.particles,
-            &mut self.aux,
-            DRIFT_GRAIN,
-            |(part, aux)| {
-                let mut pos = Vec3::new(part.pos_radius[0], part.pos_radius[1], part.pos_radius[2]);
-                let mut vel = sanitize_vec3(Vec3::new(
-                    part.vel_inv_mass[0],
-                    part.vel_inv_mass[1],
-                    part.vel_inv_mass[2],
-                ));
-                let inv_mass = part.vel_inv_mass[3];
-                let force = sanitize_vec3(Vec3::new(
-                    part.force_pot[0],
-                    part.force_pot[1],
-                    part.force_pot[2],
-                ));
-                let acc = force * inv_mass;
-                let old_pos = pos;
+        let (aux, residuals) = self.aux.split_at_mut(self.particles.len());
+        if residuals.is_empty() {
+            for_each_pair_mut(&mut self.particles, aux, DRIFT_GRAIN, |(part, a)| {
+                Self::drift_particle(part, a, None, p);
+            });
+        } else if aux.len() < 2 * DRIFT_GRAIN || rayon::current_num_threads() == 1 {
+            for ((part, a), errors) in self
+                .particles
+                .iter_mut()
+                .zip(aux)
+                .zip(residuals.as_chunks_mut::<2>().0)
+            {
+                Self::drift_particle(part, a, Some(errors), p);
+            }
+        } else {
+            self.particles
+                .par_iter_mut()
+                .zip(aux.par_iter_mut())
+                .zip(residuals.par_chunks_exact_mut(2))
+                .with_min_len(DRIFT_GRAIN)
+                .for_each(|((part, a), errors)| Self::drift_particle(part, a, Some(errors), p));
+        }
+    }
 
-                match p.integrator {
-                    IntegratorMode::VelocityVerlet => {
-                        vel += acc * (0.5 * p.dt);
-                        pos += vel * p.dt;
-                    }
-                    IntegratorMode::Langevin => {
-                        // BAOAB: B (half) -> A (half) -> O -> A (half)
-                        vel += acc * (0.5 * p.dt);
-                        vel = clamp_vec3_finite(vel, p.max_vel);
-                        pos += vel * (0.5 * p.dt);
-                        let sigma_v = ((1.0 - p.c1 * p.c1) * p.target_kt * inv_mass)
-                            .max(0.0)
-                            .sqrt();
-                        let noise = rand_normal3(
-                            part.meta[1] ^ p.step_idx.wrapping_mul(747_796_405) ^ p.rng_key,
-                            p.is_3d,
-                        );
-                        vel = vel * p.c1 + noise * sigma_v;
-                        vel = clamp_vec3_finite(vel, p.max_vel);
-                        if !p.is_3d {
-                            vel.z = 0.0;
-                        }
-                        pos += vel * (0.5 * p.dt);
-                    }
-                    IntegratorMode::Minimize => {
-                        let max_disp = (p.max_vel * p.dt).min(p.min_grid_size * 0.25);
-                        let disp = clamp_vec3_finite(acc * p.dt, max_disp);
-                        pos += disp;
-                        vel = Vec3::ZERO;
-                    }
-                }
+    #[inline(always)]
+    fn drift_particle(
+        part: &mut ParticleGpu,
+        aux: &mut AuxParticleGpu,
+        residuals: Option<&mut [AuxParticleGpu]>,
+        p: StepParams,
+    ) {
+        let mut pos = Vec3::new(part.pos_radius[0], part.pos_radius[1], part.pos_radius[2]);
+        let mut vel = sanitize_vec3(Vec3::new(
+            part.vel_inv_mass[0],
+            part.vel_inv_mass[1],
+            part.vel_inv_mass[2],
+        ));
+        let inv_mass = part.vel_inv_mass[3];
+        let force = sanitize_vec3(Vec3::new(
+            part.force_pot[0],
+            part.force_pot[1],
+            part.force_pot[2],
+        ));
+        let acc = force * inv_mass;
+        let old_pos = pos;
+        // Accumulate the two BAOAB drifts before adding either to a large coordinate.
+        if residuals.is_some() {
+            pos = Vec3::ZERO;
+        }
 
-                if !p.is_3d {
-                    pos.z = 0.0;
-                    vel.z = 0.0;
-                }
-
-                // Update continuous unwrapped position before applying periodic wrapping
-                let mut unwrapped = Vec3::new(
-                    aux.unwrapped_local[0],
-                    aux.unwrapped_local[1],
-                    aux.unwrapped_local[2],
-                ) + (pos - old_pos);
-
-                apply_boundary(
-                    &mut pos,
-                    &mut vel,
-                    &mut unwrapped,
-                    p.boundary,
-                    p.box_arr,
+        match p.integrator {
+            IntegratorMode::VelocityVerlet => {
+                vel += acc * (0.5 * p.dt);
+                pos += vel * p.dt;
+            }
+            IntegratorMode::Langevin => {
+                // BAOAB: B (half) -> A (half) -> O -> A (half)
+                vel += acc * (0.5 * p.dt);
+                vel = clamp_vec3_finite(vel, p.max_vel);
+                pos += vel * (0.5 * p.dt);
+                let sigma_v = ((1.0 - p.c1 * p.c1) * p.target_kt * inv_mass)
+                    .max(0.0)
+                    .sqrt();
+                let noise = rand_normal3(
+                    part.meta[1] ^ p.step_idx.wrapping_mul(747_796_405) ^ p.rng_key,
                     p.is_3d,
                 );
+                vel = vel * p.c1 + noise * sigma_v;
+                vel = clamp_vec3_finite(vel, p.max_vel);
+                if !p.is_3d {
+                    vel.z = 0.0;
+                }
+                pos += vel * (0.5 * p.dt);
+            }
+            IntegratorMode::Minimize => {
+                let max_disp = (p.max_vel * p.dt).min(p.min_grid_size * 0.25);
+                let disp = clamp_vec3_finite(acc * p.dt, max_disp);
+                pos += disp;
+                vel = Vec3::ZERO;
+            }
+        }
 
-                part.pos_radius[0] = pos.x;
-                part.pos_radius[1] = pos.y;
-                part.pos_radius[2] = pos.z;
-                part.vel_inv_mass[0] = vel.x;
-                part.vel_inv_mass[1] = vel.y;
-                part.vel_inv_mass[2] = vel.z;
-                aux.unwrapped_local[0] = unwrapped.x;
-                aux.unwrapped_local[1] = unwrapped.y;
-                aux.unwrapped_local[2] = unwrapped.z;
-            },
-        );
+        if !p.is_3d {
+            pos.z = 0.0;
+            vel.z = 0.0;
+        }
+
+        let mut unwrapped = Vec3::from_slice(&aux.unwrapped_local);
+        if let Some(errors) = residuals {
+            compensated::advance(p, old_pos, &mut pos, &mut vel, &mut unwrapped, errors);
+        } else {
+            unwrapped += pos - old_pos;
+            apply_boundary(
+                &mut pos,
+                &mut vel,
+                &mut unwrapped,
+                p.boundary,
+                p.box_arr,
+                p.is_3d,
+            );
+        }
+
+        part.pos_radius[0] = pos.x;
+        part.pos_radius[1] = pos.y;
+        part.pos_radius[2] = pos.z;
+        part.vel_inv_mass[0] = vel.x;
+        part.vel_inv_mass[1] = vel.y;
+        part.vel_inv_mass[2] = vel.z;
+        aux.unwrapped_local[0] = unwrapped.x;
+        aux.unwrapped_local[1] = unwrapped.y;
+        aux.unwrapped_local[2] = unwrapped.z;
     }
 
     fn complete_velocity_half_step(&mut self, params: StepParams) {

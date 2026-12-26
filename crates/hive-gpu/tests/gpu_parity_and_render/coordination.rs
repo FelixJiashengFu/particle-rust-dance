@@ -74,7 +74,8 @@ fn compare_stress(cpu: &CpuSimulation, gpu: &mut GpuSimulation) {
 fn conservative_coordination_survives_reload_upload_and_checkpoint() {
     let mut gpu = GpuSimulation::new_headless(&mixture(true), 7).unwrap();
     for three in [true, false] {
-        let cfg = mixture(three);
+        let mut cfg = mixture(three);
+        cfg.simulation.compensated_drift = !three;
         gpu.reload_config(&cfg, 7).unwrap();
         let mut cpu = CpuSimulation::new(&cfg, 7);
         for n in [0, 8, 13] {

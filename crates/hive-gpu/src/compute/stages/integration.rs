@@ -7,7 +7,7 @@ pub const VERLET_STAGE: ComputeStageDescriptor = ComputeStageDescriptor {
     bgl_label: "bgl_verlet",
     pl_label: "pl_verlet",
     bg_label: "bg_verlet",
-    entry_points: &["verlet_half", "apply_clusters"],
+    entry_points: &["verlet_half", "apply_clusters", "barostat_rescale"],
     bindings: &[
         BindingSpec::uniform(0, "uniforms", true, SIM_UNIFORM_SIZE),
         BindingSpec::storage(1, "particles", false),
@@ -20,6 +20,7 @@ pub(crate) struct IntegrationStage {
     pub bgl: wgpu::BindGroupLayout,
     pub verlet_half: wgpu::ComputePipeline,
     pub apply_clusters: wgpu::ComputePipeline,
+    pub barostat_rescale: wgpu::ComputePipeline,
 }
 
 pub(crate) fn build_integration_stage(device: &wgpu::Device) -> IntegrationStage {
@@ -28,6 +29,13 @@ pub(crate) fn build_integration_stage(device: &wgpu::Device) -> IntegrationStage
     IntegrationStage {
         bgl,
         verlet_half: VERLET_STAGE.make_pipeline(device, "verlet_half", &pl, &module, "verlet_half"),
+        barostat_rescale: VERLET_STAGE.make_pipeline(
+            device,
+            "barostat_rescale",
+            &pl,
+            &module,
+            "barostat_rescale",
+        ),
         apply_clusters: VERLET_STAGE.make_pipeline(
             device,
             "apply_clusters",

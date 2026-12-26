@@ -10,6 +10,15 @@ use crate::types::ThermoStateGpu;
 use super::GpuSimulation;
 
 impl GpuSimulation {
+    /// The first N auxiliary records remain snapshot-compatible. The optional
+    /// trailing pairs carry the rounding error of both coordinate tracks.
+    pub(super) fn aux_bytes(&self) -> u64 {
+        let records = AuxParticleGpu::records_per_particle(
+            self.effective_config.simulation.compensated_drift,
+        );
+        u64::from(self.particle_count) * (records * std::mem::size_of::<AuxParticleGpu>()) as u64
+    }
+
     /// Validates all GPU limits and prepares any buffer reallocation, prefix-sum update, or
     /// Stillinger-Weber buffer transition without mutating `self` or writing GPU uniform buffers.
     pub(super) fn prepare_buffer_transition(
@@ -19,6 +28,7 @@ impl GpuSimulation {
         reaction_count: usize,
         total_cells: u32,
         sw_enabled: bool,
+        compensated: bool,
     ) -> anyhow::Result<PreparedBufferTransition> {
         let validator = GpuLimitsValidator::from_device(&self.device);
         let sw_cap_oversized = sw_enabled
@@ -28,6 +38,7 @@ impl GpuSimulation {
         let need_realloc = particle_count > self.buffers.particle_cap
             || species_count > self.buffers.species_cap
             || reaction_count > self.buffers.reaction_cap
+            || compensated != self.effective_config.simulation.compensated_drift
             || sw_cap_oversized;
 
         if need_realloc {
@@ -41,6 +52,7 @@ impl GpuSimulation {
                     total_cells,
                     sw_enabled,
                 },
+                compensated,
             )?;
             Ok(PreparedBufferTransition::Replace(Box::new(buffers)))
         } else {
@@ -114,6 +126,7 @@ impl GpuSimulation {
             rxn_data.len(),
             total_cells,
             live_config.has_stillinger_weber(),
+            live_config.simulation.compensated_drift,
         )?;
         self.commit_buffer_transition(transition);
         self.effective_config = live_config;
@@ -167,6 +180,12 @@ impl GpuSimulation {
             );
             self.queue
                 .write_buffer(&self.buffers.aux_a, 0, bytemuck::cast_slice(aux));
+            if self.effective_config.simulation.compensated_drift {
+                let primary = std::mem::size_of_val(aux) as u64;
+                let mut encoder = self.device.create_command_encoder(&Default::default());
+                encoder.clear_buffer(&self.buffers.aux_a, primary, Some(primary * 2));
+                self.submit_update(encoder);
+            }
         }
         self.upload_config_tables(species, pair_table, sw_triplets, reactions);
         self.queue.write_buffer(
@@ -215,7 +234,7 @@ impl GpuSimulation {
         let new_cap = (self.buffers.particle_cap.saturating_mul(2))
             .max(new_count)
             .min(max_cap);
-        let new_buffers = match GpuBuffers::allocate(
+        let new_buffers = match GpuBuffers::allocate_for_drift(
             &self.device,
             &self.queue,
             &mut self.pipelines,
@@ -226,6 +245,7 @@ impl GpuSimulation {
                 total_cells: self.buffers.total_cells,
                 sw_enabled,
             },
+            self.effective_config.simulation.compensated_drift,
         ) {
             Ok(buffers) => buffers,
             Err(err) => {
@@ -238,7 +258,7 @@ impl GpuSimulation {
         let old_buffers = std::mem::replace(&mut self.buffers, new_buffers);
         if old_count > 0 {
             let p_bytes = (old_count * std::mem::size_of::<ParticleGpu>()) as u64;
-            let a_bytes = (old_count * std::mem::size_of::<AuxParticleGpu>()) as u64;
+            let a_bytes = self.aux_bytes();
             let mut encoder = self.device.create_command_encoder(&Default::default());
             encoder.copy_buffer_to_buffer(
                 &old_buffers.particles_a,
@@ -288,6 +308,19 @@ impl GpuSimulation {
         };
         let p_offset = (slot * std::mem::size_of::<ParticleGpu>()) as u64;
         let a_offset = (slot * std::mem::size_of::<AuxParticleGpu>()) as u64;
+        if self.effective_config.simulation.compensated_drift {
+            // Make one slot for the new primary record. Avoid overlapping
+            // copies by staging the tail in the scratch auxiliary buffer.
+            let stride = std::mem::size_of::<AuxParticleGpu>() as u64;
+            let mut encoder = self.device.create_command_encoder(&Default::default());
+            let (a, b) = (&self.buffers.aux_a, &self.buffers.aux_b);
+            if slot != 0 {
+                encoder.copy_buffer_to_buffer(a, a_offset, b, 0, 2 * a_offset);
+                encoder.copy_buffer_to_buffer(b, 0, a, a_offset + stride, 2 * a_offset);
+            }
+            encoder.clear_buffer(a, 3 * a_offset + stride, Some(2 * stride));
+            self.submit_update(encoder);
+        }
         self.queue.write_buffer(
             &self.buffers.particles_a,
             p_offset,

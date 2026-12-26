@@ -106,7 +106,7 @@ fn compute_local_count(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (id >= uniforms.counts.x) { return; }
     let z = environment_sum(id, -1.0);
     aux[id].unwrapped_local.w = z;
-    if (uniforms.flags.z == 2u) {
+    if ((uniforms.flags.z & 3u) == 2u) {
         particles[id].response = environment_sum(id, z);
     }
 }

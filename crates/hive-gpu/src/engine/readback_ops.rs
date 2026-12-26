@@ -1,5 +1,5 @@
 use anyhow::Context;
-use hive_core::{AuxParticleGpu, GpuStatsOut, ParticleGpu, ParticleSnapshot};
+use hive_core::{GpuStatsOut, ParticleGpu, ParticleSnapshot};
 
 use crate::readback::{
     build_particle_snapshot, map_buffer_read_sync, InspectReadbackRequest, InspectedParticle,
@@ -112,7 +112,7 @@ impl GpuSimulation {
             return;
         }
         let p_bytes = (self.particle_count as u64) * (std::mem::size_of::<ParticleGpu>() as u64);
-        let a_bytes = (self.particle_count as u64) * (std::mem::size_of::<AuxParticleGpu>() as u64);
+        let a_bytes = self.aux_bytes();
         self.encode_spatial_hash(encoder, 0);
         encoder.copy_buffer_to_buffer(
             &self.buffers.particles_b,
@@ -128,7 +128,7 @@ impl GpuSimulation {
     pub(super) fn encode_local_count_pass(&mut self, encoder: &mut wgpu::CommandEncoder) {
         let part_wg = self.particle_count.div_ceil(64).max(1);
         let p_bytes = (self.particle_count as u64) * (std::mem::size_of::<ParticleGpu>() as u64);
-        let a_bytes = (self.particle_count as u64) * (std::mem::size_of::<AuxParticleGpu>() as u64);
+        let a_bytes = self.aux_bytes();
         encoder.copy_buffer_to_buffer(
             &self.buffers.particles_a,
             0,

@@ -228,6 +228,7 @@ impl GpuSimulation {
             rxn_data.len(),
             total_cells,
             effective_config.has_stillinger_weber(),
+            effective_config.simulation.compensated_drift,
         )?;
         self.commit_buffer_transition(transition);
 
@@ -315,6 +316,7 @@ impl GpuSimulation {
             rxn_data.len(),
             total_cells,
             effective_config.has_stillinger_weber(),
+            effective_config.simulation.compensated_drift,
         )?;
         self.commit_buffer_transition(transition);
 

@@ -175,6 +175,26 @@ Runtime force-field parameter edits refresh forces, energies and virial at the e
 
 Sources / 源码：[CPU integration and reactions](../crates/hive-core/src/cpu_sim/integrator.rs), [GPU drift](../crates/hive-gpu/src/shaders/verlet_half.wgsl), [GPU kick](../crates/hive-gpu/src/shaders/forces_and_step.wgsl), [GPU thermostat](../crates/hive-gpu/src/shaders/reduce_stats.wgsl), [GPU reactions](../crates/hive-gpu/src/shaders/reactions.wgsl).
 
+<a id="compensated-drift"></a>
+
+### Accumulating small displacements / 逐步累积微小位移
+
+Set `simulation.compensatedDrift: true` when the distance moved per step approaches the spacing of two representable coordinates. The default is off. Each atom carries a separate three-component rounding error for the wrapped coordinate and the unwrapped trajectory. Each drift adds back its last error, computes the new position and retains the part lost to rounding. The two drift increments of Langevin BAOAB are combined before adding them to the coordinate.
+
+当单步位移接近相邻两个可表示坐标之间的间距时，可设置 `simulation.compensatedDrift: true`。默认关闭。每个粒子给盒内坐标和连续轨迹各保留一组三维舍入余量。每一步先加回上次的余量，再计算新坐标并保留本次被舍入的部分。Langevin BAOAB 的两次半步位移合并后再加到坐标上。
+
+For the [free-flight configuration](../tools/examples/compensated-drift.yml) and [initial frame](../tools/examples/compensated-drift.xyz), the position after 1,024 steps should be $(8192.25,11999.75,15360.125)$. The time step is $2^{-12}$. A single step is too small to move any of the three original coordinates in single precision.
+
+将[自由飞行配置](../tools/examples/compensated-drift.yml)与[初始帧](../tools/examples/compensated-drift.xyz)一起使用，1024 步后应得到 $(8192.25,11999.75,15360.125)$。时间步长为 $2^{-12}$。在单精度下，直接加一次位移不足以改变这三个初始坐标中的任何一个。
+
+```sh
+./particle-dance run tools/examples/compensated-drift.yml --start-from tools/examples/compensated-drift.xyz --steps 1024 --backend gpu --out-xyz flight.xyz
+```
+
+Only checkpoints preserve the residuals. Importing a trajectory frame starts with zero residuals. Coordinates used by the force kernel, velocities and forces remain single precision. The option costs 32 extra bytes per particle in each auxiliary buffer and 32 bytes per particle in the raw checkpoint. A volume move scales the wrapped residual only. Contacts with walls reset the affected component.
+
+只有检查点保存余量，导入轨迹帧时余量从零开始。力核读取的坐标、速度和力仍为单精度。每个辅助缓冲区每粒子增加 32 字节，原始检查点每粒子增加 32 字节。恒压缩放只改变盒内余量。粒子触壁时，仅重置受影响方向的余量。
+
 ## Constant pressure / 恒压
 
 With `simulation.barostat: cellRescale` the box volume fluctuates around the value that belongs to `targetPressure` $P_0$. Every `barostatEvery` steps the code proposes a new $`\lambda=\sqrt V`$ with the isotropic stochastic cell rescaling step of [Bernetti and Bussi (2020)](https://doi.org/10.1063/5.0020514). For $\lambda$ the noise amplitude is constant. With $\Delta$ the time between two moves, $\beta_T$ = `compressibility`, $\tau_p$ = `barostatTau`, and a standard normal number $\eta$,

@@ -1,0 +1,78 @@
+use hive_core::{parse_yaml_config, BoundaryMode, CpuSimulation, EngineState, IntegratorMode};
+use hive_gpu::GpuSimulation;
+
+const EXAMPLE: &str = include_str!("../../../../tools/examples/compensated-drift.yml");
+
+#[test]
+fn residuals_survive_spawns_rebinning_and_exact_restart() {
+    let mut cfg = parse_yaml_config(EXAMPLE).unwrap();
+    cfg.simulation.count = 0;
+    let mut gpu = GpuSimulation::new_headless_with_capacity(&cfg, 42, 2).unwrap();
+    gpu.spawn_particle(0, [8192.0, 12000.0, 15360.0], [1.0, -1.0, 0.5]);
+    gpu.step(5);
+    let saved = gpu.engine_state().unwrap();
+    assert_eq!(saved.aux.len(), 3);
+    assert_eq!(saved.aux[1].unwrapped_local[0], cfg.simulation.dt);
+    gpu.spawn_particle(0, [0.0, 32767.875, 1.0], [-1.0, 1.0, 0.0]);
+    gpu.spawn_particle(0, [32767.875, 0.0, 2.0], [1.0, -1.0, 0.0]);
+    gpu.ensure_local_count();
+    gpu.step(13);
+    let state = EngineState::from_bytes(&gpu.engine_state().unwrap().to_bytes()).unwrap();
+    gpu.step(1011);
+    let snap = gpu.readback_snapshot().unwrap();
+    let idx = |id| snap.orig_ids.iter().position(|j| *j == id).unwrap();
+    assert_eq!(snap.positions[idx(0)], [8192.251, 11999.749, 15360.126]);
+    assert_eq!(snap.positions[idx(1)], [32767.75, 0.125, 1.0]);
+    assert_eq!(snap.positions[idx(2)], [0.125, 32767.75, 2.0]);
+    assert_eq!(snap.unwrapped_positions[idx(1)], [-0.25, 32768.125, 1.0]);
+    let expected = gpu.engine_state().unwrap().to_bytes();
+    gpu.restore_engine_state(&state).unwrap();
+    gpu.step(1011);
+    assert_eq!(gpu.engine_state().unwrap().to_bytes(), expected);
+    cfg.simulation.count = 3;
+    cfg.simulation.compensated_drift = false;
+    gpu.reload_config(&cfg, 42).unwrap();
+    assert!(gpu.restore_engine_state(&state).is_err());
+    assert_eq!(gpu.engine_state().unwrap().aux.len(), 3);
+    cfg.simulation.compensated_drift = true;
+    gpu.reload_config(&cfg, 42).unwrap();
+    gpu.upload_snapshot(&snap).unwrap();
+    let replaced = gpu.engine_state().unwrap();
+    assert_eq!(replaced.aux.len(), 9);
+    assert!(replaced.aux[3..]
+        .iter()
+        .all(|a| a.unwrapped_local == [0.0; 4]));
+}
+
+#[test]
+fn compensated_free_flight_matches_cpu_with_each_boundary() {
+    let mut cfg = parse_yaml_config(EXAMPLE).unwrap();
+    cfg.simulation.count = 0;
+    cfg.simulation.langevin_gamma = 0.0;
+    let mut gpu = GpuSimulation::new_headless(&cfg, 42).unwrap();
+    for boundary in [
+        BoundaryMode::Periodic,
+        BoundaryMode::SoftWall,
+        BoundaryMode::Reflect,
+    ] {
+        for integrator in [IntegratorMode::Langevin, IntegratorMode::VelocityVerlet] {
+            cfg.simulation.boundary = boundary;
+            cfg.simulation.integrator = integrator;
+            cfg.simulation.three_dimensions = integrator == IntegratorMode::VelocityVerlet;
+            gpu.reload_config(&cfg, 42).unwrap();
+            gpu.spawn_particle(0, [8192.0, 12000.0, 15360.0], [1.0, -1.0, 0.5]);
+            gpu.step(1);
+            let mut cpu =
+                CpuSimulation::from_snapshot(&cfg, &gpu.readback_snapshot().unwrap(), 42).unwrap();
+            cpu.restore_engine_state(&gpu.engine_state().unwrap())
+                .unwrap();
+            gpu.step(1023);
+            cpu.step(1023);
+            let snap = gpu.readback_snapshot().unwrap();
+            assert_eq!(snap.positions, cpu.snapshot().positions);
+            assert_eq!(snap.unwrapped_positions, cpu.snapshot().unwrapped_positions);
+            assert_eq!(snap.positions[0][0], 8192.25);
+            assert_eq!(snap.positions[0][1], 11999.75);
+        }
+    }
+}

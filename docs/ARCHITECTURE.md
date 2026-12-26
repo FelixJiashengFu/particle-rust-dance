@@ -109,6 +109,7 @@ Configuration caps are 1,000,000 particles, 256 species, 262,144 simulation grid
 1. **`verlet_half.wgsl`（前半步积分与连续坐标追踪）**：
    - 支持 `VelocityVerlet`（半步踢 + 全步漂移）、`Langevin` BAOAB（`B -> A -> O(PCG+Box-Muller) -> A`）与 `Minimize`（最速下降）。
    - 在周期包裹之前更新 `AuxParticleGpu.unwrapped_local.xyz`，用连续位移累计坐标供周期盒中的 MSD 计算使用。
+   - 启用 [`compensatedDrift`](THEORY.md#compensated-drift) 时，前 N 个辅助记录之后追加 N 对盒内与连续坐标的舍入余量。两组缓冲区在分配前按实际大小检查上限。排序和检查点会一起保存余量，普通快照只读取前 N 个记录。恒压缩放在 `verlet_half.wgsl` 的 `barostat_rescale` 中处理。
    - 执行 `Periodic`、`SoftWall`（位置夹紧）或 `Reflect`（位置与速度镜面反射）。
 2. **`spatial_hash.wgsl` + `prefix_sum.wgsl`（全 GPU 零回传空间哈希重排）**：
    - `zero_cells` 清零 `cell_counts` 与 `cell_cursor`（网格总单元数经 `effective_grid()` 上限控制在 `262,144` 以内）。
@@ -126,6 +127,7 @@ Configuration caps are 1,000,000 particles, 256 species, 262,144 simulation grid
 5. **[`forces_and_step.wgsl`](../crates/hive-gpu/src/shaders/forces_and_step.wgsl)（力场计算与后半步积分）**：
    - 启用 3 体 Stillinger–Weber 时先从 `particles_out` 读入 `sw_eval_three_body` 预计算的三体力、势能与维里作为初值，再对 $`3^d`$ 邻域内的非自相互作用粒子累加全部 **9 种两体势**、**5 种个体外力**、**SoftWall WCA 边界力**以及**交互式鼠标笔刷**（`Attract` / `Repel` / `Vortex` / `Heat` / `Freeze`）。
    - 执行力裁剪与后半步速度更新，并将重排后的粒子写入 `particles_a`（同时将更新后的 `aux_b` 拷回 `aux_a`）。
+   - 每次上传相互作用表时，[GPU 管线选择](../crates/hive-gpu/src/compute/stages/forces/variants.rs)检查所有粒子对的势类型。各项都使用同一种势且没有平滑开关，或全部没有粒子对势时，按需编译和复用专用管线。数值参数仍来自当前粒子对表。混合势和开启平滑开关的配置使用通用管线。
 6. **`reduce_stats.wgsl`（树形统计归约与控温器）**：
    - 两级工作组树形归约计算出 `GpuStatsOut = [sum_v2, sum_ke, sum_pe, sum_virial]`。
    - 对 `VelocityVerlet`，Berendsen 和 Nosé–Hoover 使用控温前的归约量计算缩放，Langevin 速度更新直接使用随机项。最后一步按调度归约更新后的状态。

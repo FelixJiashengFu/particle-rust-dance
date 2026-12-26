@@ -48,6 +48,19 @@ pub struct AuxParticleGpu {
     pub unwrapped_local: [f32; 4],
 }
 
+impl AuxParticleGpu {
+    /// In compensated mode the usual N records are followed by N pairs of
+    /// residuals (wrapped then unwrapped). Keeping this prefix unchanged lets
+    /// snapshots, renderers and analysis read the same layout in both modes.
+    pub const fn records_per_particle(compensated: bool) -> usize {
+        if compensated {
+            3
+        } else {
+            1
+        }
+    }
+}
+
 /// 144-byte per-species properties and individual force parameters (all 16-byte aligned).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
@@ -145,7 +158,7 @@ pub struct SimUniformsGpu {
     pub counts: [u32; 4],
     /// `[integrator_mode (0=Verlet,1=Langevin,2=Minimize), thermostat_mode (0=None,1=Berendsen,2=Langevin,3=NoseHoover), step_index, step_rng_key]`
     pub modes: [u32; 4],
-    /// `[brush_mode, sw_enabled, coordination (0=none,1=legacy,2=conservative), reaction_count]`
+    /// `[brush_mode, sw_enabled, coordination (0=none,1=legacy,2=conservative) | 4 if compensated, reaction_count]`
     pub flags: [u32; 4],
     /// `[width, height, depth (0 in 2D), min_cell_size]` (shaders derive per-axis cell widths as `box_size.xyz / grid_cells.xyz`)
     pub box_size: [f32; 4],

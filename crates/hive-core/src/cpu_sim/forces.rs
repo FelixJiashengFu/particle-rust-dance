@@ -288,7 +288,7 @@ impl CpuSimulation {
         let grid = &self.grid;
         let inv_box = grid.inv_box();
 
-        self.aux
+        self.aux[..particles.len()]
             .par_iter_mut()
             .with_min_len(128)
             .enumerate()

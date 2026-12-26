@@ -1,4 +1,4 @@
-use hive_core::{AuxParticleGpu, IntegratorMode, ParticleGpu, SimUniformsGpu, ThermostatMode};
+use hive_core::{IntegratorMode, ParticleGpu, SimUniformsGpu, ThermostatMode};
 
 use crate::compute::BATCH_UNIFORM_SLOTS;
 
@@ -104,7 +104,7 @@ impl GpuSimulation {
         StepPlan {
             part_wg: self.particle_count.div_ceil(64).max(1),
             p_bytes: (self.particle_count as u64) * (std::mem::size_of::<ParticleGpu>() as u64),
-            a_bytes: (self.particle_count as u64) * (std::mem::size_of::<AuxParticleGpu>() as u64),
+            a_bytes: self.aux_bytes(),
             need_local: self.effective_config.requires_local_count(),
             sw_enabled: self.effective_config.has_stillinger_weber(),
             need_thermostat,
@@ -385,6 +385,7 @@ impl GpuSimulation {
                 }
             }
 
+            self.health.ensure_sound()?;
             let last_off = ((chunk - 1) as u64) * stride;
             encoder.copy_buffer_to_buffer(
                 &self.buffers.uniform_ring,

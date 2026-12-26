@@ -187,7 +187,7 @@ impl GpuSimulation {
         let sw_triplet_data = effective_config.try_to_gpu_sw_triplets()?;
         let rxn_data = effective_config.to_gpu_reactions();
 
-        let buffers = GpuBuffers::allocate(
+        let buffers = GpuBuffers::allocate_for_drift(
             &device,
             &queue,
             &mut pipelines,
@@ -198,6 +198,7 @@ impl GpuSimulation {
                 total_cells,
                 sw_enabled: effective_config.has_stillinger_weber(),
             },
+            effective_config.simulation.compensated_drift,
         )?;
 
         let has_convert_to = effective_config

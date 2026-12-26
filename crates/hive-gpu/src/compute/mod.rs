@@ -119,7 +119,7 @@ impl ComputePipelines {
             reduce_partials: reduction.reduce_partials,
             thermostat_compute_scale: reduction.thermostat_compute_scale,
             thermostat_apply: reduction.thermostat_apply,
-            barostat_rescale: reduction.barostat_rescale,
+            barostat_rescale: integration.barostat_rescale,
             zero_claims: reactions.zero_claims,
             clear_bids: reactions.clear_bids,
             propose_reactions: reactions.propose_reactions,

@@ -1,7 +1,7 @@
 //! Reads and restores the complete state of the engine.
 
 use anyhow::Context;
-use hive_core::{AuxParticleGpu, EngineState, GpuStatsOut, ParticleGpu};
+use hive_core::{EngineState, GpuStatsOut, ParticleGpu};
 
 use crate::types::ThermoStateGpu;
 
@@ -19,11 +19,7 @@ impl GpuSimulation {
                 bytes(std::mem::size_of::<ParticleGpu>()),
                 "checkpoint_particles",
             )?;
-            aux = self.read_buffer(
-                &self.buffers.aux_a,
-                bytes(std::mem::size_of::<AuxParticleGpu>()),
-                "checkpoint_aux",
-            )?;
+            aux = self.read_buffer(&self.buffers.aux_a, self.aux_bytes(), "checkpoint_aux")?;
         }
         let thermostat: Vec<ThermoStateGpu> = self.read_buffer(
             &self.buffers.thermo_state,
@@ -46,7 +42,10 @@ impl GpuSimulation {
 
     /// Continues from a state of a simulation with the same configuration, overrides and seed.
     pub fn restore_engine_state(&mut self, state: &EngineState) -> anyhow::Result<()> {
-        state.ensure_particles(self.particle_count as usize)?;
+        state.ensure_layout(
+            self.particle_count as usize,
+            self.effective_config.simulation.compensated_drift,
+        )?;
         self.set_live_box(state.box_size)
             .context("the saved box does not fit this GPU")?;
         self.forget_previous_run();

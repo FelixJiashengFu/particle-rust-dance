@@ -325,6 +325,22 @@ fn forces_dirty_coalesces_burst_spawns_and_survives_grid_refresh() {
 }
 
 #[test]
+fn invalid_scan_never_produces_a_completed_step_or_checkpoint() {
+    let Ok(mut sim) = super::GpuSimulation::new_headless(&sample_config(), 7) else {
+        eprintln!("Skipping prefix sum failure test: no wgpu adapter available");
+        return;
+    };
+    sim.buffers.prefix_sum_dispatch.num_l2 = u32::MAX;
+    let before = sim.step_count();
+    sim.step(3);
+    assert_eq!(sim.step_count(), before);
+    assert!(sim.fault().unwrap().contains("prefix sum failed"));
+    assert!(sim.readback_stats().is_err());
+    assert!(sim.readback_snapshot().is_err());
+    assert!(sim.engine_state().is_err());
+}
+
+#[test]
 fn specialized_force_dispatch_follows_the_live_table_across_reloads() {
     let initial = sample_config();
     let Ok(mut sim) = super::GpuSimulation::new_headless(&initial, 7) else {

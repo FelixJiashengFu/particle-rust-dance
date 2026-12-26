@@ -1,0 +1,15 @@
+# Run with --start-from tools/examples/compensated-drift.xyz --steps 1024.
+# Exact free flight along x is +0.25, smaller per step than one float spacing.
+name: Sub-resolution free flight
+simulation:
+  count: 1
+  threeDimensions: true
+  size: { width: 32768, height: 32768, depth: 32768 }
+  boundary: periodic
+  minGridSize: 4096
+  dT: 0.000244140625
+  integrator: velocityVerlet
+  thermostat: none
+  compensatedDrift: true
+particles:
+  A: { mass: 1, radius: 0.5, distribution: 1 }

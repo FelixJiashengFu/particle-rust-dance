@@ -78,5 +78,11 @@ fn scatter_particles(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (dst_idx < uniforms.counts.x) {
         particles_dst[dst_idx] = p;
         aux_dst[dst_idx] = aux_src[id];
+        if ((uniforms.flags.z & 4u) != 0u) {
+            let src = uniforms.counts.x + id * 2u;
+            let dst = uniforms.counts.x + dst_idx * 2u;
+            aux_dst[dst] = aux_src[src];
+            aux_dst[dst + 1u] = aux_src[src + 1u];
+        }
     }
 }

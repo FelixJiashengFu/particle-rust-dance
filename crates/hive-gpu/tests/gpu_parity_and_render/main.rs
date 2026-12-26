@@ -2,6 +2,7 @@
 
 mod barostat;
 mod common;
+mod compensated_drift;
 mod coordination;
 mod deferred_force_refresh;
 mod faults;

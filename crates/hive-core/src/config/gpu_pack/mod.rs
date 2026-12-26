@@ -59,11 +59,11 @@ impl SimulationConfig {
             flags: [
                 0, // brush_mode
                 u32::from(self.has_stillinger_weber()),
-                if self.has_conservative_tersoff() {
+                (if self.has_conservative_tersoff() {
                     2
                 } else {
                     u32::from(self.requires_local_count())
-                },
+                }) | (u32::from(self.simulation.compensated_drift) << 2),
                 self.gpu_reaction_count() as u32,
             ],
             box_size: [box_arr[0], box_arr[1], box_arr[2], grid_size],

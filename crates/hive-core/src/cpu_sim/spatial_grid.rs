@@ -216,8 +216,9 @@ impl SpatialGrid {
         if self.scratch_particles.len() != n {
             self.scratch_particles.resize(n, ParticleGpu::default());
         }
-        if self.scratch_aux.len() != n {
-            self.scratch_aux.resize(n, AuxParticleGpu::default());
+        if self.scratch_aux.len() != aux.len() {
+            self.scratch_aux
+                .resize(aux.len(), AuxParticleGpu::default());
         }
 
         if n == 0 {
@@ -297,6 +298,11 @@ impl SpatialGrid {
             self.counts[c] += 1;
             self.scratch_particles[dst] = particles[i];
             self.scratch_aux[dst] = aux[i];
+            let n = particles.len();
+            if aux.len() > n {
+                self.scratch_aux[n + 2 * dst] = aux[n + 2 * i];
+                self.scratch_aux[n + 2 * dst + 1] = aux[n + 2 * i + 1];
+            }
         }
     }
 
@@ -395,6 +401,17 @@ impl SpatialGrid {
                 *dst_p = particles[src_idx];
                 *dst_a = aux[src_idx];
             });
+        let n = particles.len();
+        if aux.len() > n {
+            self.scratch_aux[n..]
+                .par_chunks_exact_mut(2)
+                .zip(sorted.par_iter())
+                .with_min_len(512)
+                .for_each(|(dst, &entry)| {
+                    let src = n + 2 * (entry as u32) as usize;
+                    dst.copy_from_slice(&aux[src..src + 2]);
+                });
+        }
 
         // Populate `cell_starts` and `cell_ends` in one parallel pass over cell boundaries.
         build_cell_bounds_parallel(

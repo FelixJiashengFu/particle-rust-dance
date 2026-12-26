@@ -95,9 +95,16 @@ impl CpuSimulation {
     fn try_from_particles(
         config: &SimulationConfig,
         particles: Vec<ParticleGpu>,
-        aux: Vec<AuxParticleGpu>,
+        mut aux: Vec<AuxParticleGpu>,
         seed: u64,
     ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            aux.len() == particles.len(),
+            "one primary auxiliary record is required per particle"
+        );
+        if config.simulation.compensated_drift {
+            aux.resize(3 * particles.len(), AuxParticleGpu::default());
+        }
         let pair_table = config.try_to_gpu_pair_table()?;
         let sw_triplets = config.try_to_gpu_sw_triplets()?;
         let mut sim = Self {
@@ -224,6 +231,10 @@ impl CpuSimulation {
         let init = init_particles(&self.effective_config, seed);
         self.particles = init.particles;
         self.aux = init.aux;
+        if self.effective_config.simulation.compensated_drift {
+            self.aux
+                .resize(3 * self.particles.len(), AuxParticleGpu::default());
+        }
         self.species_gpu = self.effective_config.to_gpu_species();
         self.pair_table = self.effective_config.to_gpu_pair_table();
         self.pair_cache = CpuPairCache::from_pair_table(&self.pair_table, self.species_gpu.len());
