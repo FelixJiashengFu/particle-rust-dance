@@ -14,7 +14,7 @@ use radix::{
 
 /// Minimum particle count to enable parallel spatial grid hashing, counting, and scatter.
 /// Below this threshold, serial counting sort avoids thread synchronization overhead.
-const PARALLEL_GRID_THRESHOLD: usize = 2048;
+const PARALLEL_GRID_THRESHOLD: usize = 16_384;
 
 /// Upper bound on histogram chunks so `radix_hist` stays capped at 64 KiB (`32 * 512 * 4` bytes)
 /// and force chunk scratch stays bounded.

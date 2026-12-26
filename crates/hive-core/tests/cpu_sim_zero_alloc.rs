@@ -84,7 +84,7 @@ fn steady_state_steps_perform_zero_heap_allocations() {
     pool.broadcast(|_| {});
     std::thread::sleep(Duration::from_millis(50));
 
-    // 1. Pairwise Morse above PARALLEL_GRID_THRESHOLD (parallel grid + parallel forces + write-back)
+    // 1. Pairwise Morse with both serial and parallel grids and parallel force accumulation.
     let morse_parallel = r#"
 simulation:
   count: 2500
@@ -105,6 +105,10 @@ interactions:
     A-A: { De: 3.0, a: 1.0, re: 3.5 }
 "#;
     assert_steady_state_zero_allocs(&pool, "morse_2d_parallel_2500", morse_parallel);
+    let large = morse_parallel
+        .replace("count: 2500", "count: 16400")
+        .replace("160", "800");
+    assert_steady_state_zero_allocs(&pool, "morse_2d_parallel_grid", &large);
 
     // 2. Pairwise Morse below PARALLEL_GRID_THRESHOLD (serial grid fallback + buffer reuse)
     let morse_serial = r#"
@@ -128,7 +132,7 @@ interactions:
 "#;
     assert_steady_state_zero_allocs(&pool, "morse_2d_serial_256", morse_serial);
 
-    // 3. Tersoff (requires_local_count() == true, parallel grid + in-place aux local counts)
+    // 3. Tersoff (requires_local_count() == true, in-place aux local counts)
     let tersoff_parallel = r#"
 simulation:
   count: 2500
@@ -191,4 +195,8 @@ interactions:
       cosTheta0: -0.33333334
 "#;
     assert_steady_state_zero_allocs(&pool, "stillinger_weber_3d_128", sw_3d);
+
+    let reacting = include_str!("../../../presets/09_catalytic_reaction.yml")
+        .replace("conversionRate: 10", "conversionRate: 1");
+    assert_steady_state_zero_allocs(&pool, "reactive", &reacting);
 }

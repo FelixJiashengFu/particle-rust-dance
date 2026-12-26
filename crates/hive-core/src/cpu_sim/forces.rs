@@ -231,6 +231,24 @@ fn eval_particle_forces<const HALF: bool, const SW: bool>(
 }
 
 impl CpuSimulation {
+    /// With no interparticle potentials only external fields and walls remain.
+    /// The grid is still built for reactions and to preserve particle order.
+    fn compute_external_only(&mut self, params: ForceEvalParams) -> f32 {
+        let species = &self.species_gpu;
+        super::parallel::for_each_mut(&mut self.particles, 1024, |p| {
+            let pos = Vec3::from_slice(&p.pos_radius);
+            let vel = Vec3::from_slice(&p.vel_inv_mass);
+            let (energy, force) = species
+                .get(p.meta[0] as usize)
+                .map_or((0.0, Vec3::ZERO), |sp| {
+                    eval_individual_forces(sp, pos, vel, params.is_3d)
+                });
+            let (f, pe) = params.finalize_force(pos, force, energy);
+            p.force_pot = [f.x, f.y, f.z, pe];
+        });
+        0.0
+    }
+
     pub(super) fn compute_local_counts(&mut self) {
         let cfg = &self.effective_config;
         if !cfg.requires_local_count() {
@@ -258,32 +276,36 @@ impl CpuSimulation {
         let grid = &self.grid;
         let inv_box = grid.inv_box();
 
-        self.aux.par_iter_mut().enumerate().for_each(|(i, a)| {
-            let pos_i = Vec3::new(
-                particles[i].pos_radius[0],
-                particles[i].pos_radius[1],
-                particles[i].pos_radius[2],
-            );
-            let mut lc = 0.0f32;
-            grid.for_each_neighbor(i, is_3d, is_pbc, VisitOrder::Full, |j| {
-                if j == i {
-                    return ControlFlow::Continue(());
-                }
-                let p_j = &particles[j];
-                let pos_j = Vec3::new(p_j.pos_radius[0], p_j.pos_radius[1], p_j.pos_radius[2]);
-                let dr = min_image_vec(pos_i, pos_j, box_arr, inv_box, is_3d, is_pbc);
-                let r2 = dr.length_squared();
-                if r2 >= 1e-10 && r2 <= upper_sq {
-                    lc += if lower > 0.0 && r2 <= lower_sq {
-                        1.0
-                    } else {
-                        tersoff_cutoff(r2.sqrt(), cutoff_r, cutoff_d).0
-                    };
-                }
-                ControlFlow::Continue(())
+        self.aux
+            .par_iter_mut()
+            .with_min_len(128)
+            .enumerate()
+            .for_each(|(i, a)| {
+                let pos_i = Vec3::new(
+                    particles[i].pos_radius[0],
+                    particles[i].pos_radius[1],
+                    particles[i].pos_radius[2],
+                );
+                let mut lc = 0.0f32;
+                grid.for_each_neighbor(i, is_3d, is_pbc, VisitOrder::Full, |j| {
+                    if j == i {
+                        return ControlFlow::Continue(());
+                    }
+                    let p_j = &particles[j];
+                    let pos_j = Vec3::new(p_j.pos_radius[0], p_j.pos_radius[1], p_j.pos_radius[2]);
+                    let dr = min_image_vec(pos_i, pos_j, box_arr, inv_box, is_3d, is_pbc);
+                    let r2 = dr.length_squared();
+                    if r2 >= 1e-10 && r2 <= upper_sq {
+                        lc += if lower > 0.0 && r2 <= lower_sq {
+                            1.0
+                        } else {
+                            tersoff_cutoff(r2.sqrt(), cutoff_r, cutoff_d).0
+                        };
+                    }
+                    ControlFlow::Continue(())
+                });
+                a.unwrapped_local[3] = lc;
             });
-            a.unwrapped_local[3] = lc;
-        });
     }
 
     pub(super) fn compute_all_forces(&mut self) -> f32 {
@@ -305,6 +327,9 @@ impl CpuSimulation {
             n_species: self.species_gpu.len(),
         };
 
+        if cfg.pairwise.is_empty() && cfg.three_body.is_empty() {
+            return self.compute_external_only(params);
+        }
         match (cfg.requires_local_count(), cfg.has_stillinger_weber()) {
             (true, false) => self.compute_pairwise_only_forces(params),
             (false, false) => self.compute_scattered_forces::<true, false>(params),
@@ -344,6 +369,7 @@ impl CpuSimulation {
         self.particles
             .par_iter_mut()
             .zip(self.force_scratch.par_iter())
+            .with_min_len(2048)
             .for_each(|(p, &force_pot)| {
                 p.force_pot = force_pot;
             });

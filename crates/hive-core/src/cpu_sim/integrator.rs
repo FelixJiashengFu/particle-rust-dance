@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
+use super::parallel::{for_each_mut, for_each_pair_mut};
 use glam::Vec3;
-use rayon::prelude::*;
 
 use crate::config::{BoundaryMode, IntegratorMode, ThermostatMode};
 use crate::gpu_types::ParticleGpu;
@@ -9,6 +9,18 @@ use crate::potentials::{derive_rng_seed, rand_normal3, step_rng_key, SOFT_WALL_C
 
 use super::ordered_sum::ordered_sum;
 use super::{clamp_vec3_finite, sanitize_vec3, CpuSimulation};
+
+const VELOCITY_GRAIN: usize = 2048;
+const DRIFT_GRAIN: usize = 512;
+
+#[inline]
+fn wrap(x: f32, edge: f32) -> f32 {
+    if x >= 0.0 && x < edge {
+        x
+    } else {
+        x.rem_euclid(edge)
+    }
+}
 
 #[derive(Copy, Clone)]
 struct StepParams {
@@ -63,10 +75,10 @@ fn apply_boundary(
 ) {
     match boundary {
         BoundaryMode::Periodic => {
-            pos.x = pos.x.rem_euclid(box_arr[0]);
-            pos.y = pos.y.rem_euclid(box_arr[1]);
+            pos.x = wrap(pos.x, box_arr[0]);
+            pos.y = wrap(pos.y, box_arr[1]);
             if is_3d {
-                pos.z = pos.z.rem_euclid(box_arr[2]);
+                pos.z = wrap(pos.z, box_arr[2]);
             }
         }
         BoundaryMode::SoftWall => {
@@ -150,10 +162,11 @@ impl CpuSimulation {
     }
 
     fn integrate_positions_and_boundaries(&mut self, p: StepParams) {
-        self.particles
-            .par_iter_mut()
-            .zip(self.aux.par_iter_mut())
-            .for_each(|(part, aux)| {
+        for_each_pair_mut(
+            &mut self.particles,
+            &mut self.aux,
+            DRIFT_GRAIN,
+            |(part, aux)| {
                 let mut pos = Vec3::new(part.pos_radius[0], part.pos_radius[1], part.pos_radius[2]);
                 let mut vel = sanitize_vec3(Vec3::new(
                     part.vel_inv_mass[0],
@@ -231,11 +244,12 @@ impl CpuSimulation {
                 aux.unwrapped_local[0] = unwrapped.x;
                 aux.unwrapped_local[1] = unwrapped.y;
                 aux.unwrapped_local[2] = unwrapped.z;
-            });
+            },
+        );
     }
 
     fn complete_velocity_half_step(&mut self, params: StepParams) {
-        self.particles.par_iter_mut().for_each(|p| {
+        for_each_mut(&mut self.particles, VELOCITY_GRAIN, |p| {
             let mut vel = sanitize_vec3(Vec3::new(
                 p.vel_inv_mass[0],
                 p.vel_inv_mass[1],
@@ -299,7 +313,7 @@ impl CpuSimulation {
             .sqrt();
         if factor.is_finite() {
             let is_3d = params.is_3d;
-            self.particles.par_iter_mut().for_each(|p| {
+            for_each_mut(&mut self.particles, VELOCITY_GRAIN, |p| {
                 p.vel_inv_mass[0] *= factor;
                 p.vel_inv_mass[1] *= factor;
                 if is_3d {
@@ -310,7 +324,7 @@ impl CpuSimulation {
     }
 
     fn apply_langevin_thermostat(&mut self, params: StepParams) {
-        self.particles.par_iter_mut().for_each(|p| {
+        for_each_mut(&mut self.particles, DRIFT_GRAIN, |p| {
             let inv_mass = p.vel_inv_mass[3];
             let sigma_v = ((1.0 - params.c1 * params.c1) * params.target_kt * inv_mass)
                 .max(0.0)
@@ -363,7 +377,7 @@ impl CpuSimulation {
 
         if scale.is_finite() {
             let is_3d = params.is_3d;
-            self.particles.par_iter_mut().for_each(|p| {
+            for_each_mut(&mut self.particles, VELOCITY_GRAIN, |p| {
                 p.vel_inv_mass[0] *= scale;
                 p.vel_inv_mass[1] *= scale;
                 if is_3d {
@@ -374,7 +388,7 @@ impl CpuSimulation {
     }
 
     fn clamp_velocities(&mut self, max_v: f32) {
-        self.particles.par_iter_mut().for_each(|p| {
+        for_each_mut(&mut self.particles, VELOCITY_GRAIN, |p| {
             let v = Vec3::new(p.vel_inv_mass[0], p.vel_inv_mass[1], p.vel_inv_mass[2]);
             let vc = clamp_vec3_finite(v, max_v);
             p.vel_inv_mass[0] = vc.x;

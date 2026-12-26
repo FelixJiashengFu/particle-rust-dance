@@ -27,15 +27,26 @@ fn set_particle_species(
 
 impl CpuSimulation {
     pub(super) fn apply_reactions(&mut self) -> bool {
+        if self.reactions_gpu.is_empty()
+            && self
+                .species_gpu
+                .iter()
+                .all(|species| species.convert_meta[0] < 0)
+        {
+            return false;
+        }
         let n = self.particles.len();
         // Reactions run at the end of step `step_idx` (matching GPU `uniforms.modes.z`).
         let step = self.step.saturating_sub(1);
         let step_idx = step as u32;
         let rng_key = step_rng_key(derive_rng_seed(self.seed), step);
-        let mut claimed = vec![false; n];
+        let mut claimed = std::mem::take(&mut self.reaction_claims);
+        claimed.resize(n, false);
+        claimed.fill(false);
 
         let pair_changed = self.apply_pair_reactions(&mut claimed, step_idx, rng_key);
         let conv_changed = self.apply_spontaneous_conversions(&claimed, step_idx, rng_key);
+        self.reaction_claims = claimed;
         pair_changed || conv_changed
     }
 

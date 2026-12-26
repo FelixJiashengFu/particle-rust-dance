@@ -3,6 +3,7 @@ mod checkpoint;
 mod forces;
 mod integrator;
 mod ordered_sum;
+mod parallel;
 mod reactions;
 mod recording;
 mod spatial_grid;
@@ -41,6 +42,7 @@ pub struct CpuSimulation {
     pair_cache: CpuPairCache,
     sw_triplets: Vec<SwTripletGpu>,
     reactions_gpu: Vec<ReactionRuleGpu>,
+    reaction_claims: Vec<bool>,
     step: u64,
     sim_time: f64,
     seed: u64,
@@ -112,6 +114,7 @@ impl CpuSimulation {
             pair_table,
             sw_triplets,
             reactions_gpu: config.to_gpu_reactions(),
+            reaction_claims: Vec::new(),
             step: 0,
             sim_time: 0.0,
             seed,
@@ -259,7 +262,16 @@ impl CpuSimulation {
     }
 
     /// Advances `passes` steps and calls `sample` after each, before a volume move that is due.
-    fn advance(&mut self, passes: u32, mut sample: impl FnMut(&Self)) {
+    fn advance(&mut self, passes: u32, sample: impl FnMut(&Self) + Send) {
+        // Enter the pool once per batch. A sweep already runs inside its own pool.
+        if passes > 1 && self.particles.len() >= 128 && rayon::current_thread_index().is_none() {
+            rayon::scope(|_| self.advance_in_pool(passes, sample));
+        } else {
+            self.advance_in_pool(passes, sample);
+        }
+    }
+
+    fn advance_in_pool(&mut self, passes: u32, mut sample: impl FnMut(&Self)) {
         for _ in 0..passes {
             if self.particles.is_empty() {
                 self.step = self.step.saturating_add(1);
@@ -387,7 +399,9 @@ fn clamp_vec3_finite(v: Vec3, max_len: f32) -> Vec3 {
         return Vec3::ZERO;
     }
     let max_comp = v.x.abs().max(v.y.abs()).max(v.z.abs());
-    if max_comp == 0.0 {
+    // In three dimensions |v| <= sqrt(3) max(|v_i|). A factor of two
+    // leaves room for rounding and skips normalization on ordinary steps.
+    if max_comp == 0.0 || max_comp <= 0.5 * max_len {
         return v;
     }
     let scaled = v / max_comp;

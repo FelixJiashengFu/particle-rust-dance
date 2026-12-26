@@ -71,6 +71,9 @@ impl CpuSimulation {
                 let type_i = p.meta[0] as usize;
                 let mut acc = Symmetric::default();
                 acc.add(vel, vel, 1.0 / p.vel_inv_mass[3]);
+                if self.effective_config.pairwise.is_empty() && !angular {
+                    return acc.components();
+                }
 
                 let bond_order = precompute_tersoff_b_row(
                     &self.pair_cache,

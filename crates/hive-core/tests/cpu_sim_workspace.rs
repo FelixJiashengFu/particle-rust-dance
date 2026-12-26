@@ -98,7 +98,7 @@ fn assert_snapshots_bit_identical(
 
 #[test]
 fn multi_thread_parallel_grid_matches_single_thread_deterministically() {
-    // 2D and 3D across periodic, reflect, and softWall boundaries with N = 2200 (> PARALLEL_GRID_THRESHOLD)
+    // Both serial and parallel grids, with deterministic force scatter across pool sizes.
     for (is_3d, boundary) in [
         (false, "periodic"),
         (false, "reflect"),
@@ -132,6 +132,12 @@ interactions:
 "#
         );
         let label = format!("morse_{}_{boundary}", if is_3d { "3d" } else { "2d" });
+        let yaml = if is_3d && boundary == "periodic" {
+            yaml.replace("count: 2200", "count: 16400")
+                .replace("150", "300")
+        } else {
+            yaml
+        };
         let (snap_1t, stats_1t) = run_in_pool(&yaml, 777, 6, 1);
         let (snap_4t_a, stats_4t_a) = run_in_pool(&yaml, 777, 6, 4);
         let (snap_4t_b, stats_4t_b) = run_in_pool(&yaml, 777, 6, 4);
@@ -151,7 +157,7 @@ interactions:
         );
     }
 
-    // Tersoff 2D with N = 2200 (> PARALLEL_GRID_THRESHOLD)
+    // Tersoff 2D with N = 2200
     let tersoff_yaml = r#"
 simulation:
   count: 2200
@@ -183,7 +189,7 @@ interactions:
     let (snap_4t, stats_4t) = run_in_pool(tersoff_yaml, 888, 5, 4);
     assert_snapshots_bit_identical("tersoff_2d", &snap_1t, &snap_4t, stats_1t, stats_4t);
 
-    // Stillinger-Weber 3D with N = 2100 (> PARALLEL_GRID_THRESHOLD)
+    // Stillinger-Weber 3D with N = 2100
     let sw_yaml = r#"
 simulation:
   count: 2100
