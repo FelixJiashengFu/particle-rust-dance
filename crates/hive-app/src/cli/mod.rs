@@ -101,6 +101,8 @@ pub enum Command {
     Render(RenderArgs),
     /// Parse and validate one or more YAML simulation configuration files
     Validate(ValidateArgs),
+    /// Check engine forces and pressure against independent double-precision energy differences
+    CheckForces(Box<CheckForcesArgs>),
     /// Compare matched seeds and export shell measurements, local deformation and S(k)
     Lab(Box<crate::lab::cli::Lab>),
     /// Generate molecular conformers and optional ZAO embeddings with local ZAO Workbench
@@ -111,6 +113,51 @@ pub enum Command {
     Presets,
     /// List the 30 built-in themes (for `gui --theme` and `render --theme`)
     Themes,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct CheckForcesArgs {
+    #[command(flatten)]
+    pub source: ConfigSourceArgs,
+    /// Simulation backend whose results should be checked
+    #[arg(long, value_enum, default_value_t = BackendChoice::Cpu)]
+    pub backend: BackendChoice,
+    /// Deterministic seed for initialization and optional integration
+    #[arg(long, default_value_t = 42)]
+    pub seed: u64,
+    /// Start from a saved Extended XYZ frame and recompute the forces
+    #[arg(long, value_name = "XYZ")]
+    pub start_from: Option<PathBuf>,
+    /// Zero-based frame number or last
+    #[arg(long, default_value_t = FrameSelector::Last, value_parser = common::parse_frame_selector, requires = "start_from")]
+    pub start_frame: FrameSelector,
+    /// Steps to take before checking (use a few on a symmetric lattice)
+    #[arg(long, default_value_t = 0)]
+    pub steps: u32,
+    /// Number of particles selected at evenly spaced ranks in original ID order
+    #[arg(long, default_value_t = 8)]
+    pub sample: usize,
+    /// Check these original particle IDs instead of sampling
+    #[arg(long, value_delimiter = ',', conflicts_with = "sample")]
+    pub ids: Vec<u32>,
+    /// Outer coordinate displacement in simulation length units
+    #[arg(long, default_value_t = 1e-4)]
+    pub displacement: f64,
+    /// Absolute tolerance in the reported units
+    #[arg(long, default_value_t = 1e-4)]
+    pub atol: f64,
+    /// Relative tolerance times the magnitude of the reference
+    #[arg(long, default_value_t = 5e-4)]
+    pub rtol: f64,
+    /// Include all-pairs energy and strain checks above 1024 particles (at least quadratic)
+    #[arg(long)]
+    pub bulk: bool,
+    /// Write the full comparison to a new JSON file
+    #[arg(long)]
+    pub out_json: Option<PathBuf>,
+    /// Return failure for mismatches or inconclusive derivatives after writing the report
+    #[arg(long)]
+    pub strict: bool,
 }
 
 #[derive(Debug, Clone, Args)]

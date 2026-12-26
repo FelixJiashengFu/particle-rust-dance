@@ -1,4 +1,4 @@
-# Particle/Dance v0.18.2 完整使用指南
+# Particle/Dance v0.19.0-dev.1 完整使用指南
 
 [科研流程、独立复算与 AI 工具](RESEARCH.md)
 
@@ -953,6 +953,23 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
   --filter '*temperature*' --sort-by abs-z --top 5 \
   --out-md results/effects.md
 ```
+
+### `check-forces` 力与压强核对
+
+长时间运行前，先选一帧不对称构型检查。下面两个例子都使用约化单位。第一个读取五粒子团簇，第二个先推进规则晶格，打破初始对称性。
+
+```bash
+./particle-dance check-forces tools/examples/coordination.yml --start-from tools/examples/coordination.xyz --backend cpu --out-json cluster.json --strict
+./particle-dance check-forces tools/examples/switched-morse.yml --backend gpu --steps 20 --sample 12 --out-json morse.json --strict
+```
+
+可输入 YAML 文件或 `--preset ID`。用 `--start-from` 载入轨迹，`--start-frame` 指定从零开始的帧号或 `last`。引擎会重新计算受力。默认按原始 ID 排序后等间隔选八个粒子，也可用 `--ids 2,4` 指定粒子。JSON 输出路径须为新文件。
+
+参考计算使用当前参数，按最小镜像直接枚举粒子对，并以两种步长对双精度势能求差分。外层步长 `--displacement` 默认为 0.0001。允许误差为 `--atol` 加 `--rtol` 乘以参考值的绝对值，两个默认值分别为 0.0001 和 0.0005。粒子数不超过 1024 时还核对总势能，并通过仿真盒应变核对维里和压强张量。更大的体系可加 `--bulk` 启用这些耗时检查。稳定的差异记为 `Mismatch`，导数不确定或受力全部过小记为 `Inconclusive`。开启 `--strict` 后，两种情况都会先保存报告，再返回非零退出码。
+
+如有差异，先排查限力、粒子过近、突然截断和远邻漏算。参考计算不采用限力或引擎网格。检查前应移除磁场和涡旋。单帧通过只能说明该帧所检项目在容差内，物理参数和长期行为需要另行验证。
+
+[原理说明](THEORY.md)介绍三个可选设置。`tersoff_conservative` 计入配位变化对受力的影响。`switchOn` 和 `switchOff` 让径向势平滑归零。`simulation.compensatedDrift: true` 保留小于坐标分辨率的位移。需要保留舍入余量时请使用检查点。
 
 ### `bench` 吞吐性能测试
 

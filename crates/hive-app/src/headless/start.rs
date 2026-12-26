@@ -85,7 +85,7 @@ fn refuse_overwriting(start: &Path, output: Option<&Path>) -> Result<()> {
 
 /// Reads one frame and adapts `cfg` to it. The particles, the box and the step come from the
 /// frame. Interactions, masses and all run settings stay as configured.
-fn load_start_frame(
+pub(super) fn load_start_frame(
     path: &Path,
     selector: FrameSelector,
     cfg: &mut SimulationConfig,

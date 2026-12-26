@@ -4,6 +4,7 @@ pub mod barostat;
 pub mod config;
 pub mod cpu_sim;
 pub mod crystal;
+pub mod force_check;
 pub mod gpu_flags;
 pub mod gpu_types;
 pub mod init;

@@ -1,4 +1,4 @@
-# Particle/Dance v0.18.2 user guide
+# Particle/Dance v0.19.0-dev.1 user guide
 
 [Research workflows, cross-checks and agent tools](RESEARCH.md)
 
@@ -952,6 +952,23 @@ Use `--all-conditions` on one sweep to compare every other condition to the base
   --filter '*temperature*' --sort-by abs-z --top 5 \
   --out-md results/effects.md
 ```
+
+### `check-forces`
+
+Before starting a long run, check one asymmetric frame. Both examples use reduced units. The first uses a five-particle cluster. The second advances a regular lattice to break its exact symmetry.
+
+```bash
+./particle-dance check-forces tools/examples/coordination.yml --start-from tools/examples/coordination.xyz --backend cpu --out-json cluster.json --strict
+./particle-dance check-forces tools/examples/switched-morse.yml --backend gpu --steps 20 --sample 12 --out-json morse.json --strict
+```
+
+Supply a YAML file or `--preset ID`. The optional `--start-frame` selects a zero-based index or `last` in the file given with `--start-from`. Forces are evaluated afresh. By default the check compares eight particles spaced across the sorted original IDs. Select particular atoms with `--ids 2,4`. The JSON path must be new.
+
+The reference differentiates double-precision energy at two step sizes. It uses the configured coefficients and all minimum-image pairs. The default outer `--displacement` is 0.0001. The allowed error is `--atol` plus `--rtol` times the absolute reference, by default 0.0001 and 0.0005. Up to 1,024 particles, it also checks total potential, virial and pressure against box strains. Use `--bulk` for these costly checks on larger frames. A stable discrepancy is reported as `Mismatch`. An uncertain derivative or only near-zero forces gives `Inconclusive`. With `--strict` both return a nonzero exit status after saving the report.
+
+Inspect force caps, near contacts, abrupt cutoffs and missing long-range neighbors first. The reference omits clipping and does not use the engine grid. Remove magnetic fields and vortices for this test. Passing one frame does not validate the physical parameters or long-time dynamics.
+
+The [theory notes](THEORY.md) explain three optional settings. `tersoff_conservative` includes the effect of changing coordination. `switchOn` and `switchOff` smoothly taper a radial potential. `simulation.compensatedDrift: true` retains sub-resolution motion. Preserve an exact checkpoint to keep the rounding residuals.
 
 ### `bench`
 
