@@ -4,6 +4,8 @@
 
 Particle/Dance 是一款在本机运行的**分子动力学与电化学研究软件**。你可以在 GPU 上模拟粒子运动、回放轨迹，也可以直接在工作室的**能源实验室（Energy Lab）**里分析电解水制氢、电池容量衰减和电荷输运。
 
+**引擎开发版 v0.19.0-dev.1** 新增独立受力与压强核对、可重复的基准测试、位移补偿和磁场旋转积分。可从[引擎检查](docs/ENGINE-CHECKS.md)、[七个有限作用范围示例](tools/examples/finite-range/README.md)或[本地中英文手册](docs/Particle-Dance-User-Guide.pdf)开始。本页下载链接指向正式版，使用新功能请运行这份源码或配套开发包。
+
 ![GPU 模拟的四种微观结构，包括离子有序排列、硅网络、胶体分相和类氩团簇](docs/phase-gallery/images/cover-zh.webp)
 
 **v0.18.2 改进了续跑保护和采样精度**　流体模拟按指定步数运行，读取初始帧时保留显式零速度。命令行会检查输出路径冲突，并拒绝会被自动取整或限制到边界的扫描参数。[大规模实验](docs/STUDIES.md) · [发布说明](docs/release-notes/v0.18.2.md)

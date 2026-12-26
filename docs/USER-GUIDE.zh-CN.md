@@ -959,7 +959,8 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 长时间运行前，先选一帧不对称构型检查。下面两个例子都使用约化单位。第一个读取五粒子团簇，第二个先推进规则晶格，打破初始对称性。
 
 ```bash
-./particle-dance check-forces tools/examples/coordination.yml --start-from tools/examples/coordination.xyz \
+./particle-dance check-forces tools/examples/coordination.yml \
+  --start-from tools/examples/coordination.xyz \
   --backend cpu --out-json cluster.json --strict
 ./particle-dance check-forces tools/examples/switched-morse.yml \
   --backend gpu --steps 20 --sample 12 --out-json morse.json --strict
@@ -978,7 +979,8 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 模拟磁场运动时，可用 `simulation.magneticRotation: true` 启用中点旋转积分。原有磁场约定会将零电荷视为单位有效电荷，请只给目标物种指定磁场。运行下面的例子，检查动能是否保持在 0.5 附近。将步长减半还可以核对相位。
 
 ```sh
-./particle-dance run tools/examples/cyclotron.yml --start-from tools/examples/cyclotron.xyz \
+./particle-dance run tools/examples/cyclotron.yml \
+  --start-from tools/examples/cyclotron.xyz \
   --steps 10000 --backend gpu --out-csv orbit.csv
 ```
 

@@ -1,0 +1,51 @@
+# 引擎检查 / Engine checks
+
+Windows 用户在解压目录中用 PowerShell 运行以下命令。源码构建时可把 `.\particle-dance.exe` 替换为 `cargo run --release --locked -p hive-app --`。每次输出请使用新的文件名。
+
+Run the commands in PowerShell in the extracted folder. On Unix use `./particle-dance`. From the repository use `cargo run --release --locked -p hive-app --`. Choose a fresh name for each output.
+
+## 核对一帧 / Check a frame
+
+```powershell
+.\particle-dance.exe check-forces tools/examples/coordination.yml --start-from tools/examples/coordination.xyz --backend cpu --strict --out-json cluster.json
+.\particle-dance.exe check-forces tools/examples/finite-range/17_dynamic_ion_traps.yml --backend gpu --steps 20 --seed 42 --out-json traps.json
+```
+
+工具按原始粒子编号抽样。在每个坐标轴上，分别向正负方向移动 $h$ 和 $h/2$。两次中心差分经过外推后与实际引擎力比较。参考势能用双精度直接计算，独立于 CPU 和 GPU 的求力及邻居搜索代码。两边共享 YAML 到参数表的转换，因此需要另外检查参数和单位。旧轨迹帧中的力会重新计算。
+
+Particles are sampled by original ID. Along each axis two central differences at $h$ and $h/2$ are extrapolated and compared with the engine force. The reference evaluates double-precision energy directly, independently of the CPU and GPU neighbor searches and force implementations. Both sides share the configuration parser and packed parameters. Check input coefficients and units separately. Forces in imported frames are recomputed.
+
+对简单径向势，每个抽样粒子直接检查其余全部粒子。对于配位势和多体势，还需要重新计算受影响邻居的局部能量。默认最多 1024 个粒子时另做全体系检查，较大体系可加 `--bulk`。应变作用于周期镜像与盒子，压强包含动量项和内部相互作用的维里，不计墙壁和外场。全体系计算量至少随粒子数的平方增长。
+
+Each sampled particle is checked against every other particle. Coordination and angular terms also require the affected neighbors' site energies. Global checks run by default for up to 1,024 particles and can be requested with `--bulk` for larger frames. The reference strains periodic images and the box together. Pressure includes kinetic and internal virial terms, excluding external fields and walls. The global check takes at least quadratic work.
+
+| 结果 / Status | 解释 | Interpretation |
+| --- | --- | --- |
+| `pass` | 所检分量在当前容差内 | Checked components agree at the chosen tolerance |
+| `mismatch` | 差分稳定，但至少一个分量超差 | At least one resolved difference exceeds tolerance |
+| `inconclusive` | 差分精度不足或抽样力太小 | The differences are uncertain or all sampled forces are too small |
+
+若出现偏差，先看 `notes`、`near_force_cap` 和 `near_velocity_cap`。这两个计数只反映本帧中接近上限的粒子，无法统计以前发生的裁剪。再改变 `--displacement`，用 `--ids 2,4` 定点检查。切勿通过放宽容差掩盖网格漏算。磁场和涡旋需要单独的动力学检查。
+
+Inspect `notes`, `near_force_cap` and `near_velocity_cap`. These counts describe only the current frame and cannot count earlier clipping. Vary `--displacement` and select specific atoms with `--ids 2,4`. Check the physical range before changing the tolerance. Magnetic and vortex forces need separate tests.
+
+## 解析轨迹与守恒性 / Analytic trajectories and conservation
+
+```powershell
+.\particle-dance.exe run tools/examples/compensated-drift.yml --start-from tools/examples/compensated-drift.xyz --steps 1024 --backend cpu --out-xyz flight.xyz
+.\particle-dance.exe run tools/examples/cyclotron.yml --start-from tools/examples/cyclotron.xyz --steps 10000 --thermo-every 25 --backend gpu --out-csv orbit.csv
+```
+
+自由飞行的末坐标应为 $(8192.25,11999.75,15360.125)$。回旋运动的理论动能为 0.5，半径为 0.5。用相同总模拟时间将步长减半检查相位。积分步长、限力、初始排布与模型范围都会影响结果。请使用同版本的检查点续算。详见[理论](THEORY.md)。
+
+Free flight ends at $(8192.25,11999.75,15360.125)$. The cyclotron test has kinetic energy 0.5 and radius 0.5. Check phase error by halving the step at fixed physical duration. Time step, clipping, placement and range all affect the result. Resume checkpoints with the same version. See [theory](THEORY.md).
+
+## 重复计时 / Repeated timings
+
+```powershell
+.\particle-dance.exe bench --config tools/examples/switched-morse.yml --backend gpu --warmup 20 --steps 500 --repeats 5 --out-json timing.json
+```
+
+每次重复从同一份预热状态出发，在计时结束后核对完整终态摘要。比较两台设备时，应对照受力、守恒误差和统计量。不同硬件及驱动的浮点运算次序可能不同。
+
+Every repeat starts from one warm state. The complete final state is hashed after timing. Compare forces, conserved quantities and observables across devices. Hardware and drivers can round floating-point operations differently.

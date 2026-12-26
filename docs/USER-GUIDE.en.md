@@ -958,7 +958,8 @@ Use `--all-conditions` on one sweep to compare every other condition to the base
 Before starting a long run, check one asymmetric frame. Both examples use reduced units. The first uses a five-particle cluster. The second advances a regular lattice to break its exact symmetry.
 
 ```bash
-./particle-dance check-forces tools/examples/coordination.yml --start-from tools/examples/coordination.xyz \
+./particle-dance check-forces tools/examples/coordination.yml \
+  --start-from tools/examples/coordination.xyz \
   --backend cpu --out-json cluster.json --strict
 ./particle-dance check-forces tools/examples/switched-morse.yml \
   --backend gpu --steps 20 --sample 12 --out-json morse.json --strict
@@ -977,7 +978,8 @@ The [theory notes](THEORY.md) explain the optional settings. `tersoff_conservati
 For magnetic dynamics use `simulation.magneticRotation: true` to integrate the field as a midpoint rotation. The legacy field convention treats zero charge as unit effective charge. Target the field only at intended species. To test the orbit, run the following command and check that the kinetic energy stays close to 0.5. Halve the time step to check the phase.
 
 ```sh
-./particle-dance run tools/examples/cyclotron.yml --start-from tools/examples/cyclotron.xyz \
+./particle-dance run tools/examples/cyclotron.yml \
+  --start-from tools/examples/cyclotron.xyz \
   --steps 10000 --backend gpu --out-csv orbit.csv
 ```
 

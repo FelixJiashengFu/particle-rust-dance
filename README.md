@@ -4,6 +4,8 @@
 
 Particle/Dance is a desktop application for **molecular dynamics and electrochemistry**. Simulate particles on the GPU, inspect a trajectory, or open **Energy Lab** to analyze electrolysis measurements, adsorption energies and battery cycling records. Studio and its command-line tools run locally.
 
+**Engine preview · v0.19.0-dev.1** adds independent force and pressure checks, repeatable benchmarks, compensated displacement and magnetic rotation. Start with the [engine checks](docs/ENGINE-CHECKS.md), [seven finite-range examples](tools/examples/finite-range/README.md) or the [local bilingual manual](docs/Particle-Dance-User-Guide.pdf). The download links on this page point to the stable release. For the preview use this source tree or its matching development build.
+
 ![Four GPU simulations showing ionic order, a silicon network, colloidal domains and argon-like clusters](docs/phase-gallery/images/cover-en.webp)
 
 **New in v0.18.2 · Safer restarts and more precise sampling.** Fluid studies now run for the exact number of steps requested. Explicit zero velocities stay zero at startup. The CLI checks for conflicting output paths and rejects sweep values that would silently change. [Large studies](docs/STUDIES.md) · [Release notes](docs/release-notes/v0.18.2.md)
