@@ -139,6 +139,37 @@ fn legacy_coordination_and_missing_long_range_neighbors_are_detected() {
 }
 
 #[test]
+fn a_bond_outside_a_cutoff_can_move_inside_on_a_difference_probe() {
+    let sim = simulation(
+        "  harmonic:\n    A-A: { k: 2, r0: 1, cutoff: 2.5 }",
+        true,
+        &[[1., 1., 1.], [3.500_02, 1., 1.]],
+    );
+    let report = audit(&sim);
+    // Neither atom feels the force at the center. Both the coordinate
+    // displacement and xx compression can cross the hard cutoff.
+    let force = &report.atoms[0].force[0];
+    assert_eq!(force.engine, 0.0);
+    assert_eq!(force.outcome, Outcome::Inconclusive);
+    assert!(force.uncertainty > 1.0);
+    let bulk = report.bulk.unwrap();
+    assert_eq!(bulk.virial.outcome, Outcome::Inconclusive);
+    assert_eq!(bulk.pressure[0].outcome, Outcome::Inconclusive);
+}
+
+#[test]
+fn bounded_terms_do_not_hide_an_unbounded_partner_from_the_reference() {
+    let sim = simulation(
+        "  morse:\n    A-A: { De: 1, a: 2, re: 1, switchOn: 1.5, switchOff: 2.5 }\n  harmonic:\n    A-A: { k: 2, r0: 1 }",
+        true,
+        &[[1., 1., 1.], [6.5, 1., 1.]],
+    );
+    let report = audit(&sim);
+    assert_eq!(report.outcome, Outcome::Mismatch);
+    assert!((report.max_force_error - 9.0).abs() < 1e-6);
+}
+
+#[test]
 fn discontinuity_no_signal_and_bad_inputs_cannot_receive_a_pass() {
     let rule = "  harmonic:\n    A-A: { k: 2, r0: 1, cutoff: 2.5 }";
     for distance in [1.0, 2.5] {

@@ -16,6 +16,7 @@ pub(super) struct Model<'a> {
     pub volume: f64,
     pub pairs: Vec<PairInteractionGpu>,
     pub species: Vec<SpeciesGpu>,
+    radial_support: Vec<f64>,
     triplets: Vec<SwTripletGpu>,
     coordination: Option<(f64, f64)>,
     wall: Option<(f64, f64)>,
@@ -102,11 +103,13 @@ impl<'a> Model<'a> {
             frame.is_3d == s.three_dimensions && frame.boundary == s.boundary,
             "frame geometry differs from the force model"
         );
+        let pairs = cfg.try_to_gpu_pair_table()?;
         Ok(Self {
             frame,
             axes,
             volume: edges.x * edges.y * edges.z,
-            pairs: cfg.try_to_gpu_pair_table()?,
+            radial_support: pairs.iter().map(radial::support).collect(),
+            pairs,
             species,
             triplets: cfg.try_to_gpu_sw_triplets()?,
             coordination: cfg
@@ -186,7 +189,7 @@ impl<'a> Model<'a> {
             }
             let vector = self.image(self.position(other) - center);
             let r = vector.length();
-            let mut range = self.coordination.map_or(0.0, |(c, w)| c + w);
+            let mut range = self.coordination.map_or(0.0, |(c, w)| c + w.max(1e-5));
             if flags & PAIR_TERSOFF_SIMPLE != 0 {
                 range = range
                     .max(f64::from(pair.tersoff_b[2]) + f64::from(pair.tersoff_b[3]).max(1e-5));
@@ -194,13 +197,20 @@ impl<'a> Model<'a> {
             if flags & PAIR_STILLINGER_WEBER != 0 {
                 range = range.max(f64::from(pair.sw_two[1]) * f64::from(pair.sw_two[2]));
             }
-            let affects_site = range > 0.0 && r <= range + margin;
+            // Still visit every other particle. Only omit a bond if it cannot
+            // contribute at *any* probe position. Displacement changes its
+            // length by at most h and a strain component by at most strain*r.
+            let lower = r * (1.0 - super::differences::STRAIN) - margin;
+            let affects_site = range > 0.0 && lower <= range;
             if !affects_site && (only_many_body || flags & !PAIR_COORDINATION == 0) {
                 continue;
             }
             ensure!(r > margin && r >= 1e-5,
                 "overlap or displacement too large between particle IDs {} and {} (r={r:.6e}). Separate the particles or reduce the displacement",
                 self.frame.orig_ids[index], self.frame.orig_ids[other]);
+            if !affects_site && lower > self.radial_support[row + kind as usize] {
+                continue;
+            }
             bonds.push(Bond {
                 other,
                 vector,

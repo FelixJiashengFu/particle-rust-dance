@@ -66,11 +66,11 @@ Every repeat starts from one warm state. The complete final state is hashed afte
 
 ## 十万粒子对照 / A large-system control
 
-预设 10 用于测吞吐量。大量粒子达到限速时，受力核对仍可能通过。另有一份[低密度晶格](../tools/examples/morse-sheet-100k.yml)，使用相同粒子数、Morse 系数、步长和上限，但改变了密度、初温及排布并启用位移补偿。请分别查看两份报告中的限速计数。该规模默认只核对抽样力。
+预设 10 用于测吞吐量。大量粒子达到限速时，受力核对仍可能通过。下面的有限作用范围示例和[低密度晶格](../tools/examples/morse-sheet-100k.yml)都启用位移补偿，粒子数、Morse 系数、步长和上限相同，但密度、初温及排布不同。请分别查看两份报告中的限速计数。该规模默认只核对抽样力。
 
-Preset 10 measures throughput. Correct force derivatives can coexist with many particles hitting the speed cap. A [lower-density sheet](../tools/examples/morse-sheet-100k.yml) keeps the particle count, Morse coefficients, time step and limits but changes density, temperature and placement and enables compensated drift. Inspect the near-limit counts in both reports. Only sampled forces are checked by default at this size.
+Preset 10 measures throughput. Correct force derivatives can coexist with many particles hitting the speed cap. The finite-range example and the [lower-density sheet](../tools/examples/morse-sheet-100k.yml) both enable compensated drift and use the same particle count, Morse coefficients, time step and limits. Their density, temperature and placement differ. Inspect the near-limit counts in both reports. Only sampled forces are checked by default at this size.
 
 ```powershell
-.\particle-dance.exe check-forces tools/examples/finite-range/10_benchmark_100k.yml --backend gpu --steps 20 --out-json throughput.json
-.\particle-dance.exe check-forces tools/examples/morse-sheet-100k.yml --backend gpu --steps 20 --out-json sheet.json
+.\particle-dance.exe check-forces tools/examples/finite-range/10_benchmark_100k.yml --backend gpu --steps 20 --sample 256 --monitor-every 1 --out-json throughput.json
+.\particle-dance.exe check-forces tools/examples/morse-sheet-100k.yml --backend gpu --steps 20 --sample 256 --monitor-every 1 --out-json sheet.json
 ```

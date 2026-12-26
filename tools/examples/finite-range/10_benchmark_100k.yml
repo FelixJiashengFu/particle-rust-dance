@@ -1,9 +1,11 @@
 # Alternative to presets/10_benchmark_100k.yml. Keep the original to reproduce historical runs.
 # Random starts enforce pair cores. The morse window spans 8.0 to 10.0.
+# Compensated drift also preserves pair gaps across the periodic seam.
 name: "Finite range | 100K GPU Benchmark (2D)"
 description: "100,000-particle argon Morse liquid benchmark for GPU spatial-hash throughput."
 simulation:
   initialCoreScale: 1.0
+  compensatedDrift: true
   count: 100000
   minGridSize: 10.0
   dT: 0.008

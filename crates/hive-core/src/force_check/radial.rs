@@ -29,6 +29,41 @@ fn switched(r: f64, p: &PairInteractionGpu) -> f64 {
     (1.0 - x).powi(3) * (1.0 + 3.0 * x + 6.0 * x * x)
 }
 
+/// Support of the *reference* radial energy. Read the mathematical
+/// parameters directly. Using the engine's range hints here would hide
+/// an incorrectly shortened neighbor search. Unknown terms keep all pairs.
+pub(super) fn support(p: &PairInteractionGpu) -> f64 {
+    let switched = p.meta[3];
+    let unswitched = p.meta[0] & !switched;
+    let bounded = PAIR_WCA | PAIR_LENNARD_JONES | PAIR_HARMONIC | PAIR_YUKAWA;
+    // The site's range already includes the radial SW and bond-order terms.
+    let site = PAIR_TERSOFF_SIMPLE | PAIR_COORDINATION | PAIR_STILLINGER_WEBER;
+    if unswitched & !(bounded | site) != 0 {
+        return f64::INFINITY;
+    }
+    let mut upper = if switched != 0 {
+        f64::from(p.sw_angle[3])
+    } else {
+        0.0
+    };
+    if unswitched & PAIR_WCA != 0 {
+        upper = upper.max(2.0_f64.powf(1.0 / 6.0) * f64::from(p.lj_wca[2]));
+    }
+    for (kind, rc) in [
+        (PAIR_LENNARD_JONES, p.harm_gauss[2]),
+        (PAIR_HARMONIC, p.harm_gauss[1]),
+        (PAIR_YUKAWA, p.yukawa_harm[2]),
+    ] {
+        if unswitched & kind != 0 {
+            if rc <= 0.0 {
+                return f64::INFINITY;
+            }
+            upper = upper.max(f64::from(rc));
+        }
+    }
+    upper
+}
+
 /// Symmetric two-body terms only. Both directed site energies of a
 /// coordination-dependent bond are counted separately by the caller.
 pub(super) fn energy(p: &PairInteractionGpu, r: f64) -> f64 {
