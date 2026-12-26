@@ -99,6 +99,11 @@ fn particle_stress(id: u32) -> SymmetricTensor {
                     let cutoff_sq = pair_table[pair_idx].morse.w;
                     if (flags == 0u || (cutoff_sq > 0.0 && r2 >= cutoff_sq)) { continue; }
                     let r = pair_distance(r2);
+                    if (use_morse_core(pair_idx, flags, r)) {
+                        let core = morse_core(pair_idx, dr, r, max_force);
+                        total = plus(total, outer(dr, core.xyz, 0.5));
+                        continue;
+                    }
                     var z_j = 0.0;
                     var response = 0.0;
                     if ((flags & PAIR_COORDINATION) != 0u) {

@@ -139,6 +139,37 @@ fn legacy_coordination_and_missing_long_range_neighbors_are_detected() {
 }
 
 #[test]
+fn the_reference_uses_the_same_summation_order_after_rebinning() {
+    let sim = simulation(
+        "  tersoff_conservative:\n    A-A: { A: 40, B: 12, lambda1: 2.8, lambda2: 1.3, beta: 0.65, n: 2 }",
+        true,
+        &POINTS,
+    );
+    let original = sim.snapshot();
+    let shuffled = original.filter_by_indices(&[2, 3, 0, 4, 1]);
+    let evaluate = |frame| {
+        let report = check(
+            sim.config(),
+            frame,
+            &sim.stats(),
+            Some(sim.pressure_tensor()),
+            Settings::default(),
+        )
+        .unwrap();
+        let mut values = report
+            .atoms
+            .iter()
+            .flat_map(|a| a.force.iter().map(|c| c.reference))
+            .collect::<Vec<_>>();
+        let bulk = report.bulk.unwrap();
+        values.extend([bulk.energy.reference, bulk.virial.reference]);
+        values.extend(bulk.pressure.iter().map(|c| c.reference));
+        values
+    };
+    assert_eq!(evaluate(&original), evaluate(&shuffled));
+}
+
+#[test]
 fn a_bond_outside_a_cutoff_can_move_inside_on_a_difference_probe() {
     let sim = simulation(
         "  harmonic:\n    A-A: { k: 2, r0: 1, cutoff: 2.5 }",

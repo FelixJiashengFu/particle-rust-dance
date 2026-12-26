@@ -112,15 +112,8 @@ impl Settings {
         Ok(())
     }
 
-    fn selected(&self, frame: &ParticleSnapshot) -> Result<Vec<usize>> {
-        let mut indices: Vec<_> = (0..frame.len()).collect();
-        indices.sort_unstable_by_key(|&i| frame.orig_ids[i]);
-        ensure!(
-            indices
-                .windows(2)
-                .all(|p| frame.orig_ids[p[0]] != frame.orig_ids[p[1]]),
-            "force checks need unique original IDs"
-        );
+    fn selected(&self, model: &Model<'_>) -> Result<Vec<usize>> {
+        let indices = &model.order;
         if self.ids.is_empty() {
             let n = self.sample.min(indices.len());
             return Ok((0..n)
@@ -135,12 +128,16 @@ impl Settings {
             wanted.len() == self.ids.len(),
             "a requested particle ID occurs twice"
         );
-        indices.retain(|&i| wanted.contains(&frame.orig_ids[i]));
+        let selected: Vec<_> = indices
+            .iter()
+            .copied()
+            .filter(|&i| wanted.contains(&model.frame.orig_ids[i]))
+            .collect();
         ensure!(
-            indices.len() == wanted.len(),
+            selected.len() == wanted.len(),
             "a requested particle ID is absent from this frame"
         );
-        Ok(indices)
+        Ok(selected)
     }
 
     fn compare(
@@ -230,7 +227,7 @@ pub fn check(
         ));
     }
     let mut atoms = Vec::new();
-    for i in settings.selected(frame)? {
+    for i in settings.selected(&model)? {
         atoms.push(Atom {
             id: frame.orig_ids[i],
             species: cfg.particles[frame.types[i] as usize].name.clone(),
@@ -247,8 +244,8 @@ pub fn check(
         );
     }
     let mut net_force = [0.0; 3];
-    for force in &frame.forces {
-        for (sum, x) in net_force.iter_mut().zip(force) {
+    for &i in &model.order {
+        for (sum, x) in net_force.iter_mut().zip(&frame.forces[i]) {
             *sum += f64::from(*x);
         }
     }

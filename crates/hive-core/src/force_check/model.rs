@@ -12,6 +12,7 @@ use crate::{
 
 pub(super) struct Model<'a> {
     pub frame: &'a ParticleSnapshot,
+    pub order: Vec<usize>,
     pub axes: usize,
     pub volume: f64,
     pub pairs: Vec<PairInteractionGpu>,
@@ -91,6 +92,16 @@ impl<'a> Model<'a> {
             "magnetic and vortex forces have no position-only potential. Remove those fields to check the other forces"
         );
         validate_particles(frame, species.len())?;
+        // The two backends can hold identical particles in different cell
+        // orders. Sum the reference in the same order on both backends.
+        let mut order: Vec<_> = (0..frame.len()).collect();
+        order.sort_unstable_by_key(|&i| frame.orig_ids[i]);
+        ensure!(
+            order
+                .windows(2)
+                .all(|p| frame.orig_ids[p[0]] != frame.orig_ids[p[1]]),
+            "force checks need unique original IDs"
+        );
         let mut edges = DVec3::from_array(frame.box_size.map(f64::from));
         if axes == 2 {
             edges.z = 1.0;
@@ -106,6 +117,7 @@ impl<'a> Model<'a> {
         let pairs = cfg.try_to_gpu_pair_table()?;
         Ok(Self {
             frame,
+            order,
             axes,
             volume: edges.x * edges.y * edges.z,
             radial_support: pairs.iter().map(radial::support).collect(),
@@ -178,10 +190,11 @@ impl<'a> Model<'a> {
         let center = self.position(index);
         let row = self.frame.types[index] as usize * self.species.len();
         let mut bonds = Vec::new();
-        for (other, &kind) in self.frame.types.iter().enumerate() {
+        for &other in &self.order {
             if other == index {
                 continue;
             }
+            let kind = self.frame.types[other];
             let pair = &self.pairs[row + kind as usize];
             let flags = pair.meta[0];
             if flags == 0 && self.coordination.is_none() {

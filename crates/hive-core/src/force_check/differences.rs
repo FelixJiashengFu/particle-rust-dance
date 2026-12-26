@@ -77,7 +77,7 @@ pub(super) fn bulk(
     let mut samples = [Samples::default(); 6];
     let mut kinetic = [0.0; 6];
     let mut external = 0.0;
-    for i in 0..model.frame.len() {
+    for &i in &model.order {
         let site = model.site(i, false, 0.0)?;
         external += model.external(i, DVec3::ZERO);
         let m = f64::from(model.species[model.frame.types[i] as usize].phys[1]);

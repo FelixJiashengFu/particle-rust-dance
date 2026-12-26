@@ -101,6 +101,13 @@ fn compute_particle_forces(id: u32, p_i: ParticleGpu, local_i: f32) -> ForceEval
                         continue;
                     }
                     let r = pair_distance(dist_sq);
+                    if (use_morse_core(pair_idx, flags, r)) {
+                        let core = morse_core(pair_idx, dr, r, max_f);
+                        total_force += core.xyz;
+                        total_pe += 0.5 * core.w;
+                        total_virial += 0.5 * dot(dr, core.xyz);
+                        continue;
+                    }
                     var z_j = 0.0;
                     var response = 0.0;
                     if ((flags & PAIR_COORDINATION) != 0u) {

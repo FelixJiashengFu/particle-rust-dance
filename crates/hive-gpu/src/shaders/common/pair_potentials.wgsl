@@ -178,6 +178,7 @@ fn switched(vf: vec2<f32>, enabled: u32, profile: vec2<f32>) -> vec2<f32> {
 }
 
 override RADIAL_SWITCHES: bool = true;
+// #include "common/morse_core.wgsl"
 
 fn eval_pairwise(pair_idx: u32, terms: u32, r: f32, z_pair: vec2<f32>, response: f32, max_f_pair: f32) -> vec2<f32> {
     var flags = terms;

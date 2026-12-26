@@ -29,6 +29,10 @@ Each sampled particle is checked against every other particle. Coordination and 
 
 Inspect `notes`, `near_force_cap` and `near_velocity_cap`. These counts describe only the current frame and cannot count earlier clipping. Vary `--displacement` and select specific atoms with `--ids 2,4`. Check the physical range before changing the tolerance. Magnetic and vortex forces need separate tests.
 
+参考计算按原始粒子编号累加，避免 CPU 与 GPU 的空间排序改变差分结果。检查仍逐一访问所有粒子，只在确认某个粒子对在全部探针位置都没有贡献时跳过重复求值。若示例中只有少数分量的差分不确定，先保持容差不变，把位移减半后再次检查，保留两次结果。
+
+The reference sums in original particle ID order so that storage order cannot change a derivative. It visits every other particle and skips repeated energy evaluations only for pairs that cannot contribute at any probe position. If a few differences are uncertain, halve the displacement while retaining the same tolerance, then compare both reports.
+
 ## 监测中间帧 / Monitoring intermediate frames
 
 ```powershell

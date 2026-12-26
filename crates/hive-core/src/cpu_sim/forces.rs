@@ -232,7 +232,7 @@ fn eval_particle_forces<const HALF: bool, const SW: bool>(
                 evaluate,
                 collect,
                 bufs,
-                params.max_force,
+                params,
                 &mut acc,
             );
             ControlFlow::Continue(())

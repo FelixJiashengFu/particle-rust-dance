@@ -215,6 +215,10 @@ Only checkpoints preserve the residuals. Importing a trajectory frame starts wit
 
 只有检查点保存余量，导入轨迹帧时余量从零开始。力核读取的坐标、速度和力仍为单精度。每个辅助缓冲区每粒子增加 32 字节，原始检查点每粒子增加 32 字节。恒压缩放只改变盒内余量。粒子触壁时，仅重置受影响方向的余量。
 
+In this mode, periodic differences translate the coordinate on the high side of a face before subtracting the other coordinate. This retains small gaps in large boxes. For a pair whose only term is a smoothly switched Morse potential, the steep core also uses extra precision at distances up to the smaller of `re` and `switchOn`. This matters when two large repulsions nearly cancel. The CPU uses double precision up to the Cartesian projection. The GPU carries a high and low part through the distance and exponential, reducing the exponent by multiples of ln 2. Force, virial and stress share that projection. The stored vectors remain single precision. This work costs additional arithmetic, and results can vary with device rounding.
+
+这一模式在周期边界先平移高坐标一侧的粒子，再与另一粒子求差，从而保留大盒子中的微小间距。当粒子对只使用平滑截断的 Morse 势，且距离不超过 `re` 与 `switchOn` 的较小值时，引擎还会提高强排斥区的计算精度，减少两股大力相消时的误差。CPU 在投影到各坐标轴前使用双精度。GPU 保留距离和指数的高低两部分，并用 ln 2 的整数倍缩小指数自变量。受力、维里与应力共用投影结果。存储的向量仍为单精度。此选项增加运算量，不同设备的舍入方式也可能影响结果。
+
 Across a periodic face, compensated mode translates the larger coordinate before subtracting the smaller one. For two particles near $0$ and $L$ this avoids first forming a large difference close to $L$. The CPU scalar and vector paths, GPU force evaluation, coordination counts, reactions and pressure tensor all use this convention while the option is on.
 
 跨周期边界计算距离时，补偿模式先将靠近上边界的较大坐标平移，再减去较小坐标。两个粒子分别接近 $0$ 和 $L$ 时，这样可以避免先形成接近 $L$ 的大数差。启用该选项时，CPU 标量与向量计算、GPU 力计算、配位数、反应和压强张量均采用此方式。

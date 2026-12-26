@@ -120,6 +120,12 @@ impl CpuSimulation {
                     }
                     let (entry, r) = (&self.pair_table[idx], r2.sqrt());
                     if evaluate {
+                        if s.compensated_drift {
+                            if let Some((force, _)) = pair::morse_core(entry, dr, r, max_force) {
+                                acc.add(dr, force, weight);
+                                return ControlFlow::Continue(());
+                            }
+                        }
                         let b = bond_order.as_ref().map_or(0.0, |row| row[type_j]);
                         let (_, f) =
                             coordination::pair(entry, cache, r, b, max_force, [p, q], &self.aux[j]);
