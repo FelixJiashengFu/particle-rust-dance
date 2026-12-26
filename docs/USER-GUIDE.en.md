@@ -1,4 +1,4 @@
-# Particle/Dance v0.19.0-dev.1 user guide
+# Particle/Dance v0.19.0 user guide
 
 [Research workflows, cross-checks and agent tools](RESEARCH.md)
 
