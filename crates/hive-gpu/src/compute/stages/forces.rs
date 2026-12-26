@@ -11,10 +11,11 @@ pub const LOCAL_COUNT_STAGE: ComputeStageDescriptor = ComputeStageDescriptor {
     entry_points: &["compute_local_count"],
     bindings: &[
         BindingSpec::uniform(0, "uniforms", true, SIM_UNIFORM_SIZE),
-        BindingSpec::storage(1, "particles", true),
+        BindingSpec::storage(1, "particles", false),
         BindingSpec::storage(2, "aux", false),
         BindingSpec::storage(3, "cell_offsets", true),
         BindingSpec::storage(4, "cell_counts", true),
+        BindingSpec::storage(5, "pair_table", true),
     ],
 };
 
@@ -156,6 +157,7 @@ pub(crate) fn create_local_count_bg(
     dyn_ring: &wgpu::BindingResource<'_>,
     particles: &ParticleBuffers,
     grid: &GridBuffers,
+    interactions: &InteractionBuffers,
 ) -> wgpu::BindGroup {
     LOCAL_COUNT_STAGE.create_bind_group(
         device,
@@ -166,6 +168,7 @@ pub(crate) fn create_local_count_bg(
             particles.aux_b.as_entire_binding(),
             grid.cell_offsets.as_entire_binding(),
             grid.cell_counts.as_entire_binding(),
+            interactions.pair_table.as_entire_binding(),
         ],
     )
 }

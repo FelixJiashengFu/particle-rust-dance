@@ -60,10 +60,10 @@ Rust 的共享结构体在 [gpu_types.rs](../crates/hive-core/src/gpu_types.rs) 
 
 | 结构体 | 大小 (Bytes) | 存储位置 / 用途 |
 | --- | ---: | --- |
-| `ParticleGpu` | 64 | `pos_radius`, `vel_inv_mass`, `force_pot`, `meta [type_id, orig_id, cluster_id, flags]` |
+| `ParticleGpu` | 64 | `pos_radius`, `vel_inv_mass`, `force_pot`, `meta [type_id, orig_id, cluster_id, dE/dz bits]` |
 | `AuxParticleGpu` | 16 | `[unwrapped_x, unwrapped_y, unwrapped_z, local_count]`（用于 MSD 与 Tersoff 配位数） |
 | `SpeciesGpu` | 144 | 物种颜色、质量/逆质量/半径/电荷、`convertTo` 规则、5 种个体外力参数 |
-| `PairInteractionGpu` | 240 | $`N_{\text{sp}} \times N_{\text{sp}}`$ 查表：9 种两体势参数、Stillinger–Weber 参数与成键渲染规则 |
+| `PairInteractionGpu` | 240 | $`N_{\text{sp}} \times N_{\text{sp}}`$ 查表：径向势参数、配位导数的作用范围、Stillinger–Weber 参数与成键渲染规则 |
 | `SimUniformsGpu` | 160 | 网格维度、步数与该步的随机密钥、积分器/控温器/边界模式、时间步、控温参数、边界参数和鼠标笔刷 |
 | `GpuStatsOut` | 16 | GPU 归约输出 `[sum_v2, sum_ke, sum_pe, sum_virial]` |
 | `ReactionRuleGpu` | 32 | 临近双分子反应 `[reactant_a, reactant_b, product_a, product_b]` 与 `[cutoff, prob, barrier, 0]` |
@@ -76,7 +76,7 @@ Rust 的共享结构体在 [gpu_types.rs](../crates/hive-core/src/gpu_types.rs) 
 计算阶段按每阶段最多 8 个存储缓冲区设计。[compute 模块](../crates/hive-gpu/src/compute/mod.rs)（[compute/stages/](../crates/hive-gpu/src/compute/stages/mod.rs)）将整个计算管线拆分为 16 个独立绑定组，每个组绑定数量如下：
 - `bgl_spatial_hash`：8 个 Storage Buffer（`particles_src`, `aux_src`, `cell_counts`, `cell_offsets`, `cell_cursor`, `particles_dst`, `aux_dst`, `cell_items`）
 - `bgl_verlet`：3 个 Storage Buffer
-- `bgl_local_count`：4 个 Storage Buffer
+- `bgl_local_count`：5 个 Storage Buffer，含作用参数表
 - `bgl_sw_build`：6 个 Storage Buffer（`particles_in`, `cell_offsets`, `cell_counts`, `pair_table`, `sw_bonds`, `sw_counts`）
 - `bgl_sw_eval`：8 个 Storage Buffer（`particles_in`, `cell_offsets`, `cell_counts`, `pair_table`, `sw_bonds`, `sw_counts`, `particles_out`, `sw_triplets`）
 - `bgl_forces`：8 个 Storage Buffer（`particles_in`, `aux_in`, `particles_out`, `cell_offsets`, `cell_counts`, `species`, `pair_table`, `virial_out`）
@@ -92,7 +92,7 @@ Rust 的共享结构体在 [gpu_types.rs](../crates/hive-core/src/gpu_types.rs) 
 - `bgl_stress_reduce`：2 个 Storage Buffer（`partials`, `series`）
 
 ### English Summary
-Shared Rust/WGSL layouts use mostly four-component, 16-byte field blocks. Layout tests compare sizes and field offsets (`ParticleGpu` 64 B, `AuxParticleGpu` 16 B, `SpeciesGpu` 144 B, `PairInteractionGpu` 240 B, `SimUniformsGpu` 160 B, `GpuStatsOut` 16 B, `ReactionRuleGpu` 32 B, `VisualUniformsGpu` 144 B, `CameraUniformsGpu` 336 B, `BondInstanceGpu` 48 B, `DrawIndirectArgsGpu` 16 B, `ThermoStateGpu` 32 B). Every one of the 16 compute bind-group layouts in [compute/mod.rs](../crates/hive-gpu/src/compute/mod.rs) ([forces.rs](../crates/hive-gpu/src/compute/stages/forces.rs), [visualization.rs](../crates/hive-gpu/src/compute/stages/visualization.rs), [stress.rs](../crates/hive-gpu/src/compute/stages/stress.rs)) uses at most 8 storage buffers (`bgl_sw_eval`/`bgl_forces`/`bgl_spatial_hash` = 8, `bgl_reactions`/`bgl_color`/`bgl_bonds` = 7, `bgl_sw_build`/`bgl_stress_pairs` = 6, `bgl_reduce`/`bgl_stress_three_body` = 5, `bgl_local_count` = 4, `bgl_verlet`/`bgl_trail_update`/`bgl_pick` = 3, `bgl_stress_reduce` = 2, `bgl_progress` = 1).
+Shared Rust/WGSL layouts use mostly four-component, 16-byte field blocks. Layout tests compare sizes and field offsets (`ParticleGpu` 64 B, `AuxParticleGpu` 16 B, `SpeciesGpu` 144 B, `PairInteractionGpu` 240 B, `SimUniformsGpu` 160 B, `GpuStatsOut` 16 B, `ReactionRuleGpu` 32 B, `VisualUniformsGpu` 144 B, `CameraUniformsGpu` 336 B, `BondInstanceGpu` 48 B, `DrawIndirectArgsGpu` 16 B, `ThermoStateGpu` 32 B). Every one of the 16 compute bind-group layouts in [compute/mod.rs](../crates/hive-gpu/src/compute/mod.rs) ([forces.rs](../crates/hive-gpu/src/compute/stages/forces.rs), [visualization.rs](../crates/hive-gpu/src/compute/stages/visualization.rs), [stress.rs](../crates/hive-gpu/src/compute/stages/stress.rs)) uses at most 8 storage buffers (`bgl_sw_eval`/`bgl_forces`/`bgl_spatial_hash` = 8, `bgl_reactions`/`bgl_color`/`bgl_bonds` = 7, `bgl_sw_build`/`bgl_stress_pairs` = 6, `bgl_reduce`/`bgl_stress_three_body`/`bgl_local_count` = 5, `bgl_verlet`/`bgl_trail_update`/`bgl_pick` = 3, `bgl_stress_reduce` = 2, `bgl_progress` = 1).
 
 
 配置上限为 1,000,000 个粒子、256 个物种、262,144 个模拟网格单元和每帧 200 步。GPU 每批最多 64 个时间步，并校验设备允许的工作组调度维度、缓冲区大小与绑定范围。缓冲区大小与存储绑定的上限取自显卡，其余限制保持 WebGPU 默认值，因此着色器仍可移植。实际可用规模取决于设备限制。
@@ -119,7 +119,8 @@ Configuration caps are 1,000,000 particles, 256 species, 262,144 simulation grid
      - 3 级（理论容量 $`512^3 = 134,217,728`$ 单元）：递归增加 L2 扫描与 L1 偏置回加。
    - `list_particles` 用 `atomicAdd(&cell_cursor[cid], 1u)` 把每个单元的粒子登记到 `cell_items`，登记顺序取决于线程。`scatter_particles` 再按 `orig_id` 在单元内排序，将 `particles_a` 与 `aux_a` 写入单元连续的 `particles_b` 与 `aux_b`，同时完整保留 `meta.y = orig_id` 与 `meta.z = cluster_id`。邻居求和的顺序因此固定，同一设备上相同种子的结果逐位一致。
 3. **`local_count.wgsl`（按需局部配位数）**：
-   - 含 `TersoffSimple` 时随物理步运行，检视或邻居着色可另外按需计算。遍历当前格及相邻格，在周期小网格中避免重复枚举同一单元，并将平滑截断权重 $`f_c(r)`$ 累加到 `aux_b.w`。
+   - 含 `TersoffSimple` 或 `TersoffConservative` 时随物理步运行，检视或邻居着色可另外按需计算。遍历当前格及相邻格，在周期小网格中避免重复枚举同一单元，并将平滑截断权重 $`f_c(r)`$ 累加到 `aux_b.w`。
+   - 保守模式另算每个粒子的配位能导数。着色器把类型与导数声明为独立标量，单个线程只写自身粒子的导数。导数复用 64 字节粒子记录的最后四字节，随粒子排序、检查点和体积回退一起保存。物种改变后，在重算力前更新导数。
 4. **[`sw_three_body.wgsl`](../crates/hive-gpu/src/shaders/sw_three_body.wgsl)（按需两阶段 Stillinger–Weber 三体计算）**：
    - 启用 3 体 Stillinger–Weber 时先于力场主通道运行：`sw_build_neighbors` 扫描 $`3^d`$ 邻域并缓存每粒子最多 32 条 `SwBondGpu` 邻居记录及总计数 `sw_counts`；`sw_eval_three_body` 分别计算顶点与臂三元组贡献（仅在 `sw_counts > 32` 时回退网格扫描），将三体 `(force.xyz, pe)` 写入 `particles_out[id].force_pot`、三体维里写入 `particles_out[id].pos_radius.x`。
 5. **[`forces_and_step.wgsl`](../crates/hive-gpu/src/shaders/forces_and_step.wgsl)（力场计算与后半步积分）**：

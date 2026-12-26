@@ -105,7 +105,13 @@ fn compute_particle_forces(id: u32, p_i: ParticleGpu, local_i: f32) -> ForceEval
                         continue;
                     }
                     let r = sqrt(dist_sq);
-                    let vf = eval_pairwise(pair_idx, flags, r, local_i, max_f);
+                    var z_j = 0.0;
+                    var response = 0.0;
+                    if ((flags & PAIR_COORDINATION) != 0u) {
+                        z_j = aux_in[j].unwrapped_local.w;
+                        response = bitcast<f32>(p_i.p_meta.w) + bitcast<f32>(particles_in[j].p_meta.w);
+                    }
+                    let vf = eval_pairwise(pair_idx, flags, r, vec2<f32>(local_i, z_j), response, max_f);
                     let dir = dr / r;
                     total_force += dir * vf.y;
                     total_pe += 0.5 * vf.x;

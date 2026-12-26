@@ -2,8 +2,8 @@ use bytemuck::{Pod, Zeroable};
 
 pub use crate::gpu_flags::{
     INDIV_ELECTRIC, INDIV_GRAVITY, INDIV_HARMONIC_TRAP, INDIV_MAGNETIC, INDIV_VORTEX,
-    PAIR_BUCKINGHAM, PAIR_GAUSSIAN, PAIR_HARMONIC, PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE,
-    PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
+    PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_GAUSSIAN, PAIR_HARMONIC, PAIR_LENNARD_JONES, PAIR_MIE,
+    PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
 };
 
 /// 64-byte primary particle state shared between CPU and WGSL compute/render shaders.
@@ -16,7 +16,8 @@ pub struct ParticleGpu {
     pub vel_inv_mass: [f32; 4],
     /// `[fx, fy, fz, potential_energy]`
     pub force_pot: [f32; 4],
-    /// `[type_id, orig_id, cluster_id (u32::MAX = unassigned), flags]`
+    /// `[type_id, orig_id, cluster_id (u32::MAX = unassigned), dU/dz as f32 bits]`.
+    /// The fourth lane is used only for conservative coordination forces.
     pub meta: [u32; 4],
 }
 
@@ -100,7 +101,7 @@ pub struct PairInteractionGpu {
     pub sw_three: [f32; 4],
     /// `[sw_gamma, sw_cos_theta0, 0.0, 0.0]`
     pub sw_angle: [f32; 4],
-    /// `[bond_cutoff, bond_radius, 0.0, 0.0]`
+    /// `[bond_cutoff, bond_radius, coordination_cutoff_r, coordination_cutoff_d]`
     pub bond_params: [f32; 4],
     /// `[r, g, b, a]`
     pub bond_color: [f32; 4],
@@ -144,7 +145,7 @@ pub struct SimUniformsGpu {
     pub counts: [u32; 4],
     /// `[integrator_mode (0=Verlet,1=Langevin,2=Minimize), thermostat_mode (0=None,1=Berendsen,2=Langevin,3=NoseHoover), step_index, step_rng_key]`
     pub modes: [u32; 4],
-    /// `[brush_mode (0=Off,1=Attract,2=Repel,3=Vortex,4=Heat,5=Freeze), sw_enabled (0/1), local_count_needed (0/1), reaction_count]`
+    /// `[brush_mode, sw_enabled, coordination (0=none,1=legacy,2=conservative), reaction_count]`
     pub flags: [u32; 4],
     /// `[width, height, depth (0 in 2D), min_cell_size]` (shaders derive per-axis cell widths as `box_size.xyz / grid_cells.xyz`)
     pub box_size: [f32; 4],

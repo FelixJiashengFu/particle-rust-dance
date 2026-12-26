@@ -422,6 +422,7 @@ impl GpuBuffers {
                 &dyn_ring,
                 particles,
                 grid,
+                interactions,
             ),
             bg_forces: create_forces_bg(
                 device,

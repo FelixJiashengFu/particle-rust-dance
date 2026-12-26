@@ -17,6 +17,7 @@ use crate::potentials::{
 };
 
 mod angular;
+mod coordination;
 mod lj;
 mod pair;
 mod scatter;
@@ -76,7 +77,12 @@ fn precompute_tersoff_b_row(
         let pair_idx = row_start + type_j;
         if let Some(entry) = pair_table.get(pair_idx) {
             if (entry.meta[0] & PAIR_TERSOFF_SIMPLE) != 0 {
-                *slot = tersoff_b_ij(lc_i, entry.tersoff_b[0], entry.tersoff_b[1]);
+                let [beta, n, _, _] = entry.tersoff_b;
+                *slot = if entry.meta[0] & crate::gpu_types::PAIR_COORDINATION != 0 {
+                    crate::potentials::coordination_order(lc_i, beta, n).0
+                } else {
+                    tersoff_b_ij(lc_i, beta, n)
+                };
             }
         }
     }
@@ -207,6 +213,7 @@ fn eval_particle_forces<const HALF: bool, const SW: bool>(
             }
             eval_pair_interaction::<HALF, SW>(
                 PairSample {
+                    i,
                     j,
                     type_j,
                     idx,
@@ -335,7 +342,12 @@ impl CpuSimulation {
         if cfg.pairwise.is_empty() && cfg.three_body.is_empty() {
             return self.compute_external_only(params);
         }
-        match (cfg.requires_local_count(), cfg.has_stillinger_weber()) {
+        let directed = cfg.requires_local_count() && !cfg.has_conservative_tersoff();
+        let has_sw = cfg.has_stillinger_weber();
+        if cfg.has_conservative_tersoff() {
+            self.update_coordination_response();
+        }
+        match (directed, has_sw) {
             (true, false) => self.compute_pairwise_only_forces(params),
             (false, false) => self.compute_scattered_forces::<true, false>(params),
             (false, true) => self.compute_scattered_forces::<true, true>(params),

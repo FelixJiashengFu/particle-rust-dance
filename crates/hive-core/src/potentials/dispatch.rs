@@ -1,8 +1,9 @@
 //! Pairwise potential bitflag dispatch for cached and convenience entry evaluators.
 
 use crate::gpu_types::{
-    PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_GAUSSIAN, PAIR_HARMONIC, PAIR_LENNARD_JONES,
-    PAIR_MIE, PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
+    PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_GAUSSIAN, PAIR_HARMONIC,
+    PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE, PAIR_WCA,
+    PAIR_YUKAWA,
 };
 
 use super::{
@@ -58,12 +59,13 @@ fn eval_primary_pairwise_cached(
         );
     }
     if flags & PAIR_TERSOFF_SIMPLE != 0 {
-        accumulate_clamped(
-            total_v,
-            total_f,
-            tersoff_simple_with_b_ij(r, tersoff_b_ij, TersoffSimpleParams::from_pair_entry(entry)),
-            max_force_per_pair,
-        );
+        let params = TersoffSimpleParams::from_pair_entry(entry);
+        let radial = if flags & PAIR_COORDINATION != 0 {
+            super::pairwise::tersoff_radial::<true>(r, tersoff_b_ij, params)
+        } else {
+            tersoff_simple_with_b_ij(r, tersoff_b_ij, params)
+        };
+        accumulate_clamped(total_v, total_f, radial, max_force_per_pair);
     }
     if flags & PAIR_YUKAWA != 0 {
         accumulate_clamped(
@@ -159,8 +161,8 @@ fn eval_secondary_pairwise_cached(
     }
 }
 
-/// Evaluates all active pairwise potentials using precomputed [`CachedPairInvariants`] and
-/// hoisted Tersoff bond-order factor `b_ij`.
+/// Radial part of the pairwise potentials at fixed bond order. Conservative
+/// dynamics also include the response of both neighborhoods in the force loop.
 #[inline]
 pub fn eval_pairwise_entry_cached(
     entry: &PairInteractionGpu,
@@ -194,7 +196,8 @@ pub fn eval_pairwise_entry_cached(
     (total_v, total_f)
 }
 
-/// Evaluates all active pairwise potentials (including SW 2-body) for a pair entry at distance `r`.
+/// Radial pair energy and force (including SW 2-body) at fixed coordination.
+/// The complete conservative force depends on the rest of the configuration.
 /// Returns `(potential_energy, scalar_force)` where positive `scalar_force` is repulsive along `pos_i - pos_j`.
 #[inline]
 pub fn eval_pairwise_entry(
@@ -207,7 +210,9 @@ pub fn eval_pairwise_entry(
         return (0.0, 0.0);
     }
     let cache = CachedPairInvariants::from_entry(entry);
-    let b_ij = if cache.flags & PAIR_TERSOFF_SIMPLE != 0 {
+    let b_ij = if cache.flags & PAIR_COORDINATION != 0 && cache.flags & PAIR_TERSOFF_SIMPLE != 0 {
+        super::coordination_order(local_count, entry.tersoff_b[0], entry.tersoff_b[1]).0
+    } else if cache.flags & PAIR_TERSOFF_SIMPLE != 0 {
         tersoff_b_ij(local_count, entry.tersoff_b[0], entry.tersoff_b[1])
     } else {
         0.0

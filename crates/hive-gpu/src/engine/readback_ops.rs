@@ -145,6 +145,16 @@ impl GpuSimulation {
         cpass.set_bind_group(0, &self.buffers.bg_local_count, &[0]);
         cpass.dispatch_workgroups(part_wg, 1, 1);
         drop(cpass);
+        if self.effective_config.has_conservative_tersoff() {
+            // Pressure queries on an uploaded frame can precede force evaluation.
+            encoder.copy_buffer_to_buffer(
+                &self.buffers.particles_b,
+                0,
+                &self.buffers.particles_a,
+                0,
+                p_bytes,
+            );
+        }
         encoder.copy_buffer_to_buffer(&self.buffers.aux_b, 0, &self.buffers.aux_a, 0, a_bytes);
         self.local_count_fresh = true;
     }

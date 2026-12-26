@@ -151,7 +151,7 @@ In a paired CPU run at seed 42, the mean ETL minus HTL position along y after 2,
 
 | Component | Implemented behavior |
 | --- | --- |
-| Force field | Nine radial interaction types, including simplified coordination-dependent Tersoff, plus angular Stillinger–Weber and five external fields. The theory section specifies derivatives, cutoffs and clamping. |
+| Force field | Radial interactions, including both simplified Tersoff modes, plus angular Stillinger–Weber and five external fields. The theory section specifies derivatives, cutoffs and clamping. |
 | Integration | Velocity Verlet, Langevin BAOAB and energy minimization. Boundary choices are periodic, reflecting or soft wall. The model supports annealing, mass-dependent reaction barriers and species conversion. |
 | Backends | The Studio advances on a compute-capable GPU. Headless runs and sweeps offer a Rayon CPU reference. Benchmarks report the selected backend and particle count. |
 | Rendering | Analytic sphere impostors, dynamic bond cylinders, three bond styles, seven color modes, six colormaps, clipping and species visibility. Rendered bonds follow the YAML distance rules. |
@@ -225,6 +225,8 @@ V_{\text{Tersoff}}(r, z_i) = f_c(r)\left(A e^{-\lambda_1 r} - b_{ij}(z_i) B e^{-
 ```
 
    The coordination sum uses the global cutoff parameters, while the pair potential may use its own cutoff. Holding $z_i$ fixed omits its chain-rule contribution. If $z_i\ne z_j$, the two directed forces can have different magnitudes.
+
+Use [`tersoff_conservative`](THEORY.md#coordination) for symmetric forces with the derivative of the coordination included. The two modes use the same parameters. Keep `tersoff_simple` to reproduce its original directional forces.
 
 4. **Screened Coulomb / Yukawa** (`yukawa` / `coulomb`):
    When YAML specifies `coulomb: { k }` without an explicit `strength`, `hive-core` sets $`S = k q_a q_b`$ and $`\kappa = 0`$.

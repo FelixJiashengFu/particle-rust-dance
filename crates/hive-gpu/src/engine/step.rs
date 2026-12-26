@@ -206,6 +206,16 @@ impl GpuSimulation {
             0,
             plan.p_bytes,
         );
+        if plan.need_local && self.effective_config.has_conservative_tersoff() {
+            // Species changes leave z unchanged but invalidate dE/dz.
+            let mut response = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("refresh_product_coordination"),
+                timestamp_writes: None,
+            });
+            response.set_pipeline(&self.pipelines.local_count);
+            response.set_bind_group(0, &self.buffers.bg_local_count, &[dyn_off]);
+            response.dispatch_workgroups_indirect(&self.buffers.reaction_claims, 0);
+        }
         if plan.sw_enabled {
             self.encode_sw_three_body_indirect(encoder, dyn_off);
         }

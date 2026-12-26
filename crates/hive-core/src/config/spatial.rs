@@ -257,9 +257,19 @@ impl SimulationConfig {
     }
 
     pub fn requires_local_count(&self) -> bool {
+        self.pairwise.iter().any(|p| {
+            matches!(
+                p.kind,
+                ForceKind::TersoffSimple | ForceKind::TersoffConservative
+            )
+        })
+    }
+
+    /// Whether the potential depends on the gradient of the smooth neighbor count.
+    pub fn has_conservative_tersoff(&self) -> bool {
         self.pairwise
             .iter()
-            .any(|p| p.kind == ForceKind::TersoffSimple)
+            .any(|p| p.kind == ForceKind::TersoffConservative)
     }
 
     pub fn has_stillinger_weber(&self) -> bool {

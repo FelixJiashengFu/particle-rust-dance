@@ -99,7 +99,13 @@ fn particle_stress(id: u32) -> SymmetricTensor {
                     let cutoff_sq = pair_table[pair_idx].morse.w;
                     if (flags == 0u || (cutoff_sq > 0.0 && r2 >= cutoff_sq)) { continue; }
                     let r = sqrt(r2);
-                    let force = eval_pairwise(pair_idx, flags, r, local, max_force).y;
+                    var z_j = 0.0;
+                    var response = 0.0;
+                    if ((flags & PAIR_COORDINATION) != 0u) {
+                        z_j = aux[j].unwrapped_local.w;
+                        response = bitcast<f32>(p.p_meta.w) + bitcast<f32>(particles[j].p_meta.w);
+                    }
+                    let force = eval_pairwise(pair_idx, flags, r, vec2<f32>(local, z_j), response, max_force).y;
                     // Each pair is met from both sides.
                     total = plus(total, outer(dr, dr, 0.5 * force / r));
                 }

@@ -205,10 +205,11 @@ pub struct ReactionDef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ForceKind {
-    // 9 pairwise potentials
+    // Radial interactions, including coordination-dependent bond orders.
     LennardJones,
     Morse,
     TersoffSimple,
+    TersoffConservative,
     Yukawa,
     Wca,
     Buckingham,
@@ -250,6 +251,7 @@ impl ForceKind {
             Self::LennardJones => "lennardJones",
             Self::Morse => "morse",
             Self::TersoffSimple => "tersoff_simple",
+            Self::TersoffConservative => "tersoff_conservative",
             Self::Yukawa => "yukawa",
             Self::Wca => "wca",
             Self::Buckingham => "buckingham",
@@ -271,6 +273,7 @@ impl ForceKind {
         ("morse", Self::Morse),
         ("tersoffsimple", Self::TersoffSimple),
         ("tersoff", Self::TersoffSimple),
+        ("tersoffconservative", Self::TersoffConservative),
         ("yukawa", Self::Yukawa),
         ("coulomb", Self::Yukawa),
         ("wca", Self::Wca),

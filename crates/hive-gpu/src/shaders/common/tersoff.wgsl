@@ -21,3 +21,25 @@ fn tersoff_cutoff(r: f32, cutoff_r: f32, cutoff_d: f32) -> vec2<f32> {
 fn tersoff_fc(r: f32, cutoff_r: f32, cutoff_d: f32) -> f32 {
     return tersoff_cutoff(r, cutoff_r, cutoff_d).x;
 }
+
+// (b, db/dz). Only raise a base <= 1 to a large power. The conservative
+// model requires n >= 1, so the one-sided derivative at z = 0 is finite.
+fn coordination_order(z: f32, beta: f32, n: f32) -> vec2<f32> {
+    let x = beta * z;
+    if (x == 0.0) {
+        return vec2<f32>(1.0, select(0.0, -0.5 * beta, n == 1.0));
+    }
+    var scale = 1.0;
+    var power = 0.0;
+    var fraction = 0.0;
+    if (x <= 1.0) {
+        power = pow(x, n);
+        fraction = power / (1.0 + power);
+    } else {
+        scale = 1.0 / sqrt(x);
+        power = pow(1.0 / x, n);
+        fraction = 1.0 / (1.0 + power);
+    }
+    let b = scale * pow(1.0 + power, -0.5 / n);
+    return vec2<f32>(b, -0.5 * b * (fraction / z));
+}

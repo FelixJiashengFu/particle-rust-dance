@@ -1,3 +1,4 @@
+mod coordination;
 mod pair_table;
 
 use std::collections::BTreeMap;
@@ -57,7 +58,11 @@ impl SimulationConfig {
             flags: [
                 0, // brush_mode
                 u32::from(self.has_stillinger_weber()),
-                u32::from(self.requires_local_count()),
+                if self.has_conservative_tersoff() {
+                    2
+                } else {
+                    u32::from(self.requires_local_count())
+                },
                 self.gpu_reaction_count() as u32,
             ],
             box_size: [box_arr[0], box_arr[1], box_arr[2], grid_size],

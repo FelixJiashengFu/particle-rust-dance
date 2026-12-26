@@ -91,6 +91,26 @@ pub fn tersoff_b_ij(local_count: f32, beta: f32, n: f32) -> f32 {
     (1.0 + bz_n).powf(-1.0 / (2.0 * n_safe))
 }
 
+/// Bond order and db/dz for the conservative model. Raising only bases <= 1
+/// avoids overflow for high coordination or a sharp transition (large n).
+/// The limiting slope at zero exists for the required n >= 1.
+#[inline]
+pub(crate) fn coordination_order(z: f32, beta: f32, n: f32) -> (f32, f32) {
+    let x = beta * z;
+    if x == 0.0 {
+        return (1.0, if n == 1.0 { -0.5 * beta } else { 0.0 });
+    }
+    let (scale, power, fraction) = if x <= 1.0 {
+        let p = x.powf(n);
+        (1.0, p, p / (1.0 + p))
+    } else {
+        let p = (1.0 / x).powf(n);
+        (1.0 / x.sqrt(), p, 1.0 / (1.0 + p))
+    };
+    let b = scale * (1.0 + power).powf(-0.5 / n);
+    (b, -0.5 * b * (fraction / z))
+}
+
 /// Parameters for [`tersoff_simple`] and [`tersoff_simple_with_b_ij`].
 #[derive(Copy, Clone, Debug)]
 pub struct TersoffSimpleParams {
@@ -123,20 +143,32 @@ impl TersoffSimpleParams {
 /// Simplified Tersoff bond-order pair potential using a precomputed bond-order factor `b_ij`.
 #[inline]
 pub fn tersoff_simple_with_b_ij(r: f32, b_ij: f32, params: TersoffSimpleParams) -> (f32, f32) {
+    tersoff_radial::<false>(r, b_ij, params)
+}
+
+#[inline]
+pub(super) fn tersoff_radial<const CONSERVATIVE: bool>(
+    r: f32,
+    b_ij: f32,
+    params: TersoffSimpleParams,
+) -> (f32, f32) {
     let (fc, dfc) = tersoff_cutoff(r, params.cutoff_r, params.cutoff_d);
     if fc <= 0.0 && dfc == 0.0 {
         return (0.0, 0.0);
     }
-    let vr = params.big_a
-        * (-params.lambda1 * r)
-            .clamp(EXP_CLAMP_MIN, EXP_REPULSIVE_MAX)
-            .exp();
+    // Nonnegative decay constants in the conservative mode make the extra
+    // exponent clamp unnecessary. Use the same decay in the z derivative.
+    let decay = |lambda: f32| {
+        let arg = -lambda * r;
+        if CONSERVATIVE {
+            arg.exp()
+        } else {
+            arg.clamp(EXP_CLAMP_MIN, EXP_REPULSIVE_MAX).exp()
+        }
+    };
+    let vr = params.big_a * decay(params.lambda1);
     let dvr = -params.lambda1 * vr;
-    let va = -b_ij
-        * params.big_b
-        * (-params.lambda2 * r)
-            .clamp(EXP_CLAMP_MIN, EXP_REPULSIVE_MAX)
-            .exp();
+    let va = -b_ij * params.big_b * decay(params.lambda2);
     let dva = -params.lambda2 * va;
 
     let inner = vr + va;

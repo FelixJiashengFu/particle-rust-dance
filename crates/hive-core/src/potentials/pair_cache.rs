@@ -1,8 +1,9 @@
 //! Shared pair-cutoff classification, CPU pair-invariant cache, and `r^2`-only LJ/WCA fast path.
 
 use crate::gpu_types::{
-    PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_GAUSSIAN, PAIR_HARMONIC, PAIR_LENNARD_JONES,
-    PAIR_MIE, PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
+    PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_GAUSSIAN, PAIR_HARMONIC,
+    PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE, PAIR_WCA,
+    PAIR_YUKAWA,
 };
 
 use super::{lennard_jones, mie_validated_norm, yukawa_v_shift, R_SAFE_MIN, SIGMA_RATIO_MAX};
@@ -48,6 +49,14 @@ impl PairCutoff {
         }
 
         let mut max_r = 0.0f32;
+
+        if flags & PAIR_COORDINATION != 0 {
+            let rc = entry.bond_params[2] + entry.bond_params[3];
+            if !rc.is_finite() || rc <= 0.0 {
+                return Self::Unbounded;
+            }
+            max_r = rc;
+        }
 
         if flags & PAIR_LENNARD_JONES != 0 {
             let rc = entry.harm_gauss[2];

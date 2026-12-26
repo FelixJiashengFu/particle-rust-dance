@@ -43,9 +43,45 @@ For LJ, $ds/dr=-s/r$ gives the listed force directly. For WCA, the cutoff is the
 
 对 LJ，代入 $ds/dr=-s/r$ 即得表中的力。WCA 在 LJ 势能极小点截断，平移后的势能和力都在截断处归零。Yukawa 和谐势设置正截断半径后，截断以外的势能和力均为零。Yukawa 在截断以内减去 $U_{\rm shift}=Se^{-\kappa r_c}/r_c$，但力仍可能跳变。谐势直接截断且无平移。Mie 归一化系数为 $C_{nm}=\frac{n}{n-m}(\frac{n}{m})^{m/(n-m)}$。在 Buckingham 短距保护半径 $r_m>0$ 以内，势能替换为 $U(r_m)+F_0(r_m-r)+250(r_m-r)^2$，其中 $F_0=\max(f(r_m),10)$。拼接处势能连续，在 $f(r_m)\ge10$ 时导数也连续。
 
-Tersoff uses $b(z)=(1+(\beta z)^n)^{-1/(2n)}$. The coordination $z_i=\sum_j f_c(r_{ij})$ uses the simulation-wide cutoff parameters. The pair potential can specify its own cutoff. For $R-D<r<R+D$, $f_c(r)=[1-\sin(\pi(r-R)/(2D))]/2$, with plateaus 1 and 0 on the inside and outside. Force evaluation differentiates the radial term with $z_i$ held fixed. Opposite directions can therefore give unequal forces when coordination differs.
+The legacy `tersoff_simple` mode uses $b(z)=(1+(\beta z)^n)^{-1/(2n)}$. The coordination $z_i=\sum_j f_c(r_{ij})$ uses the simulation-wide cutoff parameters. The pair potential can specify its own cutoff. For $R-D<r<R+D$, $f_c(r)=[1-\sin(\pi(r-R)/(2D))]/2$, with plateaus 1 and 0 on the inside and outside. Force evaluation differentiates the radial term with $z_i$ held fixed. Opposite directions can therefore give unequal forces when coordination differs.
 
-Tersoff 采用 $`b(z)=(1+(\beta z)^n)^{-1/(2n)}`$。配位数 $`z_i=\sum_j f_c(r_{ij})`$ 使用全局截断参数，粒子对势可以有单独的截断参数。在 $`R-D<r<R+D`$ 内，$`f_c(r)=[1-\sin(\pi(r-R)/(2D))]/2`$，内外两侧分别为 1 与 0。求径向导数时固定 $`z_i`$，因此两端配位数不同时，两个方向算出的力模长可能不同。
+旧版 `tersoff_simple` 采用 $`b(z)=(1+(\beta z)^n)^{-1/(2n)}`$。配位数 $`z_i=\sum_j f_c(r_{ij})`$ 使用全局截断参数，粒子对势可以有单独的截断参数。在 $`R-D<r<R+D`$ 内，$`f_c(r)=[1-\sin(\pi(r-R)/(2D))]/2`$，内外两侧分别为 1 与 0。求径向导数时固定 $`z_i`$，因此两端配位数不同时，两个方向算出的力模长可能不同。
+
+<a id="coordination"></a>
+
+### Conservative coordination forces / 计入配位数导数的保守力
+
+`tersoff_conservative` retains the simplified coordination energy. It includes the change in every affected bond when a neighbor moves. Here $w$ uses the simulation-wide `cutoffR` and `cutoffD`, and $V$ uses the pair-specific values if supplied. Both sums exclude self-interactions.
+
+`tersoff_conservative` 使用简化的配位能模型。移动一个邻居会同时改变多条键的能量，求力时必须计入这些变化。下式的 $w$ 采用全局 `cutoffR` 和 `cutoffD`，$V$ 可以采用粒子对自己的截断参数。求和均不含自身。
+
+```math
+z_i=\sum_{j\ne i}w(r_{ij}),\qquad
+E=\frac12\sum_i\sum_{j\ne i}V_{ij}(r_{ij},z_i),\qquad
+D_i=\frac{\partial E}{\partial z_i}
+=-\frac12\sum_{j\ne i} f_{c,ij} B_{ij} e^{-\lambda_{2,ij}r_{ij}} b'_{ij}(z_i).
+```
+
+```math
+f_{ij}=-\frac12\left[\partial_r V_{ij}(r,z_i)+\partial_r V_{ij}(r,z_j)\right]
+-(D_i+D_j)w'(r).
+```
+
+The radial term uses the mean of the endpoint bond orders. Every neighbor enters the second term, including an atom without a direct attractive bond. The same force determines the virial and the pressure tensor. Forces cancel in pairs in the absence of clipping. The model has no angular bond-order term and is not a parameterization of any specific element.
+
+径向项取两端键序的平均。即使某个邻居没有直接吸引项，只要它影响配位数，第二项也会对它产生力。维里量和压强张量使用同一组力。未触发限幅时，每对粒子的内力相互抵消。此模型没有角度相关的键序项，示例参数仅用于数值测试。
+
+Choose one mode for the whole system. The conservative mode requires nonnegative amplitudes, decay constants and $\beta$, $n\ge1$ and $R\ge D\ge10^{-5}$. Both cutoff ranges $R+D$ must fit in `minGridSize` and be strictly shorter than half the shortest periodic edge. For this mode the engine computes $b$ using powers of $x$ or $1/x$ for $x=\beta z$, whichever is smaller, to avoid overflow. The usual short-distance exclusion and force limits still apply.
+
+全体系选择一种键序模式。保守模式要求振幅、衰减系数和 $\beta$ 非负，$n\ge1$ 且 $R\ge D\ge10^{-5}$。全局和各粒子对的 $R+D$ 都不得超过 `minGridSize`，并须小于最短周期边长的一半。为防止幂运算溢出，计算键序时用 $\beta z$ 和其倒数中较小的底数。通常的短距排除与力限幅仍然生效。
+
+[Five-particle input / 五粒子配置](../tools/examples/coordination.yml) · [Initial frame / 初始帧](../tools/examples/coordination.xyz) · [Energy and strain tests / 能量与应变测试](../crates/hive-core/tests/coordination.rs)
+
+```sh
+./particle-dance run tools/examples/coordination.yml --start-from tools/examples/coordination.xyz --steps 1000 --thermo-every 1 --backend cpu --out-csv coordination.csv
+```
+
+### External forces / 外力
 
 The external-force terms are $m\mathbf g$, $q_{\rm eff}\mathbf E$, $q_{\rm eff}(\mathbf v\times\mathbf B)$, a vortex around the $z$ axis, and $-k(\mathbf x-\mathbf c)$ for a harmonic trap. Electric and magnetic fields use $q_{\rm eff}=q$ when $|q|>10^{-6}$ and $q_{\rm eff}=1$ otherwise. Gravity, the electric field and the trap contribute $-m\mathbf g\cdot\mathbf x$, $-q_{\rm eff}\mathbf E\cdot\mathbf x$ and $k\lVert\mathbf x-\mathbf c\rVert^2/2$ to energy, respectively. The vortex adds tangential and radial components in the $xy$ plane without recording a potential energy.
 

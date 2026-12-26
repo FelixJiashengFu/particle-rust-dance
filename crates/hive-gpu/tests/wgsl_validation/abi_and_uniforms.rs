@@ -49,6 +49,19 @@ fn expected_gpu_layouts() -> Vec<ExpectedStructLayout> {
             ],
         },
         ExpectedStructLayout {
+            wgsl_name: "CoordinationParticle",
+            rust_size: size_of::<ParticleGpu>(),
+            fields: &[
+                ("pos_radius", offset_of!(ParticleGpu, pos_radius)),
+                ("vel_inv_mass", offset_of!(ParticleGpu, vel_inv_mass)),
+                ("force_pot", offset_of!(ParticleGpu, force_pot)),
+                ("type_id", offset_of!(ParticleGpu, meta)),
+                ("orig_id", offset_of!(ParticleGpu, meta) + 4),
+                ("cluster_id", offset_of!(ParticleGpu, meta) + 8),
+                ("response", offset_of!(ParticleGpu, meta) + 12),
+            ],
+        },
+        ExpectedStructLayout {
             wgsl_name: "AuxParticleGpu",
             rust_size: size_of::<AuxParticleGpu>(),
             fields: &[(
@@ -294,8 +307,8 @@ fn shared_gpu_structs_match_rust_abi_layout() {
     let expected = expected_gpu_layouts();
     assert_eq!(
         expected.len(),
-        22,
-        "expected_gpu_layouts() must cover all 22 shared GPU structs"
+        23,
+        "expected_gpu_layouts() must cover all 23 shared GPU layouts"
     );
     let mut verified_structs: HashSet<&str> = HashSet::new();
 

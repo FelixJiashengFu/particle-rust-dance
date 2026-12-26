@@ -34,6 +34,7 @@ impl PairAccum<'_> {
 /// One neighbor `j` of the current particle, already filtered by cutoff.
 #[derive(Copy, Clone)]
 pub(super) struct PairSample {
+    pub(super) i: usize,
     pub(super) j: usize,
     pub(super) type_j: usize,
     pub(super) idx: usize,
@@ -51,6 +52,7 @@ pub(super) fn eval_pair_interaction<const HALF: bool, const SW: bool>(
     acc: &mut PairAccum<'_>,
 ) {
     let PairSample {
+        i,
         j,
         type_j,
         idx,
@@ -70,7 +72,15 @@ pub(super) fn eval_pair_interaction<const HALF: bool, const SW: bool>(
     let r = r2.sqrt();
     if evaluate {
         let b = acc.row.as_ref().map_or(0.0, |row| row[type_j]);
-        let (v, f) = eval_pairwise_entry_cached(entry, cache, r, b, max_force);
+        let (v, f) = coordination::pair(
+            entry,
+            cache,
+            r,
+            b,
+            max_force,
+            [&bufs.particles[i], &bufs.particles[j]],
+            &bufs.aux[j],
+        );
         if f != 0.0 || v != 0.0 {
             let inv_r = 1.0 / r;
             acc.add::<HALF>(j, (dr * inv_r) * f, v, r * f);

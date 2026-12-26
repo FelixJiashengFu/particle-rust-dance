@@ -32,25 +32,34 @@ fn eval_morse(r: f32, de: f32, a: f32, re: f32) -> vec2<f32> {
     return vec2<f32>(v, f);
 }
 
-fn eval_tersoff(r: f32, local_count: f32, ta: vec4<f32>, tb: vec4<f32>) -> vec2<f32> {
+fn eval_tersoff(r: f32, z_pair: vec2<f32>, conservative: bool, ta: vec4<f32>, tb: vec4<f32>) -> vec2<f32> {
     let fc_pair = tersoff_cutoff(r, tb.z, tb.w);
     let fc = fc_pair.x;
     let dfc = fc_pair.y;
     if (fc <= 0.0 && dfc == 0.0) {
         return vec2<f32>(0.0, 0.0);
     }
-    let z = max(local_count, 0.0);
-    let n_safe = max(tb.y, 1e-3);
-    let bz = max(tb.x, 0.0) * z;
-    var bz_n = 0.0;
-    if (bz > TERSOFF_BZ_MIN) {
-        bz_n = exp(clamp(n_safe * log(bz), EXP_CLAMP_MIN, EXP_CLAMP_MAX));
+    var b_ij = 1.0;
+    var exponents = -ta.zw * r;
+    if (conservative) {
+        let b_i = coordination_order(z_pair.x, tb.x, tb.y).x;
+        let b_j = coordination_order(z_pair.y, tb.x, tb.y).x;
+        b_ij = 0.5 * (b_i + b_j);
+    } else {
+        let z = max(z_pair.x, 0.0);
+        let n_safe = max(tb.y, 1e-3);
+        let bz = max(tb.x, 0.0) * z;
+        var bz_n = 0.0;
+        if (bz > TERSOFF_BZ_MIN) {
+            bz_n = exp(clamp(n_safe * log(bz), EXP_CLAMP_MIN, EXP_CLAMP_MAX));
+        }
+        b_ij = pow(1.0 + bz_n, -1.0 / (2.0 * n_safe));
+        exponents = clamp(exponents, vec2<f32>(EXP_CLAMP_MIN), vec2<f32>(EXP_REPULSIVE_MAX));
     }
-    let b_ij = pow(1.0 + bz_n, -1.0 / (2.0 * n_safe));
 
-    let vr = ta.x * exp(clamp(-ta.z * r, EXP_CLAMP_MIN, EXP_REPULSIVE_MAX));
+    let vr = ta.x * exp(exponents.x);
     let dvr = -ta.z * vr;
-    let va = -b_ij * ta.y * exp(clamp(-ta.w * r, EXP_CLAMP_MIN, EXP_REPULSIVE_MAX));
+    let va = -b_ij * ta.y * exp(exponents.y);
     let dva = -ta.w * va;
 
     let inner = vr + va;
@@ -152,7 +161,7 @@ fn eval_sw_two_body(r: f32, sw_two: vec4<f32>, sw_three: vec4<f32>) -> vec2<f32>
     return vec2<f32>(v, f);
 }
 
-fn eval_pairwise(pair_idx: u32, flags: u32, r: f32, local_count: f32, max_f_pair: f32) -> vec2<f32> {
+fn eval_pairwise(pair_idx: u32, flags: u32, r: f32, z_pair: vec2<f32>, response: f32, max_f_pair: f32) -> vec2<f32> {
     if (flags == 0u) {
         return vec2<f32>(0.0, 0.0);
     }
@@ -179,7 +188,7 @@ fn eval_pairwise(pair_idx: u32, flags: u32, r: f32, local_count: f32, max_f_pair
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);
     }
     if ((flags & PAIR_TERSOFF_SIMPLE) != 0u) {
-        let vf = eval_tersoff(r, local_count, pair_table[pair_idx].tersoff_a, pair_table[pair_idx].tersoff_b);
+        let vf = eval_tersoff(r, z_pair, (flags & PAIR_COORDINATION) != 0u, pair_table[pair_idx].tersoff_a, pair_table[pair_idx].tersoff_b);
         total_v += vf.x;
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);
     }
@@ -228,5 +237,10 @@ fn eval_pairwise(pair_idx: u32, flags: u32, r: f32, local_count: f32, max_f_pair
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);
     }
 
+    if ((flags & PAIR_COORDINATION) != 0u) {
+        let cut = pair_table[pair_idx].bond_params.zw;
+        let dw = tersoff_cutoff(r, cut.x, cut.y).y;
+        total_f += clamp(-response * dw, -max_f_pair, max_f_pair);
+    }
     return vec2<f32>(total_v, total_f);
 }

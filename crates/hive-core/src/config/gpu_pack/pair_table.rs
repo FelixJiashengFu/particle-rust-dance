@@ -1,8 +1,8 @@
 //! GPU pairwise interaction table packing and shared invariant precomputation.
 
 use crate::gpu_types::{
-    PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_GAUSSIAN, PAIR_HARMONIC, PAIR_LENNARD_JONES,
-    PAIR_MIE, PAIR_MORSE, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
+    PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_GAUSSIAN, PAIR_HARMONIC,
+    PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
 };
 use crate::potentials::{mie_validated_norm, yukawa_v_shift, PairCutoff};
 
@@ -36,9 +36,18 @@ impl SimulationConfig {
         })?;
         table.resize(total, PairInteractionGpu::default());
 
+        self.validate_conservative_tersoff()?;
         self.pack_pairwise_rules(&mut table, n);
         self.pack_stillinger_weber_rules(&mut table, n);
         self.pack_bond_rules(&mut table, n);
+        if self.has_conservative_tersoff() {
+            // Every atom contributes to z, even a neighbor without a direct pair rule.
+            for entry in &mut table {
+                entry.meta[0] |= PAIR_COORDINATION;
+                entry.bond_params[2] = self.simulation.cutoff_r;
+                entry.bond_params[3] = self.simulation.cutoff_d;
+            }
+        }
         precompute_pair_invariants(&mut table);
 
         Ok(table)
@@ -122,7 +131,7 @@ fn pack_pairwise_rule(
                 0.0,
             ];
         }
-        ForceKind::TersoffSimple => {
+        ForceKind::TersoffSimple | ForceKind::TersoffConservative => {
             entry.meta[0] |= PAIR_TERSOFF_SIMPLE;
             entry.tersoff_a = [
                 get_param_any(p, &["A", "a"], 3264.7),
