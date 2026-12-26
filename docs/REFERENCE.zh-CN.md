@@ -274,6 +274,8 @@ C(n, m) = \frac{n}{n - m}\left(\frac{n}{m}\right)^{\frac{m}{n - m}}, \qquad V_{\
 V_{\text{Gauss}}(r) = A \exp\left(-\frac{(r - r_0)^2}{2\sigma^2}\right), \qquad F_{\text{Gauss}}(r) = A \frac{r - r_0}{\sigma^2} \exp\left(-\frac{(r - r_0)^2}{2\sigma^2}\right)
 ```
 
+如需为 Lennard–Jones、Morse、Yukawa、Gaussian、Mie、Buckingham 或谐势设置有限作用半径，参见[径向势的平滑截断](THEORY.md#switching)。`switchOn` 与 `switchOff` 让势能平滑归零，计算力时包含开关函数的导数。窗口的选取会影响流体物性的测量结果。
+
 ### 3. 真三体角势 Stillinger–Weber（`stillinger_weber`）
 
 在截断半径 $`r_{\text{cut}} = a\sigma`$ 内，Stillinger–Weber 同时累加两体项 $`V_2(r)`$ 与顶点 $`i`$ – 邻臂 $`(j, k)`$ 的三体角项 $`V_3(\mathbf{u}, \mathbf{v})`$ （其中 $`\mathbf{u} = \mathbf{x}_j - \mathbf{x}_i`$ 、 $`\mathbf{v} = \mathbf{x}_k - \mathbf{x}_i`$ 、 $`\cos\theta_{jik} = \hat{\mathbf{u}}\cdot\hat{\mathbf{v}}`$ ）：

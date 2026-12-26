@@ -9,6 +9,7 @@ use glam::{Mat4, Vec4};
 #[inline]
 pub(super) fn eligible(bufs: ForceBuffers<'_>) -> bool {
     bufs.pair_table.len() == 1
+        && bufs.pair_table[0].meta[3] == 0
         && bufs.pair_table[0].meta[0] == PAIR_LENNARD_JONES
         && bufs.pair_table[0].harm_gauss[2] > 0.0
 }

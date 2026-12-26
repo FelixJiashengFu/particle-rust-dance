@@ -36,10 +36,17 @@ impl SimulationConfig {
         })?;
         table.resize(total, PairInteractionGpu::default());
 
-        self.validate_conservative_tersoff()?;
+        let ranges = self.pair_ranges()?;
         self.pack_pairwise_rules(&mut table, n);
         self.pack_stillinger_weber_rules(&mut table, n);
         self.pack_bond_rules(&mut table, n);
+        for ((a, b), switch) in ranges {
+            for idx in symmetric_pair_indices(n, a, b) {
+                table[idx].meta[3] = switch.terms;
+                table[idx].sw_angle[2] = switch.on;
+                table[idx].sw_angle[3] = switch.off;
+            }
+        }
         if self.has_conservative_tersoff() {
             // Every atom contributes to z, even a neighbor without a direct pair rule.
             for entry in &mut table {

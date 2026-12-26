@@ -664,7 +664,7 @@ pub fn validate_config(cfg: &SimulationConfig) -> Vec<ValidationMessage> {
     let fin = validate_simulation_scalars(cfg, &mut msgs);
     validate_particles(cfg, &names, &mut msgs);
     validate_pairwise_rules(cfg, &names, &mut msgs);
-    if let Err(error) = cfg.validate_conservative_tersoff() {
+    if let Err(error) = cfg.pair_ranges() {
         msgs.push(ValidationMessage {
             level: ValidationLevel::Error,
             message: error.to_string(),

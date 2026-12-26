@@ -274,6 +274,8 @@ C(n, m) = \frac{n}{n - m}\left(\frac{n}{m}\right)^{\frac{m}{n - m}}, \qquad V_{\
 V_{\text{Gauss}}(r) = A \exp\left(-\frac{(r - r_0)^2}{2\sigma^2}\right), \qquad F_{\text{Gauss}}(r) = A \frac{r - r_0}{\sigma^2} \exp\left(-\frac{(r - r_0)^2}{2\sigma^2}\right)
 ```
 
+For finite-range Lennard–Jones, Morse, Yukawa, Gaussian, Mie, Buckingham or harmonic interactions, see [smooth radial cutoffs](THEORY.md#switching). `switchOn` and `switchOff` taper the energy and include the derivative in the force. The measured fluid properties can change with the chosen window.
+
 ### 3. True 3-Body Stillinger–Weber (`stillinger_weber`)
 
 Within cutoff $`r_{\text{cut}} = a\sigma`$, Stillinger–Weber sums a two-body term $`V_2(r)`$ and a three-body angular term $`V_3(\mathbf{u}, \mathbf{v})`$ around apex $`i`$ with neighbors $`j, k`$ ($`\mathbf{u} = \mathbf{x}_j - \mathbf{x}_i`$, $`\mathbf{v} = \mathbf{x}_k - \mathbf{x}_i`$, $`\cos\theta_{jik} = \hat{\mathbf{u}}\cdot\hat{\mathbf{v}}`$):

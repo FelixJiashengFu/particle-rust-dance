@@ -44,18 +44,27 @@ impl PairCutoff {
         if flags == 0 {
             return Self::Empty;
         }
+        let switched = flags & entry.meta[3];
+        let flags = flags & !switched;
         if flags & (PAIR_MORSE | PAIR_BUCKINGHAM | PAIR_MIE | PAIR_GAUSSIAN) != 0 {
             return Self::Unbounded;
         }
 
-        let mut max_r = 0.0f32;
+        let mut max_r = if switched == 0 {
+            0.0
+        } else {
+            entry.sw_angle[3]
+        };
+        if !max_r.is_finite() || (switched != 0 && max_r <= 0.0) {
+            return Self::Unbounded;
+        }
 
         if flags & PAIR_COORDINATION != 0 {
             let rc = entry.bond_params[2] + entry.bond_params[3];
             if !rc.is_finite() || rc <= 0.0 {
                 return Self::Unbounded;
             }
-            max_r = rc;
+            max_r = max_r.max(rc);
         }
 
         if flags & PAIR_LENNARD_JONES != 0 {
@@ -220,6 +229,7 @@ impl CachedPairInvariants {
 
         let max_r_cut_sq = PairCutoff::from_entry(entry).to_cpu_max_r_cut_sq();
         let r2_only = flags != 0
+            && entry.meta[3] == 0
             && (flags & !(PAIR_LENNARD_JONES | PAIR_WCA)) == 0
             && entry.harm_gauss[2] <= 0.0;
 

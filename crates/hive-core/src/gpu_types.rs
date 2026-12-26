@@ -75,7 +75,7 @@ pub struct SpeciesGpu {
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
 pub struct PairInteractionGpu {
-    /// `[flags, bond_style (0=Solid,1=Dashed,2=Glow), has_bond (0/1), 0]`
+    /// `[flags, bond_style (0=Solid,1=Dashed,2=Glow), has_bond (0/1), switched_term_mask]`
     pub meta: [u32; 4],
     /// `[lj_sigma, lj_epsilon, wca_sigma, wca_epsilon]`
     pub lj_wca: [f32; 4],
@@ -99,7 +99,7 @@ pub struct PairInteractionGpu {
     pub sw_two: [f32; 4],
     /// `[sw_big_b, sw_p, sw_q, sw_lambda]`
     pub sw_three: [f32; 4],
-    /// `[sw_gamma, sw_cos_theta0, 0.0, 0.0]`
+    /// `[sw_gamma, sw_cos_theta0, switch_on, switch_off]`
     pub sw_angle: [f32; 4],
     /// `[bond_cutoff, bond_radius, coordination_cutoff_r, coordination_cutoff_d]`
     pub bond_params: [f32; 4],

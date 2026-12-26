@@ -47,6 +47,35 @@ The legacy `tersoff_simple` mode uses $b(z)=(1+(\beta z)^n)^{-1/(2n)}$. The coor
 
 旧版 `tersoff_simple` 采用 $`b(z)=(1+(\beta z)^n)^{-1/(2n)}`$。配位数 $`z_i=\sum_j f_c(r_{ij})`$ 使用全局截断参数，粒子对势可以有单独的截断参数。在 $`R-D<r<R+D`$ 内，$`f_c(r)=[1-\sin(\pi(r-R)/(2D))]/2`$，内外两侧分别为 1 与 0。求径向导数时固定 $`z_i`$，因此两端配位数不同时，两个方向算出的力模长可能不同。
 
+<a id="switching"></a>
+
+### Smooth radial cutoffs / 径向势的平滑截断
+
+For a finite interaction range, set both `switchOn` and `switchOff` in a pair rule. The default is unchanged. Below $r_{on}$ the original potential is used. At and beyond $r_{off}$ that term vanishes exactly. Inside the window,
+
+若要显式限制作用范围，在粒子对参数中同时写入 `switchOn` 和 `switchOff`。省略时保持原行为。在 $r_{on}$ 以内使用原势，在 $r_{off}$ 及以外该项严格为零。过渡区内有
+
+$$
+t=\frac{r-r_{on}}{r_{off}-r_{on}},\quad S=1-10t^3+15t^4-6t^5,\qquad
+U_s=SU,\quad F_s=SF+\frac{30t^2(1-t)^2}{r_{off}-r_{on}}U.
+$$
+
+The derivative of the window matters for the force, virial and stress. The window joins with two continuous derivatives for a smooth underlying potential. This modifies the physical model inside the window. Very narrow windows can produce large forces and may need a smaller time step. Force caps and short-distance safeguards can still break energy conservation.
+
+开关函数的导数同时影响力、维里和应力。若原势光滑，接点处的势能及其一阶、二阶导数连续。过渡区内的物理模型发生改变。过窄的窗口可能产生大力，需要减小时间步长。限力和近距离保护仍可能破坏能量守恒。
+
+```yaml
+interactions:
+  morse:
+    A-A: { De: 1, a: 4, re: 1.1, switchOn: 1.9, switchOff: 2.5 }
+```
+
+Applies to Lennard–Jones, Morse, Yukawa, harmonic, Gaussian, Buckingham and Mie. Require $0\le r_{on}<r_{off}\le$ `minGridSize`, width at least $10^{-5}$, and $r_{off}$ strictly below half the shortest active box length for periodic boundaries. Do not combine with a separate cutoff on the same term. Switched terms on one species pair share one interval. Unswitched terms retain their own ranges.
+
+适用于 Lennard–Jones、Morse、Yukawa、谐势、Gaussian、Buckingham 和 Mie。要求 $0\le r_{on}<r_{off}\le$ `minGridSize`，宽度至少为 $10^{-5}$。周期边界下，外半径须严格小于有效最短边的一半。同一项不能再设其他截断。同一粒子对上启用平滑截断的各项共用一个区间，其余项保持各自的作用范围。
+
+[Morse example / Morse 示例](../tools/examples/switched-morse.yml) · [Gradient and energy tests / 梯度与能量测试](../crates/hive-core/tests/switching.rs)
+
 <a id="coordination"></a>
 
 ### Conservative coordination forces / 计入配位数导数的保守力

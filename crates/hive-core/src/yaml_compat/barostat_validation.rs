@@ -115,7 +115,7 @@ fn check_forces(cfg: &SimulationConfig, msgs: &mut Vec<ValidationMessage>) {
                 Error,
                 "`simulation.barostat` needs forces that are the full gradient of the energy; `tersoff_simple` leaves out the coordination derivative.",
             ),
-            ForceKind::Harmonic => push(
+            ForceKind::Harmonic if !rule.has_switch() => push(
                 msgs,
                 Warning,
                 "`harmonic` pairs jump in energy at their cutoff, which the pressure does not include.",
@@ -155,7 +155,7 @@ fn check_range(cfg: &SimulationConfig, msgs: &mut Vec<ValidationMessage>) {
         push(
             msgs,
             ValidationLevel::Error,
-            "`simulation.barostat` needs a finite cutoff on every interaction, otherwise the energy depends on the cell grid; use `shiftedForceCutoff` for Lennard-Jones or `cutoff` for Yukawa and harmonic pairs.",
+            "`simulation.barostat` needs a finite cutoff on every interaction. Use `switchOn` and `switchOff` on radial pairs, `shiftedForceCutoff` for Lennard-Jones or `cutoff` for Yukawa and harmonic pairs.",
         );
     }
     if let Some(problem) = cutoff_problem(cfg) {

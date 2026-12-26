@@ -1,5 +1,6 @@
 mod coordination;
 mod pair_table;
+mod switching;
 
 use std::collections::BTreeMap;
 
