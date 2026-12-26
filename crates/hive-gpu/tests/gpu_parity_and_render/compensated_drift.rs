@@ -45,6 +45,34 @@ fn residuals_survive_spawns_rebinning_and_exact_restart() {
 }
 
 #[test]
+fn growing_an_already_full_buffer_keeps_every_residual() {
+    let mut cfg = parse_yaml_config(EXAMPLE).unwrap();
+    cfg.simulation.count = 64;
+    let mut gpu = GpuSimulation::new_headless(&cfg, 42).unwrap();
+    let cap = gpu.particle_cap();
+    assert_eq!(cap, 64);
+    let mut snapshot = gpu.readback_snapshot().unwrap();
+    for (i, v) in snapshot.velocities.iter_mut().enumerate() {
+        *v = [1.0, 0.01 * i as f32, -1.0];
+    }
+    gpu.restart_from_snapshot(&cfg, &snapshot, 42).unwrap();
+    gpu.step(5);
+    let before = gpu.engine_state().unwrap();
+    let residuals = &before.aux[cap..];
+    assert!(residuals.iter().any(|r| r.unwrapped_local != [0.0; 4]));
+    gpu.spawn_particle(0, [4.0, 8.0, 16.0], [1.0; 3]);
+    assert!(gpu.particle_cap() > cap);
+    let after = gpu.engine_state().unwrap();
+    assert_eq!(after.aux.len(), 3 * (cap + 1));
+    for (a, b) in residuals.iter().zip(&after.aux[cap + 1..]) {
+        assert_eq!(a.unwrapped_local, b.unwrapped_local);
+    }
+    assert!(after.aux[3 * cap + 1..]
+        .iter()
+        .all(|a| a.unwrapped_local == [0.0; 4]));
+}
+
+#[test]
 fn compensated_free_flight_matches_cpu_with_each_boundary() {
     let mut cfg = parse_yaml_config(EXAMPLE).unwrap();
     cfg.simulation.count = 0;
