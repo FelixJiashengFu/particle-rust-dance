@@ -258,7 +258,12 @@ impl GpuSimulation {
                 label: Some("verlet_half"),
                 timestamp_writes: None,
             });
-            cpass.set_pipeline(&self.pipelines.verlet_half);
+            let s = &self.effective_config.simulation;
+            cpass.set_pipeline(if s.compensated_drift || s.magnetic_rotation {
+                &self.pipelines.extended_drift
+            } else {
+                &self.pipelines.verlet_half
+            });
             cpass.set_bind_group(0, &self.buffers.bg_verlet, &[dyn_off]);
             cpass.dispatch_workgroups(plan.part_wg, 1, 1);
         }

@@ -74,20 +74,40 @@ fn sw_build_neighbors(@builtin(global_invocation_id) gid: vec3<u32>) {
                     }
                     let pj_pos = particles_in[j].pos_radius.xyz;
                     let u_vec = min_image_delta(pj_pos, pos_i, uniforms.box_size.xyz, boundary, is_3d);
+                    let d2 = dot(u_vec, u_vec);
+                    if (d2 < 1e-10) {
+                        continue;
+                    }
                     let type_j = particles_in[j].p_meta.x;
                     if (type_i >= num_species || type_j >= num_species) {
                         continue;
                     }
                     let pair_idx = type_i * num_species + type_j;
-                    let range = sw_bond_range(dot(u_vec, u_vec), pair_idx);
-                    if (range.x == 0.0) { continue; }
+                    let pair_flags = pair_table[pair_idx].p_meta.x;
+                    if ((pair_flags & PAIR_STILLINGER_WEBER) == 0u) {
+                        continue;
+                    }
+                    let sw_two = pair_table[pair_idx].sw_two;
+                    let sig = max(sw_two.y, R_SAFE_MIN);
+                    let r_cut = sw_two.z * sig;
+                    if (d2 >= r_cut * r_cut) {
+                        continue;
+                    }
+                    let r = sqrt(d2);
+                    if (r < 1e-5 || r >= r_cut) {
+                        continue;
+                    }
+                    let denom = r - r_cut;
+                    if (denom >= SW_DENOM_EPS) {
+                        continue;
+                    }
                     if (sw_count < SW_MAX_BONDS) {
                         let gamma = pair_table[pair_idx].sw_angle.x;
                         sw_bonds[base_i + sw_count] = make_sw_bond(
                             u_vec,
-                            range.x,
-                            range.y,
-                            range.z,
+                            r,
+                            sig,
+                            r_cut,
                             gamma,
                             j,
                             type_j,

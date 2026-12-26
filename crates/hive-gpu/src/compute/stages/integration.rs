@@ -20,6 +20,7 @@ pub const VERLET_STAGE: ComputeStageDescriptor = ComputeStageDescriptor {
 pub(crate) struct IntegrationStage {
     pub bgl: wgpu::BindGroupLayout,
     pub verlet_half: wgpu::ComputePipeline,
+    pub extended_drift: wgpu::ComputePipeline,
     pub apply_clusters: wgpu::ComputePipeline,
     pub barostat_rescale: wgpu::ComputePipeline,
 }
@@ -30,6 +31,17 @@ pub(crate) fn build_integration_stage(device: &wgpu::Device) -> IntegrationStage
     IntegrationStage {
         bgl,
         verlet_half: VERLET_STAGE.make_pipeline(device, "verlet_half", &pl, &module, "verlet_half"),
+        extended_drift: device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("extended_drift"),
+            layout: Some(&pl),
+            module: &module,
+            entry_point: Some("verlet_half"),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &[("EXTENDED_DRIFT", 1.0)],
+                ..Default::default()
+            },
+            cache: None,
+        }),
         barostat_rescale: VERLET_STAGE.make_pipeline(
             device,
             "barostat_rescale",

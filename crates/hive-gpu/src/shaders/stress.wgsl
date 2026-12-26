@@ -138,6 +138,21 @@ fn add_arms(tensor: SymmetricTensor, kind: u32, a: SwBondGpu, b: SwBondGpu) -> S
     return plus(with_a, outer(b.u_hat_inv_r.xyz, res.f_arm_v, 1.0 / b.u_hat_inv_r.w));
 }
 
+// Both the fixed-size neighbor cache and the dense stress path must accept
+// exactly the same bonds. Return (distance, sigma, cutoff), or zero.
+fn sw_bond_range(d2: f32, pair_idx: u32) -> vec3<f32> {
+    if (d2 < 1e-10 || (pair_table[pair_idx].p_meta.x & PAIR_STILLINGER_WEBER) == 0u) {
+        return vec3<f32>(0.0);
+    }
+    let sw_two = pair_table[pair_idx].sw_two;
+    let sig = max(sw_two.y, R_SAFE_MIN);
+    let r_cut = sw_two.z * sig;
+    if (d2 >= r_cut * r_cut) { return vec3<f32>(0.0); }
+    let r = sqrt(d2);
+    if (r < 1e-5 || r >= r_cut || r - r_cut >= SW_DENOM_EPS) { return vec3<f32>(0.0); }
+    return vec3<f32>(r, sig, r_cut);
+}
+
 // In a crowded neighborhood, enumerate uncached arms in the same order as
 // sw_build_neighbors. A copy of the cursor enumerates just the remaining arms.
 struct BondCursor {
