@@ -286,7 +286,11 @@ impl GpuSimulation {
                 label: Some("forces_and_step"),
                 timestamp_writes: None,
             });
-            cpass.set_pipeline(&self.pipelines.compute_forces_and_step);
+            cpass.set_pipeline(
+                self.pipelines
+                    .force_variants
+                    .pipeline(&self.pipelines.compute_forces_and_step),
+            );
             cpass.set_bind_group(0, &self.buffers.bg_forces, &[dyn_off]);
             cpass.dispatch_workgroups(plan.part_wg, 1, 1);
         }

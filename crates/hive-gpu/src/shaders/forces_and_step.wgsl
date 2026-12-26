@@ -18,6 +18,10 @@
 @group(0) @binding(7) var<storage, read> pair_table: array<PairInteractionGpu>;
 @group(0) @binding(8) var<storage, read_write> virial_out: array<f32>;
 
+// A homogeneous table can use a pipeline constant instead of loading and
+// dispatching every potential for every neighbor. The default is general.
+override FIXED_PAIR_FLAGS: u32 = 0xffffffffu;
+
 struct ForceEvalResult {
     force: vec3<f32>,
     pe: f32,
@@ -38,17 +42,15 @@ fn compute_particle_forces(id: u32, p_i: ParticleGpu, local_i: f32) -> ForceEval
     let vel_i = p_i.vel_inv_mass.xyz;
     let type_i = p_i.p_meta.x;
 
-    let cell_i = grid_cell_coord(pos_i, vec3<u32>(nx, ny, nz), uniforms.box_size.xyz, boundary, is_3d);
-    let cx = cell_i.x;
-    let cy = cell_i.y;
-    let cz = cell_i.z;
+    let cells = vec3<u32>(nx, ny, nz);
+    let cell_i = grid_cell_coord(pos_i, cells, uniforms.box_size.xyz, boundary, is_3d);
+    let nr = grid_neighbor_range(cells, boundary, is_3d);
 
-    let dx_min = select(-1, 0, boundary == 0u && nx < 3u);
-    let dx_max = select(1, i32(nx) - 1, boundary == 0u && nx < 3u);
-    let dy_min = select(-1, 0, boundary == 0u && ny < 3u);
-    let dy_max = select(1, i32(ny) - 1, boundary == 0u && ny < 3u);
-    let dz_min = select(0, select(-1, 0, boundary == 0u && nz < 3u), is_3d);
-    let dz_max = select(0, select(1, i32(nz) - 1, boundary == 0u && nz < 3u), is_3d);
+    // For one species, reject out-of-range pairs before fetching the second
+    // cache line of a neighbor (type and other metadata). Out-of-range type
+    // IDs on imported frames are still ignored on the surviving pairs.
+    var mono_cutoff = 0.0;
+    if (num_species == 1u) { mono_cutoff = pair_table[0].morse.w; }
 
     var total_force = vec3<f32>(0.0, 0.0, 0.0);
     var total_pe = 0.0;
@@ -62,46 +64,39 @@ fn compute_particle_forces(id: u32, p_i: ParticleGpu, local_i: f32) -> ForceEval
         total_virial = particles_out[id].pos_radius.x;
     }
 
-    for (var dz = dz_min; dz <= dz_max; dz += 1) {
-        var ncz = cz + dz;
-        if (is_3d) {
-            if (boundary == 0u) { ncz = wrap_i32(ncz, i32(nz)); }
-            else if (ncz < 0 || ncz >= i32(nz)) { continue; }
-        } else {
-            ncz = 0;
-        }
-        for (var dy = dy_min; dy <= dy_max; dy += 1) {
-            var ncy = cy + dy;
-            if (boundary == 0u) { ncy = wrap_i32(ncy, i32(ny)); }
-            else if (ncy < 0 || ncy >= i32(ny)) { continue; }
-            for (var dx = dx_min; dx <= dx_max; dx += 1) {
-                var ncx = cx + dx;
-                if (boundary == 0u) { ncx = wrap_i32(ncx, i32(nx)); }
-                else if (ncx < 0 || ncx >= i32(nx)) { continue; }
-                let cid = (u32(ncz) * ny + u32(ncy)) * nx + u32(ncx);
+    for (var dz = nr.min_off.z; FIXED_PAIR_FLAGS != 0u && dz <= nr.max_off.z; dz += 1) {
+        let ncz = grid_resolve_axis(cell_i.z + dz, nz, boundary);
+        if (ncz < 0) { continue; }
+        for (var dy = nr.min_off.y; dy <= nr.max_off.y; dy += 1) {
+            let ncy = grid_resolve_axis(cell_i.y + dy, ny, boundary);
+            if (ncy < 0) { continue; }
+            for (var dx = nr.min_off.x; dx <= nr.max_off.x; dx += 1) {
+                let ncx = grid_resolve_axis(cell_i.x + dx, nx, boundary);
+                if (ncx < 0) { continue; }
+                let cid = grid_cell_id(vec3<i32>(ncx, ncy, ncz), cells);
                 let start = cell_offsets[cid];
                 let end = start + cell_counts[cid];
                 for (var j = start; j < end; j += 1u) {
-                    if (j == id) {
-                        continue;
-                    }
                     let pj_pos = particles_in[j].pos_radius.xyz;
                     let dr = min_image_delta(pos_i, pj_pos, uniforms.box_size.xyz, boundary, is_3d);
                     let dist_sq = dot(dr, dr);
-                    if (dist_sq < 1e-10) {
+                    if (dist_sq < 1e-10 || (mono_cutoff > 0.0 && dist_sq >= mono_cutoff)) {
                         continue;
                     }
                     let type_j = particles_in[j].p_meta.x;
                     if (type_i >= num_species || type_j >= num_species) {
                         continue;
                     }
-                    let pair_idx = type_i * num_species + type_j;
-                    let flags = pair_table[pair_idx].p_meta.x;
+                    let pair_idx = select(type_i * num_species + type_j, 0u, num_species == 1u);
+                    var flags = FIXED_PAIR_FLAGS;
+                    if (FIXED_PAIR_FLAGS == 0xffffffffu) {
+                        flags = pair_table[pair_idx].p_meta.x;
+                    }
                     if (flags == 0u) {
                         continue;
                     }
                     let max_cutoff_sq = pair_table[pair_idx].morse.w;
-                    if (max_cutoff_sq > 0.0 && dist_sq >= max_cutoff_sq) {
+                    if (num_species != 1u && max_cutoff_sq > 0.0 && dist_sq >= max_cutoff_sq) {
                         continue;
                     }
                     let r = sqrt(dist_sq);

@@ -54,12 +54,12 @@ fn grid_neighbor_range(grid_cells: vec3<u32>, boundary: u32, is_3d: bool) -> Nei
     return NeighborRange(vec3<i32>(dx_min, dy_min, dz_min), vec3<i32>(dx_max, dy_max, dz_max));
 }
 
-// Resolves a neighbor cell coordinate along one axis, wrapping for periodic boundaries or
-// returning -1 when out of bounds for non-periodic boundaries.
+// Only used with a cell and the adjacent offsets from grid_neighbor_range.
+// The resulting coordinate is in [-1, n], so no integer remainder is needed.
 fn grid_resolve_axis(coord: i32, axis_cells: u32, boundary: u32) -> i32 {
     let n = i32(axis_cells);
     if (boundary == 0u) {
-        return wrap_i32(coord, n);
+        return select(select(coord, 0, coord == n), n - 1, coord < 0);
     }
     if (coord < 0 || coord >= n) {
         return -1;

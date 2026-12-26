@@ -1,6 +1,9 @@
 use crate::compute::buffers::{GridBuffers, InteractionBuffers, ParticleBuffers};
 use crate::compute::descriptors::{BindingSpec, ComputeStageDescriptor, SIM_UNIFORM_SIZE};
 
+mod variants;
+pub(crate) use variants::ForceVariants;
+
 pub const LOCAL_COUNT_STAGE: ComputeStageDescriptor = ComputeStageDescriptor {
     name: "local_count",
     shader_name: "local_count.wgsl",
@@ -90,6 +93,7 @@ pub(crate) struct ForcesStage {
     pub bgl_forces: wgpu::BindGroupLayout,
     pub compute_forces_only: wgpu::ComputePipeline,
     pub compute_forces_and_step: wgpu::ComputePipeline,
+    pub variants: ForceVariants,
 }
 
 pub(crate) fn build_forces_stage(device: &wgpu::Device) -> ForcesStage {
@@ -148,6 +152,7 @@ pub(crate) fn build_forces_stage(device: &wgpu::Device) -> ForcesStage {
             &fs_mod,
             "compute_forces_and_step",
         ),
+        variants: ForceVariants::new(fs_mod, pl_fs),
     }
 }
 

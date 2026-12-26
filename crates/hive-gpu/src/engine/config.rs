@@ -67,8 +67,8 @@ impl GpuSimulation {
         species
     }
 
-    fn upload_config_tables(
-        &self,
+    pub(super) fn upload_config_tables(
+        &mut self,
         species: &[SpeciesGpu],
         pair_table: &[PairInteractionGpu],
         sw_triplets: &[SwTripletGpu],
@@ -78,6 +78,9 @@ impl GpuSimulation {
             self.queue
                 .write_buffer(&self.buffers.species, 0, bytemuck::cast_slice(species));
         }
+        self.pipelines
+            .force_variants
+            .select(&self.device, pair_table);
         if !pair_table.is_empty() {
             self.queue.write_buffer(
                 &self.buffers.pair_table,

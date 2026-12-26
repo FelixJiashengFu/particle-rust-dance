@@ -206,7 +206,7 @@ impl GpuSimulation {
             .any(|p| p.def.convert_to.is_some());
 
         let health = Health::new(&device);
-        let sim = Self {
+        let mut sim = Self {
             adapter_info: device.adapter_info(),
             id: NEXT_SIM_ID.fetch_add(1, Ordering::Relaxed),
             buffer_generation: 1,

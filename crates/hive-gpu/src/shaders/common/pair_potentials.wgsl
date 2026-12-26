@@ -176,12 +176,14 @@ fn switched(vf: vec2<f32>, enabled: u32, profile: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(vf.x * profile.x, vf.y * profile.x + vf.x * profile.y);
 }
 
+override RADIAL_SWITCHES: bool = true;
+
 fn eval_pairwise(pair_idx: u32, terms: u32, r: f32, z_pair: vec2<f32>, response: f32, max_f_pair: f32) -> vec2<f32> {
     var flags = terms;
-    let requested = pair_table[pair_idx].p_meta.w;
     var mask = 0u;
     var profile = vec2<f32>(1.0, 0.0);
-    if (requested != 0u) {
+    if (RADIAL_SWITCHES && pair_table[pair_idx].p_meta.w != 0u) {
+        let requested = pair_table[pair_idx].p_meta.w;
         let interval = pair_table[pair_idx].sw_angle.zw;
         if (r >= interval.y) {
             flags &= ~requested;

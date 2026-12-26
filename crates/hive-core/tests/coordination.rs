@@ -142,7 +142,7 @@ fn forces_and_stress_are_energy_derivatives_including_across_periodic_faces() {
 }
 
 #[test]
-fn order_is_stable_for_high_powers_and_empty_neighborhoods() {
+fn order_is_stable_for_high_powers() {
     for (beta, n) in [(0., 2.), (0.5, 1.), (20., 128.)] {
         let yaml = EXAMPLE.replace("beta: 0.65, n: 2", &format!("beta: {beta}, n: {n}"));
         let cfg = parse_yaml_config(&yaml).unwrap();
@@ -159,6 +159,44 @@ fn order_is_stable_for_high_powers_and_empty_neighborhoods() {
                 .particles
                 .iter()
                 .all(|p| f32::from_bits(p.meta[3]) == 0.0));
+        }
+    }
+}
+
+#[test]
+fn the_zero_coordination_limit_keeps_the_slope_for_power_one() {
+    // The pair-specific range still covers the bond, but the global
+    // coordination range is shorter. Neither endpoint counts the other.
+    for (beta, n) in [(0.0, 1.0), (0.5, 1.0), (0.5, 1.5)] {
+        let yaml = EXAMPLE
+            .replace("count: 5", "count: 2")
+            .replace("cutoffR: 2", "cutoffR: 0.75")
+            .replace("cutoffD: 0.5", "cutoffD: 0.25")
+            .replace(
+                "beta: 0.65, n: 2",
+                &format!("beta: {beta}, n: {n}, cutoffR: 2, cutoffD: 0.5"),
+            );
+        let cfg = parse_yaml_config(&yaml).unwrap();
+        ensure_valid_config(&cfg).unwrap();
+        let particles = (0..2)
+            .map(|i| ParticleGpu {
+                pos_radius: [3.0 + 1.25 * i as f32, 4.0, 4.0, 0.35],
+                vel_inv_mass: [0.0, 0.0, 0.0, 1.0],
+                meta: [0, i, u32::MAX, 0],
+                ..Default::default()
+            })
+            .collect();
+        let sim =
+            CpuSimulation::from_particles(&cfg, particles, vec![AuxParticleGpu::default(); 2], 7);
+        let expected = if n == 1.0 {
+            3.0 * beta * (-1.3_f32 * 1.25).exp()
+        } else {
+            0.0
+        };
+        let state = sim.engine_state();
+        for (p, a) in state.particles.iter().zip(&state.aux) {
+            assert_eq!(a.unwrapped_local[3], 0.0);
+            assert!((f32::from_bits(p.meta[3]) - expected).abs() < 1e-6);
         }
     }
 }

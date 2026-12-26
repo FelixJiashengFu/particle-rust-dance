@@ -151,7 +151,7 @@ impl GpuSimulation {
     }
 
     pub(super) fn upload_initial_buffers(
-        &self,
+        &mut self,
         particles: &[ParticleGpu],
         aux: &[AuxParticleGpu],
         species: &[SpeciesGpu],
@@ -168,27 +168,7 @@ impl GpuSimulation {
             self.queue
                 .write_buffer(&self.buffers.aux_a, 0, bytemuck::cast_slice(aux));
         }
-        if !species.is_empty() {
-            self.queue
-                .write_buffer(&self.buffers.species, 0, bytemuck::cast_slice(species));
-        }
-        if !pair_table.is_empty() {
-            self.queue.write_buffer(
-                &self.buffers.pair_table,
-                0,
-                bytemuck::cast_slice(pair_table),
-            );
-        }
-        if let Some(sw) = self.buffers.sw.as_ref() {
-            if !sw_triplets.is_empty() {
-                self.queue
-                    .write_buffer(&sw.sw_triplets, 0, bytemuck::cast_slice(sw_triplets));
-            }
-        }
-        if !reactions.is_empty() {
-            self.queue
-                .write_buffer(&self.buffers.reactions, 0, bytemuck::cast_slice(reactions));
-        }
+        self.upload_config_tables(species, pair_table, sw_triplets, reactions);
         self.queue.write_buffer(
             &self.buffers.thermo_state,
             0,
