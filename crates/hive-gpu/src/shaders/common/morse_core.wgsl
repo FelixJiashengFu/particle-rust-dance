@@ -28,14 +28,33 @@ fn core_sum(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(value, core_round(low - core_round(value - high)));
 }
 
+// WGSL fma can round the product before adding. In that case fma(a,b,-high)
+// loses the entire residual. Split each significand into 12-bit halves so
+// the four partial products are exact even on a non-fused backend.
+fn core_mul(a: f32, b: f32) -> vec2<f32> {
+    let high = core_round(a*b);
+    let ah = bitcast<f32>(bitcast<u32>(a) & 0xfffff000u);
+    let bh = bitcast<f32>(bitcast<u32>(b) & 0xfffff000u);
+    let al = core_round(a-ah);
+    let bl = core_round(b-bh);
+    let e0 = core_round(ah*bh-high);
+    let e1 = core_round(e0 + al*bh);
+    let e2 = core_round(e1 + ah*bl);
+    return vec2<f32>(high,core_round(e2 + al*bl));
+}
+
 fn core_product(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
-    let high = core_round(a.x * b.x);
-    return vec2<f32>(high, fma(a.x,b.x,-high) + (a.x*b.y + a.y*b.x));
+    let p = core_mul(a.x,b.x);
+    return vec2<f32>(p.x, p.y + (a.x*b.y + a.y*b.x));
 }
 
 fn core_square(x: f32) -> vec2<f32> {
-    let high = core_round(x*x);
-    return vec2<f32>(high, fma(x,x,-high));
+    return core_mul(x,x);
+}
+
+fn core_project(d: f32, factor: f32, correction: f32) -> f32 {
+    let p = core_mul(d,factor);
+    return p.x + core_round(p.y + d*correction);
 }
 
 // x = k*ln(2) + u, |u| <= ln(2)/2. Use the degree-ten Taylor tail
@@ -64,7 +83,8 @@ fn core_exp(x: vec2<f32>) -> vec2<f32> {
 fn morse_core(pair_idx: u32, dr: vec3<f32>, r: f32, cap: f32) -> vec4<f32> {
     let args = pair_table[pair_idx].morse.xyz;
     let d2 = core_sum(core_sum(core_square(dr.x),core_square(dr.y)),core_square(dr.z));
-    let residual = (fma(-r,r,d2.x) + d2.y) * (0.5/r);
+    let rr = core_square(r);
+    let residual = (core_round(d2.x-rr.x) + (d2.y-rr.y)) * (0.5/r);
     let delta = core_sum(vec2<f32>(args.z,0.0),vec2<f32>(-r,-residual));
     let q = core_exp(core_product(vec2<f32>(args.y,0.0),delta));
     let dq = core_product(vec2<f32>(args.x,0.0),q);
@@ -73,6 +93,10 @@ fn morse_core(pair_idx: u32, dr: vec3<f32>, r: f32, cap: f32) -> vec4<f32> {
                                  core_sum(q,vec2<f32>(-1.0,0.0)));
     let force = select(magnitude, vec2<f32>(clamp(magnitude.x,-cap,cap),0.0), abs(magnitude.x) >= cap);
     let factor = core_round(force.x / r);
-    let correction = (fma(-factor,r,force.x) + force.y - factor*residual) / r;
-    return vec4<f32>(fma(dr,vec3<f32>(factor),dr*correction),potential.x+potential.y);
+    let product = core_mul(factor,r);
+    let correction = (core_round(force.x-product.x) + (force.y-product.y) - factor*residual) / r;
+    let force_xyz = vec3<f32>(core_project(dr.x,factor,correction),
+                              core_project(dr.y,factor,correction),
+                              core_project(dr.z,factor,correction));
+    return vec4<f32>(force_xyz,potential.x+potential.y);
 }
