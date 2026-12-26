@@ -958,8 +958,10 @@ Use `--all-conditions` on one sweep to compare every other condition to the base
 Before starting a long run, check one asymmetric frame. Both examples use reduced units. The first uses a five-particle cluster. The second advances a regular lattice to break its exact symmetry.
 
 ```bash
-./particle-dance check-forces tools/examples/coordination.yml --start-from tools/examples/coordination.xyz --backend cpu --out-json cluster.json --strict
-./particle-dance check-forces tools/examples/switched-morse.yml --backend gpu --steps 20 --sample 12 --out-json morse.json --strict
+./particle-dance check-forces tools/examples/coordination.yml --start-from tools/examples/coordination.xyz \
+  --backend cpu --out-json cluster.json --strict
+./particle-dance check-forces tools/examples/switched-morse.yml \
+  --backend gpu --steps 20 --sample 12 --out-json morse.json --strict
 ```
 
 Supply a YAML file or `--preset ID`. The optional `--start-frame` selects a zero-based index or `last` in the file given with `--start-from`. Forces are evaluated afresh. By default the check compares eight particles spaced across the sorted original IDs. Select particular atoms with `--ids 2,4`. The JSON path must be new.
@@ -968,12 +970,15 @@ The reference differentiates double-precision energy at two step sizes. It uses 
 
 Inspect force caps, near contacts, abrupt cutoffs and missing long-range neighbors first. The reference omits clipping and does not use the engine grid. Remove magnetic fields and vortices for this test. Passing one frame does not validate the physical parameters or long-time dynamics.
 
+For [finite-range alternatives](../tools/examples/finite-range/README.md), open the YAML files in `tools/examples/finite-range/`. The corresponding historical presets remain available. Set `simulation.initialCoreScale: 1.0` for random starts to require at least one core diameter between centers, including across periodic faces. The diameter is the largest positive LJ, WCA or Mie sigma for this pair, or the sum of the configured radii if absent. Placement fails after 2,048 unsuccessful trials for one particle. This option excludes `initialCell` and `initialLattice`. It changes the starting distribution. It does not restrict motion later.
+
 The [theory notes](THEORY.md) explain the optional settings. `tersoff_conservative` includes the effect of changing coordination. `switchOn` and `switchOff` smoothly taper a radial potential. `simulation.compensatedDrift: true` retains sub-resolution motion. Preserve an exact checkpoint to keep the rounding residuals.
 
 For magnetic dynamics use `simulation.magneticRotation: true` to integrate the field as a midpoint rotation. The legacy field convention treats zero charge as unit effective charge. Target the field only at intended species. To test the orbit, run the following command and check that the kinetic energy stays close to 0.5. Halve the time step to check the phase.
 
 ```sh
-./particle-dance run tools/examples/cyclotron.yml --start-from tools/examples/cyclotron.xyz --steps 10000 --backend gpu --out-csv orbit.csv
+./particle-dance run tools/examples/cyclotron.yml --start-from tools/examples/cyclotron.xyz \
+  --steps 10000 --backend gpu --out-csv orbit.csv
 ```
 
 ### `bench`
@@ -982,7 +987,8 @@ For magnetic dynamics use `simulation.magneticRotation: true` to integrate the f
 
 ```sh
 ./particle-dance bench --backend cpu --counts 64,128 --steps 10
-./particle-dance bench --config tools/examples/switched-morse.yml --backend gpu --warmup 20 --steps 500 --repeats 5 --out-json timing.json
+./particle-dance bench --config tools/examples/switched-morse.yml \
+  --backend gpu --warmup 20 --steps 500 --repeats 5 --out-json timing.json
 ```
 
 `--config FILE` preserves the file's particle count, box and initialization and cannot be combined with `--preset` or `--counts`. Repeats restore the same warmed state and compare the final state digests. Any disagreement stops the benchmark. The table gives the median. The new JSON file records all timings, seed, system, input and state digests. Initialization, restoring checkpoints and digest calculation are outside the timed interval.

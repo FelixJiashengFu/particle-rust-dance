@@ -959,8 +959,10 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 长时间运行前，先选一帧不对称构型检查。下面两个例子都使用约化单位。第一个读取五粒子团簇，第二个先推进规则晶格，打破初始对称性。
 
 ```bash
-./particle-dance check-forces tools/examples/coordination.yml --start-from tools/examples/coordination.xyz --backend cpu --out-json cluster.json --strict
-./particle-dance check-forces tools/examples/switched-morse.yml --backend gpu --steps 20 --sample 12 --out-json morse.json --strict
+./particle-dance check-forces tools/examples/coordination.yml --start-from tools/examples/coordination.xyz \
+  --backend cpu --out-json cluster.json --strict
+./particle-dance check-forces tools/examples/switched-morse.yml \
+  --backend gpu --steps 20 --sample 12 --out-json morse.json --strict
 ```
 
 可输入 YAML 文件或 `--preset ID`。用 `--start-from` 载入轨迹，`--start-frame` 指定从零开始的帧号或 `last`。引擎会重新计算受力。默认按原始 ID 排序后等间隔选八个粒子，也可用 `--ids 2,4` 指定粒子。JSON 输出路径须为新文件。
@@ -969,12 +971,15 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 
 如有差异，先排查限力、粒子过近、突然截断和远邻漏算。参考计算不采用限力或引擎网格。检查前应移除磁场和涡旋。单帧通过只能说明该帧所检项目在容差内，物理参数和长期行为需要另行验证。
 
+可在 `tools/examples/finite-range/` 中打开[有限作用范围示例](../tools/examples/finite-range/README.md)。原来的同名预设仍可用于复现。随机初始化设置 `simulation.initialCoreScale: 1.0` 时，中心间距至少为一个核心直径，检查包含周期边界另一侧。直径取该粒子对的 LJ、WCA、Mie 势中最大的正 σ，缺省时取两粒子的配置半径之和。单粒子尝试 2048 次后仍放不下会报错。该选项与 `initialCell` 和 `initialLattice` 互斥，只改变初始分布，不限制后续运动。
+
 [原理说明](THEORY.md)介绍了可选设置。`tersoff_conservative` 计入配位变化对受力的影响。`switchOn` 和 `switchOff` 让径向势平滑归零。`simulation.compensatedDrift: true` 保留小于坐标分辨率的位移。需要保留舍入余量时请使用检查点。
 
 模拟磁场运动时，可用 `simulation.magneticRotation: true` 启用中点旋转积分。原有磁场约定会将零电荷视为单位有效电荷，请只给目标物种指定磁场。运行下面的例子，检查动能是否保持在 0.5 附近。将步长减半还可以核对相位。
 
 ```sh
-./particle-dance run tools/examples/cyclotron.yml --start-from tools/examples/cyclotron.xyz --steps 10000 --backend gpu --out-csv orbit.csv
+./particle-dance run tools/examples/cyclotron.yml --start-from tools/examples/cyclotron.xyz \
+  --steps 10000 --backend gpu --out-csv orbit.csv
 ```
 
 ### `bench` 吞吐性能测试
@@ -983,7 +988,8 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 
 ```sh
 ./particle-dance bench --backend cpu --counts 64,128 --steps 10
-./particle-dance bench --config tools/examples/switched-morse.yml --backend gpu --warmup 20 --steps 500 --repeats 5 --out-json timing.json
+./particle-dance bench --config tools/examples/switched-morse.yml \
+  --backend gpu --warmup 20 --steps 500 --repeats 5 --out-json timing.json
 ```
 
 `--config FILE` 保留输入文件的粒子数、盒子和初始化方式，不能与 `--preset` 或 `--counts` 同用。每次重复都恢复同一份预热状态，结束后比较最终状态摘要。结果不一致会中止测试。表格给出中位数，新建的 JSON 会记录每次计时、种子、设备以及输入和状态的摘要。初始化、恢复检查点和计算摘要不计入运行时间。
