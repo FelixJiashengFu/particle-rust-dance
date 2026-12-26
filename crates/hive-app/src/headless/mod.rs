@@ -5,6 +5,7 @@ mod check_forces;
 mod checkpoint;
 mod driver;
 mod export;
+mod json_report;
 mod outputs;
 mod progress;
 mod render;

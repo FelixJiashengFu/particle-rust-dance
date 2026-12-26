@@ -977,7 +977,10 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 
 ```sh
 ./particle-dance bench --backend cpu --counts 64,128 --steps 10
+./particle-dance bench --config tools/examples/switched-morse.yml --backend gpu --warmup 20 --steps 500 --repeats 5 --out-json timing.json
 ```
+
+`--config FILE` 保留输入文件的粒子数、盒子和初始化方式，不能与 `--preset` 或 `--counts` 同用。每次重复都恢复同一份预热状态，结束后比较最终状态摘要。结果不一致会中止测试。表格给出中位数，新建的 JSON 会记录每次计时、种子、设备以及输入和状态的摘要。初始化、恢复检查点和计算摘要不计入运行时间。
 
 ### `render [CONFIG_YML]` 离屏图片
 

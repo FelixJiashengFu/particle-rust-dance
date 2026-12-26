@@ -186,6 +186,22 @@ pub struct BenchArgs {
     /// Built-in preset ID to use as the benchmark system (defaults to 10_benchmark_100k)
     #[arg(long)]
     pub preset: Option<String>,
+
+    /// Benchmark this YAML at its original particle count, box and initialization
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["counts", "preset"])]
+    pub config: Option<PathBuf>,
+
+    /// Warmup steps before measuring (default 5 on GPU, 2 on CPU)
+    #[arg(long)]
+    pub warmup: Option<u32>,
+
+    /// Restart from the same warm state and verify the final state of every repeat
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+    pub repeats: u32,
+
+    /// Save all timings and final state digests to a new JSON file
+    #[arg(long)]
+    pub out_json: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Args)]

@@ -976,7 +976,10 @@ The [theory notes](THEORY.md) explain three optional settings. `tersoff_conserva
 
 ```sh
 ./particle-dance bench --backend cpu --counts 64,128 --steps 10
+./particle-dance bench --config tools/examples/switched-morse.yml --backend gpu --warmup 20 --steps 500 --repeats 5 --out-json timing.json
 ```
+
+`--config FILE` preserves the file's particle count, box and initialization and cannot be combined with `--preset` or `--counts`. Repeats restore the same warmed state and compare the final state digests. Any disagreement stops the benchmark. The table gives the median. The new JSON file records all timings, seed, system, input and state digests. Initialization, restoring checkpoints and digest calculation are outside the timed interval.
 
 ### `render [CONFIG_YML]`
 

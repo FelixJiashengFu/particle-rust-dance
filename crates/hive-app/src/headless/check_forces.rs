@@ -1,11 +1,8 @@
-use std::io::Write;
-use std::path::Path;
-
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 use hive_core::force_check::{check, Comparison, Outcome, Report, Settings, DEFAULT_BULK_LIMIT};
 use hive_core::{ensure_valid_config, RuntimeOverrides};
 
-use super::{start::load_start_frame, SimBackend};
+use super::{json_report, start::load_start_frame, SimBackend};
 use crate::cli::CheckForcesArgs;
 
 fn print_comparison(label: &str, c: &Comparison) {
@@ -49,21 +46,6 @@ fn print_report(report: &Report) {
     for note in &report.notes {
         println!("  {note}");
     }
-}
-
-fn publish(path: &Path, result: &serde_json::Value) -> Result<()> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    std::fs::create_dir_all(parent)?;
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    serde_json::to_writer_pretty(&mut file, result)?;
-    writeln!(file)?;
-    file.as_file().sync_all()?;
-    file.persist_noclobber(path)
-        .with_context(|| format!("cannot publish a new report at {}", path.display()))?;
-    Ok(())
 }
 
 pub fn cmd_check_forces(args: CheckForcesArgs) -> Result<()> {
@@ -123,7 +105,7 @@ pub fn cmd_check_forces(args: CheckForcesArgs) -> Result<()> {
             "start": start.map(|s| s.provenance),
             "report": report,
         });
-        publish(path, &result)?;
+        json_report::publish(path, &result)?;
     }
     ensure!(
         !args.strict || report.outcome == Outcome::Pass,
