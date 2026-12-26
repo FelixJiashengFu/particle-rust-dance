@@ -17,6 +17,7 @@ use crate::potentials::{
 };
 
 mod angular;
+mod lj;
 mod pair;
 mod scatter;
 mod stress;
@@ -171,6 +172,10 @@ fn eval_particle_forces<const HALF: bool, const SW: bool>(
         acc.net_force += f_ind;
     }
 
+    if HALF && !SW && type_i == 0 && lj::eligible(bufs) {
+        lj::accumulate(i, pos_i, bufs, params, &mut acc);
+        return (pos_i, acc.net_force, acc.pe, acc.virial);
+    }
     let order = if HALF && !SW {
         VisitOrder::Half(i)
     } else {
