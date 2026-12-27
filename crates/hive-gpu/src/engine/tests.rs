@@ -183,12 +183,17 @@ fn count_batch_reductions(
     let need_thermostat = integrator == IntegratorMode::VelocityVerlet
         && matches!(
             thermostat,
-            ThermostatMode::Berendsen | ThermostatMode::NoseHoover | ThermostatMode::Langevin
+            ThermostatMode::Berendsen
+                | ThermostatMode::NoseHoover
+                | ThermostatMode::Langevin
+                | ThermostatMode::VelocityRescale
         );
     let need_thermostat_stats = integrator == IntegratorMode::VelocityVerlet
         && matches!(
             thermostat,
-            ThermostatMode::Berendsen | ThermostatMode::NoseHoover
+            ThermostatMode::Berendsen
+                | ThermostatMode::NoseHoover
+                | ThermostatMode::VelocityRescale
         );
 
     let mut pre_reductions = 0u32;
@@ -251,6 +256,15 @@ fn stats_reduction_schedule_counts_across_modes_and_chunks() {
         assert_eq!(
             count_batch_reductions(
                 IntegratorMode::VelocityVerlet,
+                ThermostatMode::VelocityRescale,
+                passes
+            ),
+            (passes, passes, expected_final),
+            "VelocityRescale passes={passes}"
+        );
+        assert_eq!(
+            count_batch_reductions(
+                IntegratorMode::VelocityVerlet,
                 ThermostatMode::Langevin,
                 passes
             ),
@@ -262,6 +276,7 @@ fn stats_reduction_schedule_counts_across_modes_and_chunks() {
             ThermostatMode::Berendsen,
             ThermostatMode::NoseHoover,
             ThermostatMode::Langevin,
+            ThermostatMode::VelocityRescale,
         ] {
             assert_eq!(
                 count_batch_reductions(IntegratorMode::Langevin, thermostat, passes),

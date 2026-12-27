@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::conserved::ConservedEnergy;
 use crate::velocity::VelocityHistogram;
 
 use super::super::summary_types::{SummarySpeciesVelocity, SummaryVelocityHistogram};
@@ -52,6 +53,7 @@ pub(super) fn summarize_thermodynamics<'a>(
         species_counts,
         species_count_deltas,
         samples_recorded: thermo_history.len(),
+        conserved_energy: ConservedEnergy::of(thermo_history, ctx.config, ctx.snapshot.len()),
     }
 }
 

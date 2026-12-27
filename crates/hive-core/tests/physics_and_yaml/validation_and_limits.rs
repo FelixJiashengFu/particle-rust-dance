@@ -261,7 +261,7 @@ fn gpu_uniforms_and_species_pack_global_forces_without_dead_uniform_fields() {
     };
     use std::collections::BTreeMap;
 
-    assert_eq!(std::mem::size_of::<SimUniformsGpu>(), 160);
+    assert_eq!(std::mem::size_of::<SimUniformsGpu>(), 176);
 
     let cfg = SimulationConfig {
         particles: vec![

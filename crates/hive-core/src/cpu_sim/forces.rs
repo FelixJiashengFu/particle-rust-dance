@@ -2,13 +2,13 @@
 
 use std::ops::ControlFlow;
 
-use glam::Vec3;
+use glam::{Vec3, Vec4};
 use rayon::prelude::*;
 
 use crate::config::{BoundaryMode, MAX_SPECIES_COUNT};
 use crate::gpu_types::{
     sw_triplet_index, AuxParticleGpu, PairInteractionGpu, ParticleGpu, SpeciesGpu, SwTripletGpu,
-    PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE,
+    PAIR_STILLINGER_WEBER, PAIR_SUTTON_CHEN, PAIR_TERSOFF_SIMPLE,
 };
 use crate::potentials::{
     eval_individual_forces, eval_pairwise_entry_cached, eval_pairwise_r2_fast,
@@ -18,11 +18,16 @@ use crate::potentials::{
 
 mod angular;
 mod coordination;
+mod far_field;
+mod listed;
 mod lj;
+mod metal;
 mod pair;
 mod scatter;
 mod stress;
 use angular::{accumulate_sw_triplets, record_sw_neighbor, SwNeighbor};
+pub(super) use far_field::FarField;
+pub(super) use listed::ExactScratch;
 use pair::{eval_pair_interaction, PairAccum, PairSample};
 pub(super) use scatter::ForceChunkScratch;
 
@@ -101,9 +106,37 @@ struct ForceEvalParams {
     wall_sigma: f32,
     wall_epsilon: f32,
     n_species: usize,
+    /// Some pair is a metal and needs the embedding slopes of its atoms.
+    metal: bool,
+    /// Whether `force_pot` holds the far part of the electrostatics when the pair loop begins.
+    seeded: bool,
 }
 
 impl ForceEvalParams {
+    /// Force and energy from which the sums over the pairs of `p` start.
+    #[inline(always)]
+    fn seed(self, p: &ParticleGpu) -> Vec4 {
+        if self.seeded {
+            Vec4::from_array(p.force_pot)
+        } else {
+            Vec4::ZERO
+        }
+    }
+
+    /// `a - b` for the nearest periodic image.
+    #[inline(always)]
+    fn separation(self, a: Vec3, b: Vec3) -> Vec3 {
+        min_image_vec(
+            a,
+            b,
+            self.box_arr,
+            self.inv_box,
+            self.is_3d,
+            self.is_pbc,
+            self.compensated,
+        )
+    }
+
     #[inline]
     fn finalize_force(self, pos_i: Vec3, mut net_force: Vec3, mut pe_i: f32) -> (Vec3, f32) {
         if self.is_soft_wall {
@@ -177,6 +210,9 @@ fn eval_particle_forces<const HALF: bool, const SW: bool>(
         let (pe_ind, f_ind) = eval_individual_forces(sp, pos_i, vel_i, params.is_3d);
         acc.pe += pe_ind;
         acc.net_force += f_ind;
+    }
+    if params.metal {
+        acc.pe += metal::energy(p_i, bufs.pair_table, params.n_species);
     }
 
     if HALF && !SW && type_i == 0 && lj::eligible(bufs) {
@@ -337,14 +373,10 @@ impl CpuSimulation {
             });
     }
 
-    pub(super) fn compute_all_forces(&mut self) -> f32 {
-        if self.particles.is_empty() {
-            return 0.0;
-        }
-
+    fn force_params(&self) -> ForceEvalParams {
         let cfg = &self.effective_config;
         let is_3d = cfg.simulation.three_dimensions;
-        let params = ForceEvalParams {
+        ForceEvalParams {
             is_3d,
             is_pbc: cfg.simulation.boundary == BoundaryMode::Periodic,
             compensated: cfg.simulation.compensated_drift,
@@ -355,21 +387,66 @@ impl CpuSimulation {
             wall_sigma: cfg.simulation.wall_sigma,
             wall_epsilon: cfg.simulation.wall_epsilon,
             n_species: self.species_gpu.len(),
-        };
+            metal: cfg.has_sutton_chen(),
+            seeded: self.far_field.is_some(),
+        }
+    }
 
-        if cfg.pairwise.is_empty() && cfg.three_body.is_empty() {
+    pub(super) fn compute_all_forces(&mut self) -> f32 {
+        if self.particles.is_empty() {
+            return 0.0;
+        }
+
+        let params = self.force_params();
+        let far_virial = match &mut self.far_field {
+            Some(far) => {
+                let s = &self.effective_config.simulation;
+                far.seed(&mut self.particles, s.size.as_array(s.three_dimensions))
+            }
+            None => 0.0,
+        };
+        let cfg = &self.effective_config;
+        if cfg.pairwise.is_empty() && cfg.three_body.is_empty() && !params.seeded {
             return self.compute_external_only(params);
+        }
+        if let Some(list) = &mut self.neighbors {
+            if params.metal {
+                listed::embed(
+                    list,
+                    &mut self.particles,
+                    &mut self.exact_scratch,
+                    (&self.pair_table, &self.pair_cache),
+                    params,
+                );
+            }
+            let near = listed::evaluate(
+                list,
+                &mut self.particles,
+                &mut self.exact_scratch,
+                &self.species_gpu,
+                (&self.pair_table, &self.pair_cache),
+                params,
+            );
+            return (near + far_virial) as f32;
         }
         let directed = cfg.requires_local_count() && !cfg.has_conservative_tersoff();
         let has_sw = cfg.has_stillinger_weber();
         if cfg.has_conservative_tersoff() {
             self.update_coordination_response();
         }
-        match (directed, has_sw) {
+        if params.metal {
+            self.update_embedding_slopes();
+        }
+        let near = match (directed, has_sw) {
             (true, false) => self.compute_pairwise_only_forces(params),
             (false, false) => self.compute_scattered_forces::<true, false>(params),
             (false, true) => self.compute_scattered_forces::<true, true>(params),
             (true, true) => self.compute_scattered_forces::<false, true>(params),
+        };
+        if params.seeded {
+            (f64::from(near) + far_virial) as f32
+        } else {
+            near
         }
     }
 
@@ -392,6 +469,12 @@ impl CpuSimulation {
         let total_virial = fill_and_sum(&mut self.force_scratch, &|i, force_out: &mut [f32; 4]| {
             let (pos_i, net_force, pe_i, virial_i) =
                 eval_particle_forces::<false, false>(i, bufs, params, None);
+            let (net_force, pe_i) = if params.seeded {
+                let sum = params.seed(&bufs.particles[i]) + net_force.extend(pe_i);
+                (sum.truncate(), sum.w)
+            } else {
+                (net_force, pe_i)
+            };
             let (net_force, pe_i) = params.finalize_force(pos_i, net_force, pe_i);
             *force_out = [net_force.x, net_force.y, net_force.z, pe_i];
             if virial_i.is_finite() {

@@ -63,6 +63,7 @@ fn barostat(pressure: f64, rate: f64, dimensions: f64) -> Barostat {
         every: 1,
         interval: 1.0,
         dimensions,
+        fixed_centre: false,
     }
 }
 

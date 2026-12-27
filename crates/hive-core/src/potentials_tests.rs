@@ -437,3 +437,24 @@ fn pair_cutoff_aligns_cpu_and_gpu_rounding_and_non_positive_cutoffs() {
         0.0
     );
 }
+
+/// A flag without a branch in `PairCutoff::from_entry` would give no force on the CPU and an
+/// unbounded one on the GPU.
+#[test]
+fn every_pair_flag_has_a_range() {
+    for &(name, flag) in crate::gpu_flags::PAIR_FLAG_TABLE {
+        let ones = [1.0; 4];
+        let entry = PairInteractionGpu {
+            meta: [flag, 0, 0, 0],
+            lj_wca: ones,
+            tersoff_b: ones,
+            yukawa_harm: ones,
+            harm_gauss: ones,
+            sw_two: ones,
+            bond_params: ones,
+            coulomb: ones,
+            ..Default::default()
+        };
+        assert_ne!(PairCutoff::from_entry(&entry), PairCutoff::Empty, "{name}");
+    }
+}

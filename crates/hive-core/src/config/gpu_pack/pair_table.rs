@@ -1,8 +1,9 @@
 //! GPU pairwise interaction table packing and shared invariant precomputation.
 
 use crate::gpu_types::{
-    PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_GAUSSIAN, PAIR_HARMONIC,
-    PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
+    PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_COULOMB, PAIR_GAUSSIAN,
+    PAIR_HARMONIC, PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_TERSOFF_SIMPLE, PAIR_WCA,
+    PAIR_YUKAWA,
 };
 use crate::potentials::{mie_validated_norm, yukawa_v_shift, PairCutoff};
 
@@ -38,6 +39,7 @@ impl SimulationConfig {
 
         let ranges = self.pair_ranges()?;
         self.pack_pairwise_rules(&mut table, n);
+        self.pack_metal_pairs(&mut table)?;
         self.pack_stillinger_weber_rules(&mut table, n);
         self.pack_bond_rules(&mut table, n);
         for ((a, b), switch) in ranges {
@@ -55,9 +57,32 @@ impl SimulationConfig {
                 entry.bond_params[3] = self.simulation.cutoff_d;
             }
         }
+        self.pack_electrostatics(&mut table)?;
         precompute_pair_invariants(&mut table);
 
         Ok(table)
+    }
+
+    /// Every pair of charged species interacts, with or without other rules between them.
+    fn pack_electrostatics(&self, table: &mut [PairInteractionGpu]) -> anyhow::Result<()> {
+        self.check_electrostatics()?;
+        let Some(settings) = &self.electrostatics else {
+            return Ok(());
+        };
+        let [constant, alpha, cutoff, edge] = settings.pair_lanes(self.damping(settings));
+        let charges: Vec<f64> = self
+            .particles
+            .iter()
+            .map(|species| f64::from(species.def.charge))
+            .collect();
+        for (index, entry) in table.iter_mut().enumerate() {
+            let product = charges[index / charges.len()] * charges[index % charges.len()];
+            if product != 0.0 {
+                entry.meta[0] |= PAIR_COULOMB;
+                entry.coulomb = [constant * product, alpha, cutoff, edge].map(|x| x as f32);
+            }
+        }
+        Ok(())
     }
 
     fn pack_pairwise_rules(&self, table: &mut [PairInteractionGpu], n: usize) {
@@ -121,7 +146,7 @@ fn pack_pairwise_rule(
             entry.meta[0] |= PAIR_LENNARD_JONES;
             entry.lj_wca[0] = get_param_any(p, &["sigma"], 1.0);
             entry.lj_wca[1] = get_param_any(p, &["epsilon"], 1.0);
-            // Reuse a reserved lane without changing the 240-byte shader ABI.
+            // Reuse a reserved lane without changing the shader ABI.
             entry.harm_gauss[2] = get_param_any(p, &["shiftedForceCutoff"], 0.0);
         }
         ForceKind::Wca => {
@@ -194,13 +219,15 @@ fn pack_pairwise_rule(
                 get_param_any(p, &["r_min", "rMin"], 0.5),
             ];
         }
+        // Unlike pairs of metals can need values of both pure metals, see `pack_metal_pairs`.
+        ForceKind::SuttonChen => {}
         _ => {}
     }
 }
 
 fn precompute_pair_invariants(table: &mut [PairInteractionGpu]) {
     // Precompute Yukawa energy shift, Mie normalization constant, and pair-level max_cutoff_sq
-    // in unused padding lanes without altering the 240-byte PairInteractionGpu ABI.
+    // in unused padding lanes without altering the PairInteractionGpu ABI.
     for entry in table {
         let flags = entry.meta[0];
         if flags == 0 {

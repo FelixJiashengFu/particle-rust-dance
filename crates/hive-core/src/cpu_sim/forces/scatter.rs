@@ -170,7 +170,7 @@ fn add_parts(
             count += 1;
         }
         for (i, p) in particles.iter_mut().enumerate() {
-            let mut acc = Vec4::ZERO;
+            let mut acc = params.seed(p);
             for part in &mut touching[..count] {
                 acc += std::mem::replace(&mut part[i], Vec4::ZERO);
             }

@@ -14,6 +14,19 @@ pub struct SwBondGpu {
     pub type_j: u32,
 }
 
+/// Eight wave vectors of the Ewald sum, `WaveGroup` in `kspace.wgsl`. The weights contain the box
+/// volume.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct WaveGroupGpu {
+    /// Member `i` has the vector `2π·n/L` with `i + 1` added to `n` along the inner axis. The last
+    /// entry holds the bits of a float: the own energy of a unit charge in the first group and its
+    /// own virial in the second one.
+    pub n: [i32; 4],
+    pub energy: [f32; 8],
+    pub virial: [f32; 8],
+}
+
 /// 144-byte GPU uniform struct for coloring, filtering, slab slicing, plot brushing,
 /// bond extraction, and fragment shading.
 #[repr(C)]
@@ -192,6 +205,25 @@ pub struct ThermoStateGpu {
     pub state: [f32; 4],
     /// `[metric_min, metric_max, 0, 0]` (reserved / debug)
     pub bounds: [f32; 4],
+}
+
+/// 32-byte state of `velocity_rescale.wgsl`.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
+pub struct ExchangeStateGpu {
+    /// `[heat, its rounding error, energy from removed drift, its rounding error]`
+    pub booked: [f32; 4],
+    /// `[velocity factor - 1, velocity of the centre of mass]` of the last step
+    pub change: [f32; 4],
+}
+
+/// 48-byte state of `fire.wgsl`.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
+pub struct FireStateGpu {
+    pub search: hive_core::FireState,
+    /// `[keep, push, dt, back]` of [`hive_core::fire::FireMove`]
+    pub move_by: [f32; 4],
 }
 
 /// 112-byte uniform of the scene backdrop pass (`background.wgsl`).

@@ -1,0 +1,38 @@
+# Ions confined to a plane, for example a salt layer on a surface.
+#
+# In 2D mode charges keep the ordinary 1/r interaction of three-dimensional space. Only their
+# motion is restricted to the plane. The Ewald sum uses the reciprocal kernel of such a layer.
+name: Planar salt with Ewald electrostatics
+description: 1024 ions in a plane with full 1/r interactions between all periodic images.
+simulation:
+  count: 1024
+  threeDimensions: false
+  boundary: periodic
+  size: { width: 40, height: 40 }
+  dT: 0.002
+  integrator: Langevin
+  langevinGamma: 1.0
+  targetVelocity: 2.0
+  initTemperature: 1.0
+  minGridSize: 5.0
+  maxForce: 100000
+  initialCell:
+    repeat: [16, 16, 1]
+    sites:
+      - { at: [0.0, 0.0, 0.0], species: Cation }
+      - { at: [0.5, 0.5, 0.0], species: Cation }
+      - { at: [0.5, 0.0, 0.0], species: Anion }
+      - { at: [0.0, 0.5, 0.0], species: Anion }
+electrostatics:
+  method: ewald
+  constant: 20.0
+  cutoff: 5.0
+  tolerance: 1.0e-4
+particles:
+  Cation: { color: "ff8a5b", radius: 0.42, mass: 1.0, charge: 1.0, distribution: 1 }
+  Anion: { color: "5bc0ff", radius: 0.5, mass: 1.0, charge: -1.0, distribution: 1 }
+interactions:
+  wca:
+    Cation-Cation: { sigma: 1.0, epsilon: 1.0 }
+    Cation-Anion: { sigma: 1.0, epsilon: 1.0 }
+    Anion-Anion: { sigma: 1.0, epsilon: 1.0 }

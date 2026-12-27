@@ -251,6 +251,13 @@ impl PrefixSumPipeline {
             label: Some("prefix_sum_pass"),
             timestamp_writes: None,
         });
+        self.dispatch(&mut cpass, d);
+        Ok(())
+    }
+
+    /// Scans within a pass that is already open. `d` must not need a third level of sums, which
+    /// holds for every grid of cells.
+    pub(crate) fn dispatch(&self, cpass: &mut wgpu::ComputePass<'_>, d: &PrefixSumDispatch) {
         cpass.set_pipeline(&self.scan_pipeline);
         cpass.set_bind_group(0, &d.bg_l0, &[]);
         cpass.dispatch_workgroups(d.num_l1, 1, 1);
@@ -272,7 +279,6 @@ impl PrefixSumPipeline {
             cpass.set_bind_group(0, &d.bg_add_l0, &[]);
             cpass.dispatch_workgroups(d.num_l1, 1, 1);
         }
-        Ok(())
     }
 }
 

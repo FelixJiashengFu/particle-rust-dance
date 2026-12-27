@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::bonds::split_pair_name;
+use super::electrostatics::ElectrostaticsField;
 use super::modes::{BarostatMode, IntegratorMode, ThermostatMode};
+use super::particle_field::{parse_particle_field, ParticleField};
 use super::schema::{ForceKind, SimulationConfig};
 use super::sim_field::{parse_sim_field, parse_size_axis, SimField};
 use super::spatial::BoundaryMode;
@@ -86,35 +88,6 @@ impl RuntimeOverrides {
     }
 }
 
-fn parse_particle_field(name: &str) -> Option<ParticleField> {
-    match normalize_ident(name).as_str() {
-        "radius" => Some(ParticleField::Radius),
-        "mass" => Some(ParticleField::Mass),
-        "charge" => Some(ParticleField::Charge),
-        "distribution" => Some(ParticleField::Distribution),
-        _ => None,
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParticleField {
-    Radius,
-    Mass,
-    Charge,
-    Distribution,
-}
-
-impl ParticleField {
-    pub(crate) fn canonical_name(self) -> &'static str {
-        match self {
-            Self::Radius => "radius",
-            Self::Mass => "mass",
-            Self::Charge => "charge",
-            Self::Distribution => "distribution",
-        }
-    }
-}
-
 /// Unified parsed parameter path shared by reflection, YAML canonicalization, and serialization.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CanonicalParamPath<'a> {
@@ -138,6 +111,7 @@ pub(crate) enum CanonicalParamPath<'a> {
         target: Option<&'a str>,
         param: &'a str,
     },
+    Electrostatics(ElectrostaticsField),
 }
 
 impl<'a> CanonicalParamPath<'a> {
@@ -147,6 +121,9 @@ impl<'a> CanonicalParamPath<'a> {
             ["simulation", field] => parse_sim_field(field).map(Self::Simulation),
             ["simulation", size, axis] if normalize_ident(size) == "size" => {
                 parse_size_axis(axis).map(Self::Simulation)
+            }
+            ["electrostatics", field] => {
+                ElectrostaticsField::parse(field).map(Self::Electrostatics)
             }
             ["particles", species, field] => {
                 if !species_names.iter().any(|s| s == species) {
@@ -218,6 +195,7 @@ impl<'a> CanonicalParamPath<'a> {
                 target,
                 param,
             } => SimulationConfig::canonical_indiv_param_path(*target, *kind, param),
+            Self::Electrostatics(field) => format!("electrostatics.{}", field.key()),
         }
     }
 }
@@ -228,6 +206,7 @@ enum ParamTarget<'a> {
     Pairwise { index: usize, param: &'a str },
     ThreeBody { index: usize, param: &'a str },
     Individual { index: usize, param: &'a str },
+    Electrostatics(ElectrostaticsField),
 }
 
 impl SimulationConfig {
@@ -238,16 +217,17 @@ impl SimulationConfig {
             || prev.boundary != next.boundary
             || prev.three_dimensions != next.three_dimensions
             || prev.min_grid_size != next.min_grid_size
+            || prev.neighbor_skin != next.neighbor_skin
             || prev.max_force != next.max_force
             || prev.compensated_drift != next.compensated_drift
             || prev.magnetic_rotation != next.magnetic_rotation
-            || prev.wall_sigma != next.wall_sigma
-            || prev.wall_epsilon != next.wall_epsilon
+            || (prev.wall_sigma, prev.wall_epsilon) != (next.wall_sigma, next.wall_epsilon)
             || (prev.cutoff_r, prev.cutoff_d) != (next.cutoff_r, next.cutoff_d)
             || self.particles != other.particles
             || self.pairwise != other.pairwise
             || self.three_body != other.three_body
             || self.individual != other.individual
+            || self.electrostatics != other.electrostatics
     }
 
     pub fn apply_overrides(&self, overrides: &RuntimeOverrides) -> Self {
@@ -418,6 +398,10 @@ impl SimulationConfig {
                     .position(|rule| rule.kind == kind && rule.target.as_deref() == target)?;
                 Some(ParamTarget::Individual { index, param })
             }
+            CanonicalParamPath::Electrostatics(field) => {
+                self.electrostatics.as_ref()?;
+                Some(ParamTarget::Electrostatics(field))
+            }
         }
     }
 
@@ -445,6 +429,11 @@ impl SimulationConfig {
             ParamTarget::Individual { index, param } => {
                 set_param_case_insensitive(&mut self.individual[index].params, param, value);
             }
+            ParamTarget::Electrostatics(field) => {
+                if let Some(settings) = &mut self.electrostatics {
+                    settings.set_field(field, value);
+                }
+            }
         }
         true
     }
@@ -470,6 +459,7 @@ impl SimulationConfig {
             ParamTarget::Individual { index, param } => {
                 get_param_case_insensitive(&self.individual[index].params, param)
             }
+            ParamTarget::Electrostatics(field) => self.electrostatics.as_ref()?.field(field),
         }
     }
 }

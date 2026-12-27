@@ -1,7 +1,12 @@
 mod barostat;
 mod checkpoint;
+mod ensemble;
+mod exact;
 mod forces;
 mod integrator;
+mod minimize;
+mod neighbor_list;
+mod observe;
 mod ordered_sum;
 mod parallel;
 mod reactions;
@@ -11,17 +16,19 @@ mod spatial_grid;
 use glam::Vec3;
 
 use crate::barostat::updated_live_config;
-use crate::config::{RuntimeOverrides, SimulationConfig};
+use crate::config::{IntegratorMode, RuntimeOverrides, SimulationConfig};
+use crate::dynamics::DynamicsState;
+use crate::fire::{self, FireState};
 use crate::gpu_types::{
-    AuxParticleGpu, GpuStatsOut, PairInteractionGpu, ParticleGpu, ReactionRuleGpu, SpeciesGpu,
-    SwTripletGpu,
+    AuxParticleGpu, PairInteractionGpu, ParticleGpu, ReactionRuleGpu, SpeciesGpu, SwTripletGpu,
 };
 use crate::init::try_init_particles;
 use crate::state::{pack_snapshot_particles, ParticleSnapshot};
-use crate::yaml_compat::{OverrideUpdateError, ValidatedConfig};
+use crate::yaml_compat::{ensure_features_fit, OverrideUpdateError, ValidatedConfig};
 
 use self::barostat::VolumeMoves;
-use self::forces::{CpuPairCache, ForceChunkScratch};
+use self::forces::{CpuPairCache, ExactScratch, FarField, ForceChunkScratch};
+use self::neighbor_list::NeighborList;
 use self::spatial_grid::SpatialGrid;
 
 pub use self::recording::StatsSample;
@@ -37,9 +44,14 @@ pub struct CpuSimulation {
     grid: SpatialGrid,
     force_scratch: Vec<[f32; 4]>,
     chunk_scratch: Vec<ForceChunkScratch>,
+    /// Present while `simulation.neighborSkin` is positive.
+    neighbors: Option<NeighborList>,
+    exact_scratch: Vec<ExactScratch>,
     species_gpu: Vec<SpeciesGpu>,
     pair_table: Vec<PairInteractionGpu>,
     pair_cache: CpuPairCache,
+    /// Present with an `electrostatics` block.
+    far_field: Option<FarField>,
     sw_triplets: Vec<SwTripletGpu>,
     reactions_gpu: Vec<ReactionRuleGpu>,
     reaction_claims: Vec<bool>,
@@ -49,6 +61,7 @@ pub struct CpuSimulation {
     nose_hoover_xi: f32,
     last_virial: f32,
     volume_moves: VolumeMoves,
+    dynamics: DynamicsState,
 }
 
 #[forbid(unsafe_code)]
@@ -102,11 +115,14 @@ impl CpuSimulation {
             aux.len() == particles.len(),
             "one primary auxiliary record is required per particle"
         );
+        ensure_features_fit(config)?;
         if config.simulation.compensated_drift {
             aux.resize(3 * particles.len(), AuxParticleGpu::default());
         }
-        let pair_table = config.try_to_gpu_pair_table()?;
+        let mut pair_table = config.try_to_gpu_pair_table()?;
+        let far_field = FarField::for_config(config, None, &mut pair_table)?;
         let sw_triplets = config.try_to_gpu_sw_triplets()?;
+        let neighbors = NeighborList::for_config(config, &pair_table)?;
         let mut sim = Self {
             base_config: config.clone(),
             effective_config: config.clone(),
@@ -116,9 +132,12 @@ impl CpuSimulation {
             grid: SpatialGrid::new(),
             force_scratch: Vec::new(),
             chunk_scratch: Vec::new(),
+            neighbors,
+            exact_scratch: Vec::new(),
             species_gpu: config.to_gpu_species(),
             pair_cache: CpuPairCache::from_pair_table(&pair_table, config.particles.len()),
             pair_table,
+            far_field,
             sw_triplets,
             reactions_gpu: config.to_gpu_reactions(),
             reaction_claims: Vec::new(),
@@ -128,6 +147,7 @@ impl CpuSimulation {
             nose_hoover_xi: 0.0,
             last_virial: 0.0,
             volume_moves: VolumeMoves::default(),
+            dynamics: DynamicsState::default(),
         };
         sim.initialize_forces();
         Ok(sim)
@@ -186,16 +206,34 @@ impl CpuSimulation {
                 .any(|(prev, next)| {
                     prev.def.radius != next.def.radius || prev.def.mass != next.def.mass
                 });
-        let pair_table = effective
+        let mut pair_table = effective
             .try_to_gpu_pair_table()
             .map_err(|err| OverrideUpdateError::InteractionTable(format!("{err:#}")))?;
+        // A barostat may have moved the box since the wave vectors were chosen. They change only
+        // together with the box or the settings that this override names.
+        let same_box = effective.simulation.size == self.effective_config.simulation.size;
+        let plan = self.far_field.as_ref().and_then(FarField::plan).cloned();
+        let far_field =
+            FarField::for_config(&effective, plan.filter(|_| same_box), &mut pair_table)
+                .map_err(|err| OverrideUpdateError::InteractionTable(format!("{err:#}")))?;
         let sw_triplets = effective
             .try_to_gpu_sw_triplets()
             .map_err(|err| OverrideUpdateError::InteractionTable(format!("{err:#}")))?;
+        if refresh_forces {
+            self.neighbors = NeighborList::for_config(&effective, &pair_table)
+                .map_err(|err| OverrideUpdateError::InteractionTable(format!("{err:#}")))?;
+        }
+        if fire::restarts(&self.effective_config, &effective) {
+            self.dynamics.fire = FireState::default();
+            if self.effective_config.simulation.integrator == IntegratorMode::Fire {
+                self.stop_all_particles();
+            }
+        }
         self.overrides = overrides.clone();
         self.effective_config = effective;
         self.species_gpu = self.effective_config.to_gpu_species();
         self.pair_table = pair_table;
+        self.far_field = far_field;
         self.pair_cache = CpuPairCache::from_pair_table(&self.pair_table, self.species_gpu.len());
         self.sw_triplets = sw_triplets;
         self.reactions_gpu = self.effective_config.to_gpu_reactions();
@@ -239,8 +277,10 @@ impl CpuSimulation {
             }
         };
         let init = try_init_particles(&effective, seed)?;
-        let pairs = effective.try_to_gpu_pair_table()?;
+        let mut pairs = effective.try_to_gpu_pair_table()?;
+        let far_field = FarField::for_config(&effective, None, &mut pairs)?;
         let triplets = effective.try_to_gpu_sw_triplets()?;
+        self.neighbors = NeighborList::for_config(&effective, &pairs)?;
         self.base_config = config.clone();
         self.effective_config = effective;
         self.overrides = overrides;
@@ -253,6 +293,7 @@ impl CpuSimulation {
         }
         self.species_gpu = self.effective_config.to_gpu_species();
         self.pair_table = pairs;
+        self.far_field = far_field;
         self.pair_cache = CpuPairCache::from_pair_table(&self.pair_table, self.species_gpu.len());
         self.sw_triplets = triplets;
         self.reactions_gpu = self.effective_config.to_gpu_reactions();
@@ -261,6 +302,7 @@ impl CpuSimulation {
         self.nose_hoover_xi = 0.0;
         self.last_virial = 0.0;
         self.volume_moves = VolumeMoves::default();
+        self.dynamics = DynamicsState::default();
         if self.effective_config.requires_local_count()
             && !self.effective_config.has_stillinger_weber()
         {
@@ -274,8 +316,7 @@ impl CpuSimulation {
 
     /// Rebuilds the grid and cached forces before integrating from the current positions.
     fn initialize_forces(&mut self) {
-        self.grid
-            .rebuild(&mut self.particles, &mut self.aux, &self.effective_config);
+        self.rebuild_grid();
         if self.particles.is_empty() {
             self.force_scratch.clear();
             self.chunk_scratch.clear();
@@ -316,97 +357,6 @@ impl CpuSimulation {
     fn effective_target_thermostat(&self) -> (f32, f32) {
         self.effective_config
             .resolve_thermostat_targets(self.step, &self.overrides)
-    }
-
-    pub fn stats(&self) -> GpuStatsOut {
-        let mut sum_v2 = 0.0f64;
-        let mut sum_ke = 0.0f64;
-        let mut sum_pe = 0.0f64;
-        for p in &self.particles {
-            let vx = p.vel_inv_mass[0] as f64;
-            let vy = p.vel_inv_mass[1] as f64;
-            let vz = p.vel_inv_mass[2] as f64;
-            let v2 = vx * vx + vy * vy + vz * vz;
-            if v2.is_finite() {
-                let inv_m = f64::from(p.vel_inv_mass[3]);
-                let mass = 1.0 / inv_m;
-                let ke = 0.5 * mass * v2;
-                sum_v2 += v2;
-                if ke.is_finite() {
-                    sum_ke += ke;
-                }
-            }
-            let pe = p.force_pot[3] as f64;
-            if pe.is_finite() {
-                sum_pe += pe;
-            }
-        }
-        GpuStatsOut {
-            sum_v2: sum_v2 as f32,
-            sum_ke: sum_ke as f32,
-            sum_pe: sum_pe as f32,
-            sum_virial: if self.last_virial.is_finite() {
-                self.last_virial
-            } else {
-                0.0
-            },
-        }
-    }
-
-    pub fn snapshot(&self) -> ParticleSnapshot {
-        let cfg = &self.effective_config;
-        let is_3d = cfg.simulation.three_dimensions;
-        let box_size = cfg.simulation.size.as_array(is_3d);
-        let n = self.particles.len();
-        let mut positions = Vec::with_capacity(n);
-        let mut velocities = Vec::with_capacity(n);
-        let mut forces = Vec::with_capacity(n);
-        let mut potential_energies = Vec::with_capacity(n);
-        let mut unwrapped_positions = Vec::with_capacity(n);
-        let mut types = Vec::with_capacity(n);
-        let mut orig_ids = Vec::with_capacity(n);
-        let mut local_counts = Vec::with_capacity(n);
-        let mut cluster_ids = Vec::with_capacity(n);
-        let mut any_cluster = false;
-
-        for (p, a) in self.particles.iter().zip(self.aux.iter()) {
-            positions.push([p.pos_radius[0], p.pos_radius[1], p.pos_radius[2]]);
-            velocities.push([p.vel_inv_mass[0], p.vel_inv_mass[1], p.vel_inv_mass[2]]);
-            forces.push(p.reported_force(&self.species_gpu));
-            potential_energies.push(p.force_pot[3]);
-            unwrapped_positions.push([
-                a.unwrapped_local[0],
-                a.unwrapped_local[1],
-                a.unwrapped_local[2],
-            ]);
-            types.push(p.meta[0]);
-            orig_ids.push(p.meta[1]);
-            local_counts.push(a.unwrapped_local[3]);
-            if p.meta[2] != u32::MAX {
-                any_cluster = true;
-            }
-            cluster_ids.push(p.meta[2]);
-        }
-
-        ParticleSnapshot {
-            positions,
-            velocities,
-            forces,
-            potential_energies,
-            unwrapped_positions,
-            types,
-            orig_ids,
-            local_counts,
-            cluster_ids: if any_cluster { Some(cluster_ids) } else { None },
-            step: self.step,
-            sim_time: self.sim_time,
-            box_size,
-            is_3d,
-            boundary: cfg.simulation.boundary,
-            species_names: cfg.species_names().into(),
-            species_masses: cfg.particles.iter().map(|s| s.def.mass).collect(),
-            species_radii: cfg.particles.iter().map(|s| s.def.radius).collect(),
-        }
     }
 }
 

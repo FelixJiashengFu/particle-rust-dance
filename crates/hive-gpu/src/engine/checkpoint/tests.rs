@@ -88,15 +88,30 @@ fn a_restored_run_keeps_the_energy_and_the_trajectory() {
 /// the engine itself repeats a run.
 #[test]
 fn a_restored_run_repeats_the_uninterrupted_one_bit_for_bit() {
-    for thermostat in [ThermostatMode::None, ThermostatMode::NoseHoover] {
-        let cfg = fluid(|cfg| cfg.simulation.thermostat = thermostat);
+    let modes = [
+        ThermostatMode::None,
+        ThermostatMode::NoseHoover,
+        ThermostatMode::VelocityRescale,
+    ];
+    let mut configurations =
+        modes.map(|thermostat| fluid(|cfg| cfg.simulation.thermostat = thermostat));
+    let s = &mut configurations[2].simulation;
+    (s.remove_drift, s.barostat) = (30, BarostatMode::CellRescale);
+    let search = fluid(|cfg| cfg.simulation.integrator = IntegratorMode::Fire);
+    for cfg in configurations.into_iter().chain([search]) {
         let Some([mut whole, mut continued]) = restored(&cfg, 100) else {
             return;
         };
         whole.step(400);
         continued.step(400);
         let bytes = |sim: &GpuSimulation| sim.engine_state().expect("state").to_bytes();
-        assert!(bytes(&whole) == bytes(&continued), "{thermostat:?}");
+        let s = &cfg.simulation;
+        assert!(
+            bytes(&whole) == bytes(&continued),
+            "{:?} {:?}",
+            s.integrator,
+            s.thermostat
+        );
     }
 }
 

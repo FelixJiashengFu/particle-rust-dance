@@ -287,13 +287,13 @@ impl GpuSimulation {
         }
 
         let has_bond_rules = !self.effective_config.bond_rules.is_empty();
-        let bond_key = BondPassKey::from_packed(
+        let mut bond_key = BondPassKey::from_packed(
             self.visual_cache.data_version,
             self.particle_count,
             has_bond_rules,
             &vis_u,
         );
-        let bonds_dirty = self.visual_cache.bond_key != Some(bond_key);
+        let mut bonds_dirty = self.visual_cache.bond_key != Some(bond_key);
 
         if self.particle_count == 0 {
             if bonds_dirty {
@@ -313,19 +313,21 @@ impl GpuSimulation {
             return;
         }
 
-        let color_key =
+        let mut color_key =
             ColorPassKey::from_packed(self.visual_cache.data_version, self.particle_count, &vis_u);
-        let colors_dirty = self.visual_cache.color_key != Some(color_key);
+        let mut colors_dirty = self.visual_cache.color_key != Some(color_key);
 
         if !colors_dirty && !bonds_dirty {
             return;
         }
 
-        let needs_grid_refresh = self.grid_dirty;
         let needs_local_count = !self.local_count_fresh
             && (visual.color_mode == ColorMode::Neighbors
                 || (visual.scalar_filter_mode != ScalarFilterMode::Off
                     && visual.scalar_filter_metric == ColorMode::Neighbors));
+        // With a neighbor list the cells are out of date after most steps. Colors do not need them.
+        let uses_cells = needs_local_count || (bonds_dirty && bond_key.active);
+        let needs_grid_refresh = self.grid_dirty && (uses_cells || !self.uses_list());
 
         let u = self.build_step_uniforms(self.step_count);
         self.queue
@@ -346,6 +348,12 @@ impl GpuSimulation {
 
         if needs_grid_refresh {
             self.encode_refresh_grid_if_dirty(encoder);
+            if self.uses_list() {
+                // The particles have changed places, and the colors must follow.
+                (colors_dirty, bonds_dirty) = (true, true);
+                color_key.data_version = self.visual_cache.data_version;
+                bond_key.data_version = self.visual_cache.data_version;
+            }
         }
         if needs_local_count {
             self.encode_local_count_pass(encoder);

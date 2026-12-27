@@ -1,11 +1,12 @@
 //! Shared pair-cutoff classification, CPU pair-invariant cache, and `r^2`-only LJ/WCA fast path.
 
 use crate::gpu_types::{
-    PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_GAUSSIAN, PAIR_HARMONIC,
-    PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE, PAIR_WCA,
-    PAIR_YUKAWA,
+    PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_COULOMB, PAIR_GAUSSIAN,
+    PAIR_HARMONIC, PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_STILLINGER_WEBER,
+    PAIR_SUTTON_CHEN, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
 };
 
+use super::coulomb::coulomb_shift;
 use super::{lennard_jones, mie_validated_norm, yukawa_v_shift, R_SAFE_MIN, SIGMA_RATIO_MAX};
 
 /// Canonical `2^(1/6) = 1.122462048309373` WCA cutoff factor shared across CPU and GPU paths.
@@ -46,7 +47,8 @@ impl PairCutoff {
         }
         let switched = flags & entry.meta[3];
         let flags = flags & !switched;
-        if flags & (PAIR_MORSE | PAIR_BUCKINGHAM | PAIR_MIE | PAIR_GAUSSIAN) != 0 {
+        let power_laws = PAIR_MIE | PAIR_SUTTON_CHEN;
+        if flags & (PAIR_MORSE | PAIR_BUCKINGHAM | PAIR_GAUSSIAN | power_laws) != 0 {
             return Self::Unbounded;
         }
 
@@ -89,6 +91,14 @@ impl PairCutoff {
         }
         if flags & PAIR_YUKAWA != 0 {
             let cutoff = entry.yukawa_harm[2];
+            if cutoff > 0.0 && cutoff.is_finite() {
+                max_r = max_r.max(cutoff);
+            } else {
+                return Self::Unbounded;
+            }
+        }
+        if flags & PAIR_COULOMB != 0 {
+            let cutoff = entry.coulomb[2];
             if cutoff > 0.0 && cutoff.is_finite() {
                 max_r = max_r.max(cutoff);
             } else {
@@ -172,7 +182,7 @@ impl PairCutoff {
 
 /// CPU-only precomputed pair-invariant constants derived from a [`PairInteractionGpu`] entry.
 ///
-/// Keeps [`PairInteractionGpu`] at its 240-byte WGSL ABI while allowing CPU force loops to
+/// Keeps [`PairInteractionGpu`] at its 256-byte WGSL ABI while allowing CPU force loops to
 /// skip empty/out-of-range pairs before `sqrt()` and avoid repeating transcendental setup.
 #[derive(Copy, Clone, Debug)]
 pub struct CachedPairInvariants {
@@ -185,6 +195,7 @@ pub struct CachedPairInvariants {
     pub lj_vc: f32,
     pub lj_fc: f32,
     pub yukawa_v_shift: f32,
+    pub coulomb_shift: f32,
     pub mie_n: f32,
     pub mie_m: f32,
     pub mie_c: f32,
@@ -208,6 +219,11 @@ impl CachedPairInvariants {
                 entry.yukawa_harm[1],
                 entry.yukawa_harm[2],
             )
+        } else {
+            0.0
+        };
+        let coulomb_shift = if flags & PAIR_COULOMB != 0 {
+            coulomb_shift(entry.coulomb)
         } else {
             0.0
         };
@@ -243,6 +259,7 @@ impl CachedPairInvariants {
             lj_vc,
             lj_fc,
             yukawa_v_shift,
+            coulomb_shift,
             mie_n,
             mie_m,
             mie_c,

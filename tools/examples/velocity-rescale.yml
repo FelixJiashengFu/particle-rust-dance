@@ -1,0 +1,26 @@
+# Canonical ensemble with one factor for all velocities instead of random kicks.
+# Masses 1 and 5 share the temperature targetVelocity / 3 = 1. With --out-csv or --out-json, `run`
+# also prints how well the energy less the heat is conserved. Halving dT divides that error by about
+# four.
+name: Lennard-Jones mixture with stochastic velocity rescaling
+simulation:
+  count: 1000
+  dT: 0.004
+  size: { width: 11.2, height: 11.2, depth: 11.2 }
+  threeDimensions: true
+  boundary: periodic
+  integrator: velocityVerlet
+  thermostat: velocityRescale
+  thermostatTau: 0.5
+  targetVelocity: 3.0
+  initTemperature: 1.0
+  minGridSize: 2.5
+  initialLattice: true
+particles:
+  A: { color: "4fc3f7", mass: 1.0, radius: 0.5, distribution: 1 }
+  B: { color: "ffb74d", mass: 5.0, radius: 0.5, distribution: 1 }
+interactions:
+  lennardJones:
+    A-A: { sigma: 1.0, epsilon: 1.0, shiftedForceCutoff: 2.5 }
+    A-B: { sigma: 1.0, epsilon: 1.0, shiftedForceCutoff: 2.5 }
+    B-B: { sigma: 1.0, epsilon: 1.0, shiftedForceCutoff: 2.5 }

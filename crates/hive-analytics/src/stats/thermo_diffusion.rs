@@ -43,6 +43,19 @@ pub struct ThermoSummary {
     pub density: Option<SeriesStats>,
 }
 
+impl ThermoSummary {
+    /// Corrects the heat capacity for a thermostat that knows the centre of mass to be at rest.
+    /// The reported temperature is then `share` times that of the thermostat, see
+    /// [`hive_core::dynamics::thermostatted_share`].
+    pub fn with_thermostatted_share(mut self, share: f64, is_3d: bool) -> Self {
+        if let Some(cv) = self.cv_per_particle.as_mut().filter(|_| share < 1.0) {
+            let of_momenta = if is_3d { 1.5 } else { 1.0 };
+            *cv = of_momenta + (*cv - of_momenta) * share * share;
+        }
+        self
+    }
+}
+
 /// Independent energy samples below which their variance says little about the heat capacity.
 const FEWEST_FOR_VARIANCE: f64 = 10.0;
 

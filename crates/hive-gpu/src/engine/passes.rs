@@ -1,5 +1,6 @@
 use hive_core::GpuStatsOut;
 
+use super::electrostatics::Extent;
 use super::GpuSimulation;
 
 impl GpuSimulation {
@@ -44,6 +45,25 @@ impl GpuSimulation {
             cpass.set_pipeline(&self.pipelines.scatter_particles);
             cpass.dispatch_workgroups(part_wg, 1, 1);
         }
+    }
+
+    /// Finds the embedding slope of every atom of `particles_b`, if the model has metals.
+    pub(super) fn encode_metal_density(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        dyn_offset: u32,
+        part_wg: u32,
+    ) {
+        let Some(density) = &self.pipelines.metal_density else {
+            return;
+        };
+        let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("metal_density"),
+            timestamp_writes: None,
+        });
+        cpass.set_pipeline(density);
+        cpass.set_bind_group(0, &self.buffers.bg_local_count, &[dyn_offset]);
+        cpass.dispatch_workgroups(part_wg, 1, 1);
     }
 
     /// Lists the Stillinger-Weber neighbors of `particles_b`, if the potential is in use.
@@ -115,6 +135,9 @@ impl GpuSimulation {
     }
 
     pub(super) fn encode_reduce_stats(&self, encoder: &mut wgpu::CommandEncoder, dyn_offset: u32) {
+        if self.encode_list_totals(encoder, dyn_offset) {
+            return;
+        }
         let wg_256 = self.particle_count.div_ceil(256).max(1);
         let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("reduce_stats"),
@@ -168,9 +191,11 @@ impl GpuSimulation {
             cpass.dispatch_workgroups(part_wg, 1, 1);
         }
 
+        self.encode_metal_density(encoder, 0, part_wg);
         if sw_enabled {
             self.encode_sw_three_body(encoder, 0, part_wg);
         }
+        self.encode_kspace(encoder, 0, Extent::All(part_wg));
 
         {
             let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -200,18 +225,20 @@ impl GpuSimulation {
         self.write_uniforms(&u0);
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        self.encode_spatial_hash(&mut encoder, 0);
-
-        let part_wg = self.particle_count.div_ceil(64).max(1);
         let need_local = self.effective_config.requires_local_count();
-        let a_bytes = self.aux_bytes();
-        self.encode_force_evaluation(
-            &mut encoder,
-            part_wg,
-            need_local,
-            self.effective_config.has_stillinger_weber(),
-            a_bytes,
-        );
+        if !self.encode_list_refresh(&mut encoder, true) {
+            self.encode_spatial_hash(&mut encoder, 0);
+
+            let part_wg = self.particle_count.div_ceil(64).max(1);
+            let a_bytes = self.aux_bytes();
+            self.encode_force_evaluation(
+                &mut encoder,
+                part_wg,
+                need_local,
+                self.effective_config.has_stillinger_weber(),
+                a_bytes,
+            );
+        }
         self.encode_reduce_stats(&mut encoder, 0);
         self.submit_update(encoder);
         self.grid_dirty = false;

@@ -181,7 +181,7 @@ fn test_thermo_history_deduplication_and_backward_reset() {
         pressure: 0.0,
         per_species_msqv: vec![temp],
         per_species_counts: vec![1],
-        volume: None,
+        ..Default::default()
     };
 
     let mut hist = ThermoHistory::new(8);
@@ -600,7 +600,7 @@ fn thermo_history_push_monotonic_ignores_out_of_order_without_clearing() {
         pressure: 0.0,
         per_species_msqv: vec![1.0],
         per_species_counts: vec![1],
-        volume: None,
+        ..Default::default()
     };
 
     let mut hist = ThermoHistory::new(8);

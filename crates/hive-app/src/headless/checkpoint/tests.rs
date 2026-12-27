@@ -140,8 +140,23 @@ fn configurations() -> Vec<(&'static str, String)> {
             fluid("thermostat: none", "thermostat: noseHoover"),
         ),
         (
+            "velocity rescaling",
+            fluid(
+                "thermostat: none",
+                "thermostat: velocityRescale\n  removeDrift: 9\n  barostat: CellRescale",
+            ),
+        ),
+        (
+            "FIRE",
+            fluid("velocityVerlet", "fire\n  forceTolerance: 0.1"),
+        ),
+        (
             "constant pressure",
             fluid("velocityVerlet", "langevin\n  barostat: CellRescale"),
+        ),
+        (
+            "neighbor list",
+            fluid("minGridSize: 2.5", "minGridSize: 2.5\n  neighborSkin: 0.3"),
         ),
         ("reactions", preset("09_catalytic_reaction")),
         ("Stillinger-Weber", preset("06_stillinger_weber_3d")),

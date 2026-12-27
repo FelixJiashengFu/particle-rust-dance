@@ -1,9 +1,11 @@
 mod coordination;
+mod metals;
 mod pair_table;
 mod switching;
 
 use std::collections::BTreeMap;
 
+use crate::fire::FireSettings;
 use crate::gpu_types::{
     ReactionRuleGpu, SimUniformsGpu, SpeciesGpu, SwTripletGpu, INDIV_ELECTRIC, INDIV_GRAVITY,
     INDIV_HARMONIC_TRAP, INDIV_MAGNETIC, INDIV_VORTEX,
@@ -86,6 +88,7 @@ impl SimulationConfig {
                 self.simulation.cutoff_r,
                 self.simulation.cutoff_d,
             ],
+            dynamics: [0.0, 0.0, 0.0, FireSettings::of(self).tolerance],
             ..Default::default()
         }
     }

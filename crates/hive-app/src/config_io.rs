@@ -172,7 +172,8 @@ pub fn apply_param_mutation(
         bail!(
             "Unknown or unsupported parameter path `{path}` in `{context_desc}`. \
              Expected `simulation.<field>`, `simulation.size.<x|y|z>`, \
-             `particles.<species>.<field>`, or `interactions.<force>.<scope>.<param>`."
+             `particles.<species>.<field>`, `electrostatics.<field>`, \
+             or `interactions.<force>.<scope>.<param>`."
         );
     }
     if require_exact && cfg.get_param_by_path(path) != Some(value) {

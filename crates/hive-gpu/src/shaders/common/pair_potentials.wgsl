@@ -3,6 +3,8 @@
 // #include "common/generated_constants.wgsl"
 // #include "common_physics.wgsl"
 // #include "common/tersoff.wgsl"
+// #include "common/sutton_chen.wgsl"
+// #include "common/coulomb.wgsl"
 
 fn eval_lj(r: f32, sigma: f32, epsilon: f32) -> vec2<f32> {
     let r_safe = max(r, R_SAFE_MIN);
@@ -162,16 +164,6 @@ fn eval_sw_two_body(r: f32, sw_two: vec4<f32>, sw_three: vec4<f32>) -> vec2<f32>
     return vec2<f32>(v, f);
 }
 
-// The multiplier S and -dS/dr in the switching interval. Work from
-// the closer endpoint to avoid cancellation at switchOff.
-fn switch_profile(r: f32, on: f32, off: f32) -> vec2<f32> {
-    let width = off - on;
-    let t = clamp(min(r-on, off-r) / width, 0.0, 0.5);
-    let y = t*t*t*(10.0 + t*(6.0*t-15.0));
-    let slope = 30.0*t*t*(1.0-t)*(1.0-t) / width;
-    return vec2<f32>(select(y, 1.0-y, r-on <= off-r), slope);
-}
-
 fn switched(vf: vec2<f32>, enabled: u32, profile: vec2<f32>) -> vec2<f32> {
     if (enabled == 0u) { return vf; }
     return vec2<f32>(vf.x * profile.x, vf.y * profile.x + vf.x * profile.y);
@@ -268,10 +260,22 @@ fn eval_pairwise(pair_idx: u32, terms: u32, r: f32, z_pair: vec2<f32>, response:
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);
     }
 
+    // Absent from every pipeline without electrostatics, so that their rounding stays the same.
+    if ((PAIR_PRECISION & 4u) != 0u && (flags & PAIR_COULOMB) != 0u) {
+        let vf = eval_coulomb(r, pair_table[pair_idx].coulomb);
+        total_v += vf.x;
+        total_f += clamp(vf.y, -max_f_pair, max_f_pair);
+    }
+
     if ((flags & PAIR_COORDINATION) != 0u) {
         let cut = pair_table[pair_idx].bond_params.zw;
         let dw = tersoff_cutoff(r, cut.x, cut.y).y;
         total_f += clamp(-response * dw, -max_f_pair, max_f_pair);
+    }
+    if ((PAIR_PRECISION & 16u) != 0u && (flags & PAIR_SUTTON_CHEN) != 0u) {
+        let vf = eval_metal(pair_idx, r, response, profile);
+        total_v += vf.x;
+        total_f += clamp(vf.y, -max_f_pair, max_f_pair);
     }
     return vec2<f32>(total_v, total_f);
 }

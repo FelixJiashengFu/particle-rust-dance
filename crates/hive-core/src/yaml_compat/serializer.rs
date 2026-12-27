@@ -98,6 +98,10 @@ fn resolve_param_value_mut<'a>(
             let scope_val = kind_map.get_mut(Value::String(scope_key.into()))?;
             find_mapping_value_mut(scope_val.as_mapping_mut()?, param)
         }
+        CanonicalParamPath::Electrostatics(field) => {
+            let block = root.get_mut(Value::String("electrostatics".into()))?;
+            find_mapping_value_mut(block.as_mapping_mut()?, field.key())
+        }
     }
 }
 
@@ -139,21 +143,8 @@ fn build_interactions_mapping(config: &SimulationConfig) -> Result<Mapping> {
     Ok(imap)
 }
 
-/// Serializes a `SimulationConfig` back to clean YAML (used when saving configs or presets).
-pub fn serialize_yaml_config(config: &SimulationConfig) -> Result<String> {
-    let mut root = Mapping::new();
-    if !config.name.is_empty() {
-        root.insert(
-            Value::String("name".into()),
-            Value::String(config.name.clone()),
-        );
-    }
-    if !config.description.is_empty() {
-        root.insert(
-            Value::String("description".into()),
-            Value::String(config.description.clone()),
-        );
-    }
+/// The `simulation` block. Defaults of optional features are left out.
+fn build_simulation_value(config: &SimulationConfig) -> Result<Value> {
     let mut simulation = serde_yaml_ng::to_value(&config.simulation)?;
     if let Some(map) = simulation.as_mapping_mut() {
         // Defaults are omitted at fixed volume, but a live-parameter tag needs its key.
@@ -185,8 +176,50 @@ pub fn serialize_yaml_config(config: &SimulationConfig) -> Result<String> {
                 map.insert(Value::String(key.into()), value);
             }
         }
+        for (key, path, value) in [
+            (
+                "neighbor_skin",
+                "simulation.neighborSkin",
+                serde_yaml_ng::to_value(s.neighbor_skin)?,
+            ),
+            (
+                "thermostat_tau",
+                "simulation.thermostatTau",
+                serde_yaml_ng::to_value(s.thermostat_tau)?,
+            ),
+            (
+                "remove_drift",
+                "simulation.removeDrift",
+                serde_yaml_ng::to_value(s.remove_drift)?,
+            ),
+        ] {
+            if tagged(path) {
+                map.insert(Value::String(key.into()), value);
+            }
+        }
     }
-    root.insert(Value::String("simulation".into()), simulation);
+    Ok(simulation)
+}
+
+/// Serializes a `SimulationConfig` back to clean YAML (used when saving configs or presets).
+pub fn serialize_yaml_config(config: &SimulationConfig) -> Result<String> {
+    let mut root = Mapping::new();
+    if !config.name.is_empty() {
+        root.insert(
+            Value::String("name".into()),
+            Value::String(config.name.clone()),
+        );
+    }
+    if !config.description.is_empty() {
+        root.insert(
+            Value::String("description".into()),
+            Value::String(config.description.clone()),
+        );
+    }
+    root.insert(
+        Value::String("simulation".into()),
+        build_simulation_value(config)?,
+    );
 
     let mut pmap = Mapping::new();
     for sp in &config.particles {
@@ -201,6 +234,12 @@ pub fn serialize_yaml_config(config: &SimulationConfig) -> Result<String> {
         Value::Mapping(build_interactions_mapping(config)?),
     );
 
+    if let Some(settings) = &config.electrostatics {
+        root.insert(
+            Value::String("electrostatics".into()),
+            serde_yaml_ng::to_value(settings)?,
+        );
+    }
     if !config.annealing.is_empty() {
         root.insert(
             Value::String("annealing".into()),

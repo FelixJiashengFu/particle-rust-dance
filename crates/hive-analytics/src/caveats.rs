@@ -357,7 +357,7 @@ mod tests {
                         pressure: value,
                         per_species_msqv: Vec::new(),
                         per_species_counts: Vec::new(),
-                        volume: None,
+                        ..Default::default()
                     }
                 })
                 .collect()

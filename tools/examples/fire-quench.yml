@@ -1,0 +1,19 @@
+# Relaxes a random start to a minimum of the energy with FIRE 2.0. The search stops by itself once
+# the largest force is below forceTolerance, and `run` prints the number of force evaluations.
+name: Lennard-Jones quench with FIRE 2.0
+simulation:
+  count: 256
+  dT: 0.005
+  size: { width: 6.72, height: 6.72, depth: 6.72 }
+  threeDimensions: true
+  boundary: periodic
+  integrator: fire
+  forceTolerance: 0.01
+  thermostat: none
+  minGridSize: 2.5
+  initialCoreScale: 0.75
+particles:
+  Ar: { color: "4fc3f7", mass: 1.0, radius: 0.5 }
+interactions:
+  lennardJones:
+    Ar-Ar: { sigma: 1.0, epsilon: 1.0, shiftedForceCutoff: 2.5 }

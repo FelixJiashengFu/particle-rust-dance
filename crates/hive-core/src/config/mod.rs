@@ -1,7 +1,9 @@
 mod bonds;
 mod cell;
+mod electrostatics;
 mod gpu_pack;
 mod modes;
+mod particle_field;
 mod reflection;
 mod schema;
 mod sim_field;
@@ -10,6 +12,7 @@ pub(crate) mod sw_pack;
 
 pub use bonds::{parse_hex_color, split_pair_name, BondRule, BondStyle, ResolvedBondRule};
 pub use cell::{CellSite, InitialCell};
+pub use electrostatics::{Electrostatics, ElectrostaticsMethod};
 pub use modes::{BarostatMode, IntegratorMode, ThermostatMode};
 pub use reflection::{normalize_ident, LiveParamSpec, RuntimeOverrides, SimSettingsOverrides};
 pub(crate) use reflection::{parse_three_body_scope, CanonicalParamPath, ThreeBodyScopeMatch};

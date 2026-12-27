@@ -28,7 +28,7 @@ use codec::{put_all, Raw};
 pub(super) use identity::{RunIdentity, Sampling};
 
 const MAGIC: &str = "particle-dance-checkpoint";
-const FORMAT: &str = "1";
+const FORMAT: &str = "2";
 /// Time between two checkpoints unless `--checkpoint-every` gives a number of steps.
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(300);
 /// Part of the trajectory that is compared before a checkpoint is continued.

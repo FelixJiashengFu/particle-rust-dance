@@ -15,9 +15,9 @@ fn push(msgs: &mut Vec<ValidationMessage>, level: ValidationLevel, message: impl
 fn thermostat_is_active(cfg: &SimulationConfig) -> bool {
     let s = &cfg.simulation;
     match (s.integrator, s.thermostat) {
-        (IntegratorMode::Minimize, _) => false,
+        (IntegratorMode::Minimize | IntegratorMode::Fire, _) => false,
         (IntegratorMode::Langevin, _) | (_, ThermostatMode::Langevin) => s.langevin_gamma > 0.0,
-        (_, ThermostatMode::NoseHoover) => true,
+        (_, ThermostatMode::NoseHoover | ThermostatMode::VelocityRescale) => true,
         (_, ThermostatMode::Berendsen) => {
             s.target_velocity_strength > 0.0
                 || cfg
@@ -59,18 +59,25 @@ fn check_settings(cfg: &SimulationConfig, msgs: &mut Vec<ValidationMessage>) {
             "`simulation.barostatTau` and `compressibility` must be > 0 and `barostatEvery` >= 1.",
         );
     }
-    if !thermostat_is_active(cfg) {
+    // The check of FIRE has a message of its own.
+    if !thermostat_is_active(cfg) && s.integrator != IntegratorMode::Fire {
         push(
             msgs,
             Error,
-            "`simulation.barostat` needs an active thermostat; use `integrator: Langevin` with `langevinGamma` > 0.",
+            "`simulation.barostat` needs an active thermostat; use `integrator: Langevin` with `langevinGamma` > 0 or `thermostat: velocityRescale`.",
         );
-    } else if s.integrator != IntegratorMode::Langevin && s.thermostat != ThermostatMode::Langevin {
+    } else if !matches!(
+        s.integrator,
+        IntegratorMode::Langevin | IntegratorMode::Fire
+    ) && !matches!(
+        s.thermostat,
+        ThermostatMode::Langevin | ThermostatMode::VelocityRescale
+    ) {
         push(
             msgs,
             Warning,
             format!(
-                "The {} thermostat does not sample the canonical ensemble here, so volume fluctuations are unreliable; use Langevin dynamics.",
+                "The {} thermostat does not sample the canonical ensemble here, so volume fluctuations are unreliable; use Langevin dynamics or `thermostat: velocityRescale`.",
                 s.thermostat.label()
             ),
         );

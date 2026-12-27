@@ -3,7 +3,7 @@
 use anyhow::{ensure, Result};
 use glam::DVec3;
 
-use super::radial;
+use super::{coulomb::Coulomb, radial};
 use crate::gpu_flags::*;
 use crate::{
     sw_triplet_index, BoundaryMode, PairInteractionGpu, ParticleSnapshot, SimulationConfig,
@@ -17,6 +17,7 @@ pub(super) struct Model<'a> {
     pub volume: f64,
     pub pairs: Vec<PairInteractionGpu>,
     pub species: Vec<SpeciesGpu>,
+    pub coulomb: Option<Coulomb>,
     radial_support: Vec<f64>,
     triplets: Vec<SwTripletGpu>,
     coordination: Option<(f64, f64)>,
@@ -115,12 +116,30 @@ impl<'a> Model<'a> {
             "frame geometry differs from the force model"
         );
         let pairs = cfg.try_to_gpu_pair_table()?;
+        let positions: Vec<_> = frame
+            .positions
+            .iter()
+            .map(|&[x, y, z]| {
+                DVec3::new(x.into(), y.into(), if axes == 3 { z.into() } else { 0.0 })
+            })
+            .collect();
+        let coulomb = Coulomb::new(cfg, &frame.types, &positions, edges, axes);
+        let charged = coulomb.as_ref().map_or(0.0, Coulomb::support);
+        let radial_support = |p: &PairInteractionGpu| {
+            let charged = if p.meta[0] & PAIR_COULOMB == 0 {
+                0.0
+            } else {
+                charged
+            };
+            radial::support(p).max(charged)
+        };
         Ok(Self {
             frame,
             order,
             axes,
             volume: edges.x * edges.y * edges.z,
-            radial_support: pairs.iter().map(radial::support).collect(),
+            radial_support: pairs.iter().map(radial_support).collect(),
+            coulomb,
             pairs,
             species,
             triplets: cfg.try_to_gpu_sw_triplets()?,
@@ -210,6 +229,9 @@ impl<'a> Model<'a> {
             if flags & PAIR_STILLINGER_WEBER != 0 {
                 range = range.max(f64::from(pair.sw_two[1]) * f64::from(pair.sw_two[2]));
             }
+            if flags & PAIR_SUTTON_CHEN != 0 {
+                range = range.max(f64::from(pair.sw_angle[3]));
+            }
             // Still visit every other particle. Only omit a bond if it cannot
             // contribute at *any* probe position. Displacement changes its
             // length by at most h and a strain component by at most strain*r.
@@ -274,6 +296,7 @@ impl Site<'_> {
                 .sum()
         });
         let mut energy = 0.0;
+        let mut density = 0.0;
         let mut arms = Vec::new();
         for bond in &self.bonds {
             let d = vector(bond);
@@ -281,9 +304,15 @@ impl Site<'_> {
             let p = bond.pair;
             if radial_weight != 0.0 {
                 energy += radial_weight * radial::energy(p, r);
+                if let Some(coulomb) = &model.coulomb {
+                    energy += radial_weight * coulomb.pair(self.index, bond.other, r);
+                }
             }
             if p.meta[0] & PAIR_TERSOFF_SIMPLE != 0 {
                 energy += radial::directed_bond(p, r, z);
+            }
+            if p.meta[0] & PAIR_SUTTON_CHEN != 0 {
+                density += radial::metal_density(p, r);
             }
             if p.meta[0] & PAIR_STILLINGER_WEBER != 0 {
                 let [_, sigma, a, _] = p.sw_two.map(f64::from);
@@ -297,6 +326,10 @@ impl Site<'_> {
             }
         }
         let apex = model.frame.types[self.index] as usize;
+        let like = &model.pairs[apex * (model.species.len() + 1)];
+        if like.meta[0] & PAIR_SUTTON_CHEN != 0 {
+            energy -= f64::from(like.tersoff_b[0]) * density.sqrt();
+        }
         for (i, a) in arms.iter().enumerate() {
             for b in &arms[..i] {
                 let key = sw_triplet_index(apex, a.kind, b.kind, model.species.len());

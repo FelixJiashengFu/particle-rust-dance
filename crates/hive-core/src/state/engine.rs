@@ -5,6 +5,7 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::barostat::BarostatCounts;
 use crate::config::BoxSize;
+use crate::dynamics::DynamicsState;
 use crate::gpu_types::{AuxParticleGpu, GpuStatsOut, ParticleGpu};
 
 /// Everything besides the configuration and the seed that the next step depends on.
@@ -22,6 +23,8 @@ pub struct EngineState {
     /// Reductions of the last force evaluation. The virial exists nowhere else.
     pub stats: GpuStatsOut,
     pub volume_moves: BarostatCounts,
+    /// Exchanged energy and the state of a minimization. All zeros in other runs.
+    pub dynamics: DynamicsState,
     pub particles: Vec<ParticleGpu>,
     /// N primary records followed, only in compensated mode, by two residuals per particle.
     pub aux: Vec<AuxParticleGpu>,
@@ -45,6 +48,10 @@ const AUX_BYTES: usize = std::mem::size_of::<AuxParticleGpu>();
 // Counts are bounded by u32. An explicit layout bit prevents a truncated
 // compensated checkpoint from being accepted as a legacy state.
 const RESIDUALS: u64 = 1 << 63;
+// Set when a `DynamicsState` follows the header. Runs that do not need one keep the layout and
+// the bytes of earlier versions.
+const DYNAMICS: u64 = 1 << 62;
+const DYNAMICS_BYTES: usize = std::mem::size_of::<DynamicsState>();
 
 fn read_all<T: Pod>(bytes: &[u8]) -> Vec<T> {
     bytes
@@ -64,15 +71,14 @@ impl EngineState {
     /// Appends [`Self::to_bytes`] to `out` without another copy of the particles.
     pub fn append_to(&self, out: &mut Vec<u8>) {
         let moves = self.volume_moves;
+        let flag = |set: bool, bit: u64| if set { bit } else { 0 };
+        let dynamics = Some(self.dynamics).filter(|state| *state != DynamicsState::default());
         let header = Header {
             step: self.step,
             sim_time: self.sim_time,
             particles: self.particles.len() as u64
-                | if self.aux.len() > self.particles.len() {
-                    RESIDUALS
-                } else {
-                    0
-                },
+                | flag(self.aux.len() > self.particles.len(), RESIDUALS)
+                | flag(dynamics.is_some(), DYNAMICS),
             volume_moves: [moves.attempted, moves.accepted, moves.too_small],
             box_size: [
                 self.box_size.width,
@@ -84,8 +90,11 @@ impl EngineState {
         };
         let particles = bytemuck::cast_slice(&self.particles);
         let aux = bytemuck::cast_slice(&self.aux);
-        out.reserve_exact(HEADER_BYTES + particles.len() + aux.len());
+        out.reserve_exact(HEADER_BYTES + DYNAMICS_BYTES + particles.len() + aux.len());
         out.extend_from_slice(bytemuck::bytes_of(&header));
+        if let Some(dynamics) = &dynamics {
+            out.extend_from_slice(bytemuck::bytes_of(dynamics));
+        }
         out.extend_from_slice(particles);
         out.extend_from_slice(aux);
     }
@@ -95,7 +104,15 @@ impl EngineState {
             .split_at_checked(HEADER_BYTES)
             .context("the engine state is too short")?;
         let header: Header = bytemuck::pod_read_unaligned(header);
-        let count = usize::try_from(header.particles & !RESIDUALS)?;
+        let (dynamics, rest) = if header.particles & DYNAMICS == 0 {
+            (DynamicsState::default(), rest)
+        } else {
+            let (state, rest) = rest
+                .split_at_checked(DYNAMICS_BYTES)
+                .context("the engine state is too short")?;
+            (bytemuck::pod_read_unaligned(state), rest)
+        };
+        let count = usize::try_from(header.particles & !(RESIDUALS | DYNAMICS))?;
         let records = AuxParticleGpu::records_per_particle(header.particles & RESIDUALS != 0);
         ensure!(
             count.checked_mul(PARTICLE_BYTES + AUX_BYTES * records) == Some(rest.len()),
@@ -119,6 +136,7 @@ impl EngineState {
                 accepted,
                 too_small,
             },
+            dynamics,
             particles: read_all(particles),
             aux: read_all(aux),
         })

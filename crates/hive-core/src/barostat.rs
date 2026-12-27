@@ -11,7 +11,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{BoxSize, RuntimeOverrides, SimulationConfig};
+use crate::config::{BoxSize, RuntimeOverrides, SimulationConfig, ThermostatMode};
+use crate::dynamics::conserves_momentum;
 use crate::gpu_types::PairInteractionGpu;
 use crate::potentials::{pcg_hash, step_rng_key, PairCutoff};
 
@@ -52,6 +53,9 @@ pub struct Barostat {
     /// Simulated time between two moves.
     pub interval: f64,
     pub dimensions: f64,
+    /// Whether the total momentum stays zero. Only `N − 1` momenta then fluctuate, and their
+    /// measure no longer cancels the `V^N` of the positions.
+    pub fixed_centre: bool,
 }
 
 /// A proposed length scaling, waiting for the energy of the rescaled configuration.
@@ -63,6 +67,13 @@ pub struct VolumeMove {
     drift: f64,
     /// Factor for every length; velocities take its inverse.
     pub scale: f64,
+}
+
+impl VolumeMove {
+    /// Energy that the particles gain by the move to `after`.
+    pub fn energy_change(&self, after: &BoxState) -> f64 {
+        after.energy() - self.before.energy()
+    }
 }
 
 impl Barostat {
@@ -79,6 +90,10 @@ impl Barostat {
             every,
             interval: f64::from(s.dt) * f64::from(every),
             dimensions: if s.three_dimensions { 3.0 } else { 2.0 },
+            // The older global thermostats do not sample a canonical distribution anyway and
+            // keep the moves of earlier versions.
+            fixed_centre: s.thermostat == ThermostatMode::VelocityRescale
+                && conserves_momentum(config),
         })
     }
 
@@ -123,8 +138,12 @@ impl Barostat {
             after.energy() - before.energy() + self.pressure * (after.volume - before.volume);
         let forward = new - old - proposal.drift;
         let backward = old - new - self.drift(after, proposal.kt);
-        let log_ratio = (new / old).ln() - enthalpy / proposal.kt
+        let mut log_ratio = (new / old).ln() - enthalpy / proposal.kt
             + (forward * forward - backward * backward) / (2.0 * proposal.sigma * proposal.sigma);
+        if self.fixed_centre {
+            // The factor `V` that the missing momentum leaves over, with `V = λ²`.
+            log_ratio += 2.0 * (new / old).ln();
+        }
         !log_ratio.is_nan() && uniform.ln() < log_ratio
     }
 }

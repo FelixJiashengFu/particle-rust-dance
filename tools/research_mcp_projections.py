@@ -388,6 +388,28 @@ def _project_velocity_histogram(raw: Any) -> dict[str, Any] | None:
     return out
 
 
+def _project_minimization(raw: Any) -> dict[str, Any]:
+    """How ``integrator: fire`` ended."""
+    _require(isinstance(raw, dict))
+    _require(type(raw["converged"]) is bool and type(raw["stuck"]) is bool)
+    return {
+        "converged": raw["converged"],
+        "stuck": raw["stuck"],
+        "max_force": _req_num(raw["max_force"]),
+        "force_tolerance": _opt_num(raw.get("force_tolerance")),
+        "force_evaluations": _nonneg_int(raw["force_evaluations"]),
+    }
+
+
+def project_conserved_energy(raw: Any) -> dict[str, Any]:
+    """Drift of the energy less the heat of a velocity-rescaling thermostat."""
+    _require(isinstance(raw, dict))
+    numbers = ("initial", "latest", "exchanged", "largest_change_per_particle", "degrees_of_freedom")
+    out: dict[str, Any] = {key: _req_num(raw[key]) for key in numbers}
+    out["largest_change_step"] = _nonneg_int(raw["largest_change_step"])
+    return out
+
+
 _TOP_LEVEL_PROJECTORS: tuple[tuple[str, Callable[[Any], Any]], ...] = (
     ("order_parameters", project_order_parameters),
     ("order_history", project_order_history),
@@ -399,6 +421,7 @@ _TOP_LEVEL_PROJECTORS: tuple[tuple[str, Callable[[Any], Any]], ...] = (
     ("msd", _project_msd),
     ("rdf", _project_rdf),
     ("velocity_histogram", _project_velocity_histogram),
+    ("minimization", _project_minimization),
 )
 
 

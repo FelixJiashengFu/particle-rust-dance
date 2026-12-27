@@ -1,8 +1,8 @@
 use crate::cli::BackendChoice;
 use anyhow::Result;
 use hive_core::{
-    BarostatCounts, CpuSimulation, EngineState, GpuStatsOut, ParticleSnapshot, PressureTensor,
-    RuntimeOverrides, SimulationConfig, StatsSample,
+    BarostatCounts, CpuSimulation, EngineState, GpuStatsOut, Minimization, ParticleSnapshot,
+    PressureTensor, RuntimeOverrides, SimulationConfig, StatsSample,
 };
 use hive_gpu::GpuSimulation;
 
@@ -194,6 +194,26 @@ impl<'a> SimBackend<'a> {
         }
     }
 
+    /// Energy that the particles have received from the thermostat and other sources since the
+    /// start, for runs that book it. Waits for a GPU.
+    pub(super) fn exchanged_energy(&self) -> Result<Option<f64>> {
+        let exchange = match self {
+            Self::Gpu(s) => s.energy_exchange()?,
+            Self::GpuBorrowed(s) => s.energy_exchange()?,
+            Self::Cpu(s) => s.energy_exchange(),
+        };
+        Ok(exchange.map(|exchange| exchange.total()))
+    }
+
+    /// How an energy minimization with `integrator: fire` has ended.
+    pub(super) fn minimization(&self) -> Result<Option<Minimization>> {
+        match self {
+            Self::Gpu(s) => s.minimization(),
+            Self::GpuBorrowed(s) => s.minimization(),
+            Self::Cpu(s) => Ok(s.minimization()),
+        }
+    }
+
     /// Returns when all steps are done. A GPU otherwise works on while the program goes ahead.
     pub(super) fn wait(&self) -> Result<()> {
         if !matches!(self, Self::Cpu(_)) {
@@ -215,6 +235,20 @@ impl<'a> SimBackend<'a> {
             Self::Gpu(s) => s.restore_engine_state(state),
             Self::GpuBorrowed(s) => s.restore_engine_state(state),
             Self::Cpu(s) => s.restore_engine_state(state),
+        }
+    }
+
+    /// Builds of the neighbor list so far, and the most neighbors that a particle had where the
+    /// engine counts them. `None` without a list.
+    pub(super) fn neighbor_list(&self) -> Result<Option<(u64, Option<u32>)>> {
+        let on_gpu = |gpu: &GpuSimulation| -> Result<_> {
+            let info = gpu.neighbor_list()?;
+            Ok(info.map(|info| (info.builds, Some(info.longest_row))))
+        };
+        match self {
+            Self::Gpu(s) => on_gpu(s),
+            Self::GpuBorrowed(s) => on_gpu(s),
+            Self::Cpu(s) => Ok(s.neighbor_list_builds().map(|builds| (builds, None))),
         }
     }
 

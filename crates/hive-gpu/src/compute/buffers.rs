@@ -1,6 +1,7 @@
 mod alloc;
 mod transitions;
 
+use crate::compute::descriptors::SIM_UNIFORM_SIZE;
 use crate::compute::sw_buffers::SwBuffers;
 use crate::prefix_sum::PrefixSumDispatch;
 
@@ -69,6 +70,17 @@ pub struct GpuBuffers {
     pub bg_pick: wgpu::BindGroup,
     pub sw: Option<SwBuffers>,
     pub prefix_sum_dispatch: PrefixSumDispatch,
+}
+
+impl GpuBuffers {
+    /// The uniforms of one step out of the ring, chosen by a dynamic offset.
+    pub(crate) fn step_uniforms(&self) -> wgpu::BindingResource<'_> {
+        wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+            buffer: &self.uniform_ring,
+            offset: 0,
+            size: SIM_UNIFORM_SIZE.and_then(std::num::NonZeroU64::new),
+        })
+    }
 }
 
 /// Makes an error of wgpu during `allocate`, above all missing memory, an `Err`. The caller can

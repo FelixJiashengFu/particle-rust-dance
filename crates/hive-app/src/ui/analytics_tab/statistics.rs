@@ -1,5 +1,6 @@
 use egui::{RichText, Slider, Ui};
 use hive_analytics::{Ensemble, SeriesStats, ThermoSummary};
+use hive_core::dynamics::thermostatted_share;
 
 use crate::app_state::{AnalyticsSimState, AnalyticsUiState, SimConfigState, UiChromeState};
 use crate::ui::glass;
@@ -55,6 +56,8 @@ pub(super) fn statistics_card(
         );
         return;
     };
+    let share = thermostatted_share(sim.effective_config(), n_particles);
+    let sum = &sum.clone().with_thermostatted_share(share, is_3d);
     card_frame(false).show(ui, |ui| {
         ui.set_width(ui.available_width());
         statistics_grid(ui, lang, sum);

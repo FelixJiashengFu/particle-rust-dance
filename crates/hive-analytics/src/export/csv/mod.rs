@@ -10,7 +10,7 @@ use anyhow::{bail, Context, Result};
 
 use crate::msd::MsdPoint;
 use crate::rdf::RdfResult;
-use crate::thermo::ThermoHistory;
+use crate::thermo::{ThermoHistory, ThermoPoint};
 
 use super::{ensure_finite_f32, ensure_finite_f64, ensure_parent_dir};
 
@@ -106,11 +106,21 @@ pub(super) fn write_csv_file(
     Ok(())
 }
 
+/// Name and value of a quantity that not every run has.
+type OptionalColumn = (&'static str, fn(&ThermoPoint) -> Option<f64>);
+
+/// Columns after all others, each only for runs that record it.
+const OPTIONAL_COLUMNS: [OptionalColumn; 2] = [
+    ("volume", |point| point.volume),
+    ("conserved_energy", |point| point.conserved_energy),
+];
+
 /// Writes thermodynamic history CSV with an optional `#` comment header (provenance).
 ///
 /// Per-species `<v^2>` columns use sanitized configured species names (`<name>_msqv`),
-/// falling back to `species_{s}_msqv` when a name is missing or empty. A final `volume` column
-/// appears for runs at constant pressure.
+/// falling back to `species_{s}_msqv` when a name is missing or empty. A `volume` column
+/// follows for runs at constant pressure, and `conserved_energy` for runs whose thermostat books
+/// the energy that it adds.
 pub fn write_thermo_csv_with_header(
     path: &Path,
     history: &ThermoHistory,
@@ -178,9 +188,12 @@ pub fn write_thermo_csv_with_header(
         for name in &sanitized_names {
             write!(w, ",{name}_count")?;
         }
-        let with_volume = history.points().iter().any(|p| p.volume.is_some());
-        if with_volume {
-            write!(w, ",volume")?;
+        let recorded = OPTIONAL_COLUMNS.map(|(name, value)| {
+            let used = history.points().iter().any(|p| value(p).is_some());
+            used.then_some((name, value))
+        });
+        for (name, _) in recorded.iter().flatten() {
+            write!(w, ",{name}")?;
         }
         writeln!(w)?;
 
@@ -206,9 +219,9 @@ pub fn write_thermo_csv_with_header(
                 write!(w, ",{c}")?;
             }
             // A run that switched to a fixed box in between leaves the field empty there.
-            if with_volume {
-                let volume = pt.volume.map(|v| format!("{v:.6}")).unwrap_or_default();
-                write!(w, ",{volume}")?;
+            for (_, value) in recorded.iter().flatten() {
+                let text = value(pt).map(|v| format!("{v:.6}")).unwrap_or_default();
+                write!(w, ",{text}")?;
             }
             writeln!(w)?;
         }

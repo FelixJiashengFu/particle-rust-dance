@@ -24,6 +24,25 @@ struct Measurement {
     ms_per_step: f64,
     million_particle_steps_per_second: f64,
     final_state_sha256: Option<String>,
+    /// Present for a neighbor list that is kept over several steps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    neighbor_list: Option<ListUse>,
+}
+
+#[derive(Serialize)]
+struct ListUse {
+    /// In the timed steps of the last repeat.
+    builds: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    longest_row: Option<u32>,
+}
+
+/// What happened to the list since it had been built `before` times.
+fn list_use(sim: &SimBackend<'_>, before: u64) -> Result<Option<ListUse>> {
+    Ok(sim.neighbor_list()?.map(|(builds, longest_row)| ListUse {
+        builds: builds.saturating_sub(before),
+        longest_row,
+    }))
 }
 
 fn measure(cfg: &SimulationConfig, args: &BenchArgs, warmup: u32) -> Result<Measurement> {
@@ -41,12 +60,14 @@ fn measure(cfg: &SimulationConfig, args: &BenchArgs, warmup: u32) -> Result<Meas
     let start = (args.repeats > 1).then(|| sim.engine_state()).transpose()?;
     let mut elapsed_ms = Vec::new();
     let mut digest = None;
+    let mut neighbor_list = None;
     for trial in 1..=args.repeats {
         if let Some(state) = &start {
             sim.restore_engine_state(state)?;
             sim.wait()?;
         }
         let before = sim.step_count();
+        let builds = sim.neighbor_list()?.map_or(0, |(builds, _)| builds);
         let t0 = Instant::now();
         step_chunked(args.steps, |c| sim.step(c));
         sim.wait()?;
@@ -60,6 +81,7 @@ fn measure(cfg: &SimulationConfig, args: &BenchArgs, warmup: u32) -> Result<Meas
             "increase --steps to resolve the elapsed time"
         );
         elapsed_ms.push(elapsed);
+        neighbor_list = list_use(&sim, builds)?;
         if start.is_some() || args.out_json.is_some() {
             let hash = sha256_hex(&sim.engine_state()?.to_bytes());
             ensure!(
@@ -85,6 +107,7 @@ fn measure(cfg: &SimulationConfig, args: &BenchArgs, warmup: u32) -> Result<Meas
         ms_per_step,
         million_particle_steps_per_second: count as f64 / (ms_per_step * 1000.0),
         final_state_sha256: digest,
+        neighbor_list,
     })
 }
 
@@ -159,6 +182,16 @@ pub fn cmd_bench(args: BenchArgs) -> Result<()> {
                 row.min_ms,
                 row.max_ms,
                 row.final_state_sha256.as_deref().unwrap_or_default()
+            );
+        }
+        if let Some(list) = &row.neighbor_list {
+            let longest = list
+                .longest_row
+                .map(|n| format!(", at most {n} neighbors listed per particle"))
+                .unwrap_or_default();
+            println!(
+                "  neighbor list built {} times in {} steps{longest}",
+                list.builds, args.steps
             );
         }
         rows.push(row);

@@ -15,7 +15,7 @@ pub mod shaders;
 pub mod types;
 
 pub use camera::{Camera3D, CameraPreset, Ray};
-pub use engine::GpuSimulation;
+pub use engine::{GpuSimulation, NeighborListInfo};
 pub use frame_readback::{CompletedFrame, FrameReadbackRing};
 pub use glass::{
     GlassCompositor, GlassFrame, GlassMaterial, GlassPress, GlassShape, MAX_GLASS_SHAPES,

@@ -53,7 +53,7 @@ fn steady(
             pressure: 0.0,
             per_species_msqv: Vec::new(),
             per_species_counts: Vec::new(),
-            volume: None,
+            ..Default::default()
         });
     }
     history.record_health(&last, config);
@@ -201,6 +201,15 @@ fn every_thermostat_is_judged_by_what_it_controls() {
         assert!(!judge(&config, 1.0, 5.0));
         assert!(judge(&config, 1.2, 3.0));
     }
+    // This one leaves out the centre of mass, which a small system notices in the temperature
+    // over all dN degrees of freedom.
+    let mut canonical = config(VelocityVerlet, ThermostatMode::VelocityRescale);
+    assert!(!judge(&canonical, 1.0, 5.0) && judge(&canonical, 1.2, 3.0));
+    canonical.simulation.thermostat_tau = 0.05;
+    canonical.simulation.boundary = BoundaryMode::Periodic;
+    let small = |temperature| steady(&canonical, 20, 5000.0, 401, temperature, 3.0);
+    assert!(!off_target(&small(0.95), &canonical));
+    assert!(off_target(&small(1.0), &canonical));
     // Nothing to compare with: constant energy, no friction, no target.
     assert!(!judge(
         &config(VelocityVerlet, ThermostatMode::None),

@@ -27,6 +27,10 @@ impl Recorder for StressRecorder<'_> {
         false
     }
 
+    fn needs_grid(&self) -> bool {
+        true
+    }
+
     fn encode(
         &self,
         sim: &GpuSimulation,
@@ -57,7 +61,12 @@ impl GpuSimulation {
         let pipelines = self.stress_pipelines.get_or_insert_with(|| {
             StressPipelines::new(&self.device, self.pipelines.pair_precision)
         });
-        StressPasses::new(&self.device, pipelines, &self.buffers, self.particle_count)
+        let mut passes =
+            StressPasses::new(&self.device, pipelines, &self.buffers, self.particle_count);
+        if let Some(pass) = self.kspace_stress_pass(passes.series()) {
+            passes.push(pass);
+        }
+        passes
     }
 
     fn read_stress(
@@ -100,8 +109,10 @@ impl GpuSimulation {
         if self.effective_config.requires_local_count() && !self.local_count_fresh {
             self.encode_local_count_pass(&mut encoder);
         }
+        self.encode_missing_slopes(&mut encoder);
         let part_wg = self.particle_count.div_ceil(64).max(1);
         self.encode_sw_bonds(&mut encoder, 0, part_wg);
+        self.encode_structure_factors(&mut encoder);
         passes.encode(&mut encoder, 0, self.particle_count);
         self.health
             .encode_steps(&mut encoder, &self.buffers.particles_a, 1);

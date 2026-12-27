@@ -1,4 +1,4 @@
-use hive_core::barostat::updated_live_config;
+use hive_core::barostat::{interaction_range, updated_live_config};
 use hive_core::{
     pack_snapshot_particles, try_init_particles, BarostatCounts, OverrideUpdateError,
     PairInteractionGpu, ParticleSnapshot, ReactionRuleGpu, RuntimeOverrides, SimulationConfig,
@@ -8,6 +8,7 @@ use hive_core::{
 use crate::compute::PreparedBufferTransition;
 use crate::types::BrushState;
 
+use super::dynamics::searches;
 use super::GpuSimulation;
 
 struct PreparedOverrideTables {
@@ -74,16 +75,28 @@ impl GpuSimulation {
         sw_triplets: &[SwTripletGpu],
         reactions: &[ReactionRuleGpu],
     ) {
+        let charged = self.prepare_electrostatics(species, pair_table);
+        let (species, pair_table) = match &charged {
+            Some((species, pair_table)) => (species.as_slice(), pair_table.as_slice()),
+            None => (species, pair_table),
+        };
         if !species.is_empty() {
             self.queue
                 .write_buffer(&self.buffers.species, 0, bytemuck::cast_slice(species));
         }
         let precision = crate::compute::PairPrecision {
             images: self.effective_config.simulation.compensated_drift,
-            coordination: self.effective_config.has_conservative_tersoff(),
+            coordination: self.effective_config.has_conservative_tersoff()
+                || self.effective_config.has_sutton_chen(),
+            charges: charged.is_some(),
+            reciprocal: self.ewald_plan().is_some(),
+            metals: self.effective_config.has_sutton_chen(),
         };
         if self.pipelines.set_image_mode(&self.device, precision) {
             self.stress_pipelines = None;
+        }
+        if let (Some(list), Some(pipelines)) = (&self.list, &mut self.list_pipelines) {
+            pipelines.select(&self.device, pair_table, precision, list.fine_scalars());
         }
         self.pipelines
             .force_variants
@@ -95,6 +108,7 @@ impl GpuSimulation {
                 bytemuck::cast_slice(pair_table),
             );
         }
+        self.volume_moves.range = Some(interaction_range(pair_table));
         if let Some(sw) = self.buffers.sw.as_ref() {
             if !sw_triplets.is_empty() {
                 self.queue
@@ -140,18 +154,43 @@ impl GpuSimulation {
                 OverrideUpdateError::GpuLimitExceeded(format!("{err:#}"))
             })?;
 
+        let transition = PreparedBufferTransition::Reuse {
+            prefix_sum,
+            sw: sw_transition,
+        };
+        let list = refresh_forces
+            .then(|| {
+                self.prepare_list(
+                    &prepared.effective,
+                    &prepared.pair_table,
+                    self.particle_count as usize,
+                    &transition,
+                )
+            })
+            .transpose()
+            .map_err(|err| {
+                log::warn!("Rejected RuntimeOverrides without a neighbor list: {err:#}");
+                OverrideUpdateError::GpuLimitExceeded(format!("{err:#}"))
+            })?;
+
         let species = self.pack_override_species(&prepared.effective);
         let reactions = prepared.effective.to_gpu_reactions();
 
         // All fallible checks and allocations succeeded; commit atomically.
-        if self.commit_buffer_transition(PreparedBufferTransition::Reuse {
-            prefix_sum,
-            sw: sw_transition,
-        }) {
+        if self.commit_buffer_transition(transition) {
             self.grid_dirty = true;
+        }
+        if hive_core::fire::restarts(&self.effective_config, &prepared.effective) {
+            self.restart_search();
+            if searches(&self.effective_config) {
+                self.stop_all_particles();
+            }
         }
         self.overrides = overrides.clone();
         self.effective_config = prepared.effective;
+        if let Some(list) = list {
+            self.install_list(list);
+        }
 
         self.upload_config_tables(
             &species,
@@ -237,7 +276,10 @@ impl GpuSimulation {
             effective_config.has_stillinger_weber(),
             effective_config.simulation.compensated_drift,
         )?;
+        let count = init.particles.len();
+        let list = self.prepare_list(&effective_config, &pair_data, count, &transition)?;
         self.commit_buffer_transition(transition);
+        self.install_list(list);
 
         self.invalidate_readback_rings();
         self.sim_epoch = self.sim_epoch.wrapping_add(1);
@@ -325,7 +367,10 @@ impl GpuSimulation {
             effective_config.has_stillinger_weber(),
             effective_config.simulation.compensated_drift,
         )?;
+        let list =
+            self.prepare_list(&effective_config, &pair_data, particles.len(), &transition)?;
         self.commit_buffer_transition(transition);
+        self.install_list(list);
 
         self.invalidate_readback_rings();
         self.sim_epoch = self.sim_epoch.wrapping_add(1);

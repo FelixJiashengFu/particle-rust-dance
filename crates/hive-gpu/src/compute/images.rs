@@ -1,5 +1,5 @@
 //! Keep the same bind group layouts on reload, specializing only the
-//! pipelines which calculate periodic displacements.
+//! pipelines which calculate periodic displacements or electrostatics.
 use super::*;
 use crate::shaders;
 
@@ -7,11 +7,27 @@ use crate::shaders;
 pub(crate) struct PairPrecision {
     pub images: bool,
     pub coordination: bool,
+    /// Charged pairs interact.
+    pub charges: bool,
+    /// The force pass continues from the reciprocal part of an Ewald sum.
+    pub reciprocal: bool,
+    /// Compiles the Sutton-Chen potential into the pair shaders.
+    pub metals: bool,
 }
 
 impl PairPrecision {
     pub(crate) fn constant(self) -> (&'static str, f64) {
-        let bits = u32::from(self.images) | (u32::from(self.coordination) << 1);
+        let flags = [
+            self.images,
+            self.coordination,
+            self.charges,
+            self.reciprocal,
+            self.metals,
+        ];
+        let bits = flags
+            .iter()
+            .rev()
+            .fold(0, |bits, &on| bits << 1 | u32::from(on));
         ("PAIR_PRECISION", f64::from(bits))
     }
 }
@@ -73,13 +89,24 @@ impl ComputePipelines {
             &forces,
             enabled,
         );
+        let neighbors = module(&LOCAL_COUNT_STAGE, shaders::LOCAL_COUNT);
         self.local_count = LOCAL_COUNT_STAGE.image_pipeline(
             device,
             "compute_local_count",
             &self.bgl_local_count,
-            &module(&LOCAL_COUNT_STAGE, shaders::LOCAL_COUNT),
+            &neighbors,
             enabled,
         );
+        // Other models never pay for this pipeline.
+        self.metal_density = enabled.metals.then(|| {
+            LOCAL_COUNT_STAGE.image_pipeline(
+                device,
+                "compute_metal_density",
+                &self.bgl_local_count,
+                &neighbors,
+                enabled,
+            )
+        });
         self.sw_build_neighbors = SW_BUILD_STAGE.image_pipeline(
             device,
             "sw_build_neighbors",

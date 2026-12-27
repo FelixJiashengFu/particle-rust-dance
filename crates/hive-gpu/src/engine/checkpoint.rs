@@ -1,7 +1,7 @@
 //! Reads and restores the complete state of the engine.
 
 use anyhow::Context;
-use hive_core::{EngineState, GpuStatsOut, ParticleGpu};
+use hive_core::{AuxParticleGpu, EngineState, GpuStatsOut, ParticleGpu};
 
 use crate::types::ThermoStateGpu;
 
@@ -20,6 +20,9 @@ impl GpuSimulation {
                 "checkpoint_particles",
             )?;
             aux = self.read_buffer(&self.buffers.aux_a, self.aux_bytes(), "checkpoint_aux")?;
+            if self.uses_list() {
+                order_by_id(&mut particles, &mut aux);
+            }
         }
         let thermostat: Vec<ThermoStateGpu> = self.read_buffer(
             &self.buffers.thermo_state,
@@ -35,6 +38,7 @@ impl GpuSimulation {
                 .map_or(0.0, |thermostat| thermostat.state[0]),
             stats: self.readback_stats()?,
             volume_moves: self.volume_moves.counts,
+            dynamics: self.dynamics_state()?,
             particles,
             aux,
         })
@@ -52,6 +56,7 @@ impl GpuSimulation {
         self.step_count = state.step;
         self.sim_time = state.sim_time;
         self.volume_moves.counts = state.volume_moves;
+        self.restore_dynamics(&state.dynamics);
 
         let thermostat = ThermoStateGpu {
             state: [state.nose_hoover_xi, 1.0, 0.0, 0.0],
@@ -79,11 +84,39 @@ impl GpuSimulation {
         // The saved forces and neighbor counts belong to the saved positions. The cell grid is
         // built anew in every step, and by the passes that need it between two steps.
         self.grid_dirty = true;
+        self.mark_list_stale();
         self.forces_dirty = false;
         self.local_count_fresh = self.effective_config.requires_local_count();
         self.invalidate_visual_cache(true);
         Ok(())
     }
+}
+
+/// Sorts the records of a state by persistent number. With a neighbor list the order in memory
+/// depends on when the list was last built, and a saved state must not.
+fn order_by_id(particles: &mut Vec<ParticleGpu>, aux: &mut Vec<AuxParticleGpu>) {
+    let n = particles.len();
+    let mut order: Vec<usize> = (0..n).collect();
+    // Imported frames can repeat a number. The record itself then decides.
+    order.sort_by_cached_key(|&i| {
+        (
+            particles[i].meta[1],
+            bytemuck::cast::<_, [u32; 16]>(particles[i]),
+        )
+    });
+    *particles = order.iter().map(|&i| particles[i]).collect();
+    let residuals = aux[n..].as_chunks::<2>().0;
+    *aux = order
+        .iter()
+        .map(|&i| aux[i])
+        .chain(
+            order
+                .iter()
+                .filter_map(|&i| residuals.get(i))
+                .flatten()
+                .copied(),
+        )
+        .collect();
 }
 
 #[cfg(test)]

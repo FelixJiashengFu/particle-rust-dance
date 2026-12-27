@@ -2,15 +2,21 @@ mod barostat;
 mod checkpoint;
 mod config;
 mod device;
+mod dynamics;
+mod electrostatics;
 mod health;
 mod lifecycle;
+mod listed;
+mod listed_step;
 mod pacing;
 mod passes;
 mod readback_ops;
+mod row_probe;
 mod series;
 mod stats;
 mod step;
 mod stress;
+mod substep;
 #[cfg(test)]
 mod tests;
 mod visual_cache;
@@ -21,10 +27,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hive_core::{
-    pack_snapshot_particles, try_init_particles, AuxParticleGpu, BoxSize, ParticleGpu,
-    ParticleSnapshot, RuntimeOverrides, SimUniformsGpu, SimulationConfig,
+    ensure_features_fit, pack_snapshot_particles, try_init_particles, AuxParticleGpu, BoxSize,
+    ParticleGpu, ParticleSnapshot, RuntimeOverrides, SimUniformsGpu, SimulationConfig,
 };
 
+use crate::compute::stages::listed::ListPipelines;
 use crate::compute::stages::stress::StressPipelines;
 use crate::compute::{ComputePipelines, GpuBufferAllocDesc, GpuBuffers, BATCH_UNIFORM_SLOTS};
 use crate::readback::{InspectReadbackRing, SnapshotReadbackRing, SyncSnapshotStaging};
@@ -33,7 +40,10 @@ use crate::types::BrushState;
 use barostat::VolumeMoves;
 use device::create_headless_device;
 pub use device::request_headless_adapter;
+use electrostatics::Kspace;
 use health::Health;
+use listed::NeighborList;
+pub use listed::NeighborListInfo;
 use pacing::BatchPacer;
 use visual_cache::VisualCacheState;
 #[cfg(test)]
@@ -57,6 +67,7 @@ pub struct GpuSimulation {
 
     pub(super) pipelines: ComputePipelines,
     pub(crate) buffers: GpuBuffers,
+    kspace: Kspace,
     /// CPU staging for the per-pass uniform ring, reused across `step` calls.
     pub(super) ring_staging: Vec<u8>,
     pub(super) snapshot_ring: SnapshotReadbackRing,
@@ -75,7 +86,12 @@ pub struct GpuSimulation {
     pacer: BatchPacer,
     health: Health,
     volume_moves: VolumeMoves,
+    dynamics: dynamics::Dynamics,
     stress_pipelines: Option<StressPipelines>,
+    /// Present while `simulation.neighborSkin` is positive.
+    list: Option<NeighborList>,
+    list_pipelines: Option<ListPipelines>,
+    fixed_row_capacity: Option<u32>,
     visual_cache: VisualCacheState,
     #[cfg(test)]
     visual_pass_stats: VisualPassStats,
@@ -175,6 +191,7 @@ impl GpuSimulation {
         if let Some(size) = state.live_box {
             effective_config.simulation.size = size;
         }
+        ensure_features_fit(&effective_config)?;
         let particle_count = state.particles.len() as u32;
         let initial_cap = state.particles.len().max(state.min_particle_cap);
         let (_, grid_cells) = effective_config.effective_grid();
@@ -221,6 +238,7 @@ impl GpuSimulation {
             pipelines,
             ring_staging: vec![0u8; BATCH_UNIFORM_SLOTS * (buffers.uniform_stride as usize)],
             buffers,
+            kspace: Kspace::default(),
             snapshot_ring: SnapshotReadbackRing::new(),
             sync_staging: Mutex::new(SyncSnapshotStaging::new()),
             inspect_ring: InspectReadbackRing::new(),
@@ -236,7 +254,11 @@ impl GpuSimulation {
             pacer: BatchPacer::new(),
             health,
             volume_moves: VolumeMoves::default(),
+            dynamics: Default::default(),
             stress_pipelines: None,
+            list: None,
+            list_pipelines: None,
+            fixed_row_capacity: None,
             visual_cache: VisualCacheState::default(),
             #[cfg(test)]
             visual_pass_stats: VisualPassStats::default(),
@@ -244,6 +266,13 @@ impl GpuSimulation {
             pre_step_force_refreshes: 0,
         };
 
+        let list = sim.prepare_list_for(
+            &sim.effective_config,
+            &pair_data,
+            state.particles.len(),
+            sim.buffers.particle_cap,
+        )?;
+        sim.install_list(list);
         sim.upload_initial_buffers(
             &state.particles,
             &state.aux,
@@ -252,6 +281,8 @@ impl GpuSimulation {
             &sw_triplet_data,
             &rxn_data,
         );
+        // Buffers of an Ewald sum that did not fit are noticed here and not at the first readback.
+        sim.health.ensure_sound()?;
         Ok(sim)
     }
 
@@ -376,6 +407,7 @@ impl GpuSimulation {
             .resolve_thermostat_targets(step_idx, &self.overrides);
         u.thermo_params[0] = target_v2;
         u.thermo_params[1] = target_strength;
+        u.dynamics[..3].copy_from_slice(&self.rescale_draw(step_idx, target_v2));
         u.flags[0] = self.brush.mode.as_u32();
         u.brush_pos = [
             self.brush.position[0],

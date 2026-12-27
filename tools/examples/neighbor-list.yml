@@ -1,0 +1,24 @@
+# Compare the speed with and without the list. The final state of the first two is the same.
+#   particle-dance bench --config tools/examples/neighbor-list.yml --backend gpu --steps 500 --repeats 3
+#   ... the same after setting neighborSkin to 0.6
+#   ... the same after setting neighborSkin to 0, which searches the cells in every step
+name: Lennard-Jones liquid with a stored neighbor list
+simulation:
+  count: 32768
+  dT: 0.004
+  size: { width: 34.470955, height: 34.470955, depth: 34.470955 }
+  threeDimensions: true
+  boundary: periodic
+  integrator: langevin
+  langevinGamma: 1.0
+  targetVelocity: 3.0
+  # At least the longest cutoff.
+  minGridSize: 2.5
+  # Pairs up to 2.5 + 0.4 are stored until a particle has moved by 0.2.
+  neighborSkin: 0.4
+  initialLattice: true
+particles:
+  Ar: { color: "4fc3f7", mass: 1.0, radius: 0.5 }
+interactions:
+  lennardJones:
+    Ar-Ar: { sigma: 1.0, epsilon: 1.0, shiftedForceCutoff: 2.5 }

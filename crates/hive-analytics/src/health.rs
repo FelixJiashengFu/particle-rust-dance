@@ -1,6 +1,7 @@
 //! Numerical health of a run: particles held at a cap, values that are not finite, and a mean
 //! temperature that misses the thermostat target.
 
+use hive_core::dynamics::thermostatted_share;
 use hive_core::{IntegratorMode, ParticleSnapshot, SimulationConfig, ThermostatMode};
 use serde::{Deserialize, Serialize};
 
@@ -62,7 +63,7 @@ impl HealthLog {
     /// Checks a frame. Energy minimization is left out: it has no velocities and starts from
     /// overlaps on purpose.
     pub(crate) fn record(&mut self, snapshot: &ParticleSnapshot, config: &SimulationConfig) {
-        if config.simulation.integrator != IntegratorMode::Minimize {
+        if !config.simulation.integrator.is_minimizer() {
             self.0.push(FrameHealth::of(snapshot, config));
         }
     }
@@ -204,7 +205,7 @@ impl TemperatureCheck {
         discard: f64,
     ) -> Option<Self> {
         let particles = history.health().0.last()?.particles;
-        let thermostat = Thermostat::of(config).filter(|_| !annealing)?;
+        let thermostat = Thermostat::of(config, particles).filter(|_| !annealing)?;
         let samples: Vec<(f64, f64)> = history
             .points()
             .iter()
@@ -241,7 +242,7 @@ struct Thermostat {
 }
 
 impl Thermostat {
-    fn of(config: &SimulationConfig) -> Option<Self> {
+    fn of(config: &SimulationConfig, particles: u32) -> Option<Self> {
         let s = &config.simulation;
         let dimensions = if s.three_dimensions { 3.0 } else { 2.0 };
         let mean_square = f64::from(s.target_velocity);
@@ -271,8 +272,18 @@ impl Thermostat {
                 rate: f64::from(s.target_velocity_strength),
                 dimensions,
             },
+            // `dK/dt = (K₀ − K)/τ` plus noise, as for a Langevin bath of the friction `1/(2τ)`. The
+            // reported temperature divides by all `dN` degrees of freedom, but the thermostat
+            // knows that the centre of mass is at rest.
+            (IntegratorMode::VelocityVerlet, ThermostatMode::VelocityRescale) => {
+                let share = thermostatted_share(config, particles as usize);
+                Self {
+                    target: temperature * share,
+                    ..kinetic(0.5 / f64::from(s.thermostat_tau))
+                }
+            }
             (IntegratorMode::VelocityVerlet, ThermostatMode::None)
-            | (IntegratorMode::Minimize, _) => return None,
+            | (IntegratorMode::Minimize | IntegratorMode::Fire, _) => return None,
         };
         (found.target > 0.0 && found.rate > 0.0).then_some(found)
     }

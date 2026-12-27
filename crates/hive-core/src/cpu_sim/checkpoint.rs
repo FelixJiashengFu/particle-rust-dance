@@ -1,13 +1,18 @@
 #![forbid(unsafe_code)]
 
-use crate::gpu_types::GpuStatsOut;
+use crate::gpu_types::{AuxParticleGpu, GpuStatsOut, ParticleGpu};
 use crate::state::EngineState;
 
+use super::spatial_grid::storage_key;
 use super::CpuSimulation;
 
 impl CpuSimulation {
     /// The state between two steps, with all its bits.
+    ///
+    /// With a neighbor list the particles come in the order of their persistent numbers, because
+    /// their order in memory depends on when the list was last built.
     pub fn engine_state(&self) -> EngineState {
+        let (particles, aux) = self.ordered_records();
         EngineState {
             step: self.step,
             sim_time: self.sim_time,
@@ -18,13 +23,35 @@ impl CpuSimulation {
                 ..self.stats()
             },
             volume_moves: self.volume_moves.counts,
-            particles: self.particles.clone(),
-            aux: self.aux.clone(),
+            dynamics: self.dynamics,
+            particles,
+            aux,
         }
+    }
+
+    /// The particles in the order that a saved state has.
+    pub(super) fn ordered_records(&self) -> (Vec<ParticleGpu>, Vec<AuxParticleGpu>) {
+        if self.neighbors.is_none() {
+            return (self.particles.clone(), self.aux.clone());
+        }
+        let n = self.particles.len();
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|&i| storage_key(&self.particles[i]));
+        let particles = order.iter().map(|&i| self.particles[i]).collect();
+        let mut aux: Vec<_> = order.iter().map(|&i| self.aux[i]).collect();
+        let residuals = self.aux[n..].as_chunks::<2>().0;
+        if !residuals.is_empty() {
+            aux.extend(order.iter().flat_map(|&i| residuals[i]));
+        }
+        (particles, aux)
     }
 
     /// Continues from a state of a simulation with the same configuration, overrides and seed.
     /// Every later step then gives the same bits as in that simulation.
+    ///
+    /// An override of the `electrostatics` block after a volume move is an exception. It chooses the
+    /// wave vectors of an Ewald sum for the box of that moment, which the state does not record. The
+    /// continued run is then as accurate, but not the same in every bit.
     pub fn restore_engine_state(&mut self, state: &EngineState) -> anyhow::Result<()> {
         state.ensure_layout(
             self.particles.len(),
@@ -36,11 +63,12 @@ impl CpuSimulation {
         self.nose_hoover_xi = state.nose_hoover_xi;
         self.last_virial = state.stats.sum_virial;
         self.volume_moves.counts = state.volume_moves;
+        self.dynamics = state.dynamics;
         self.particles.clone_from(&state.particles);
         self.aux.clone_from(&state.aux);
-        // The particles are sorted by cell already, so this keeps their order and their forces.
-        self.grid
-            .rebuild(&mut self.particles, &mut self.aux, &self.effective_config);
+        // Without a neighbor list the particles are sorted by cell already, and this keeps their
+        // order and their forces.
+        self.rebuild_grid();
         Ok(())
     }
 }

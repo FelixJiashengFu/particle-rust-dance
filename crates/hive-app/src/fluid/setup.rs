@@ -67,6 +67,9 @@ impl Common {
         );
         let s = &mut cfg.simulation;
         s.integrator = IntegratorMode::Langevin;
+        // Its random kicks move the centre of mass on purpose, and a run at constant energy starts
+        // without that motion.
+        s.remove_drift = 0;
         if let Some(t) = self.temperature {
             ensure!(t.is_finite() && t > 0.0, "--temperature must be positive");
             s.target_velocity = t * if s.three_dimensions { 3.0 } else { 2.0 };

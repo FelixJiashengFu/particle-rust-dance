@@ -386,10 +386,10 @@ pub fn ensemble_of(cfg: &SimulationConfig, annealing: bool) -> (Ensemble, bool) 
             IntegratorMode::Langevin => sim.langevin_gamma > 0.0,
             IntegratorMode::VelocityVerlet => match sim.thermostat {
                 ThermostatMode::Langevin => sim.langevin_gamma > 0.0,
-                ThermostatMode::NoseHoover => true,
+                ThermostatMode::NoseHoover | ThermostatMode::VelocityRescale => true,
                 ThermostatMode::None | ThermostatMode::Berendsen => false,
             },
-            IntegratorMode::Minimize => false,
+            IntegratorMode::Minimize | IntegratorMode::Fire => false,
         };
     let ensemble = if sim.barostat.is_none() {
         Ensemble::Nvt
@@ -406,7 +406,7 @@ pub fn non_canonical_reason(cfg: &SimulationConfig, annealing: bool) -> Option<S
         return None;
     }
     let sim = &cfg.simulation;
-    if sim.integrator == IntegratorMode::Minimize {
+    if sim.integrator.is_minimizer() {
         return Some("energy minimization does not sample thermal fluctuations".to_string());
     }
     let berendsen = sim.integrator == IntegratorMode::VelocityVerlet

@@ -73,7 +73,9 @@ fn grid_cell_id(nc: vec3<i32>, grid_cells: vec3<u32>) -> u32 {
 
 // Select at pipeline creation so legacy distances keep their original
 // rounding and no per-neighbor mode check is needed in either mode.
-// Bit 0 protects small periodic gaps. Bit 1 refines coordination distances.
+// Bit 0 protects small periodic gaps. Bit 1 refines coordination distances. Bit 2 enables the
+// pair term of the electrostatics, and bit 3 their reciprocal part from kspace.wgsl. Bit 4
+// compiles the Sutton-Chen potential in, so that other models keep their code.
 override PAIR_PRECISION: u32 = 0u;
 
 fn min_image_delta(a: vec3<f32>, b: vec3<f32>, box_size: vec3<f32>, boundary: u32, is_3d: bool) -> vec3<f32> {

@@ -351,7 +351,7 @@ fn test_exports_reject_non_finite_data() {
         pressure: 1.0,
         per_species_msqv: vec![1.0],
         per_species_counts: vec![1],
-        volume: None,
+        ..Default::default()
     });
     let bad_csv = dir.join("bad.csv");
     assert!(write_thermo_csv(&bad_csv, &hist, &[]).is_err());

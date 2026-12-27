@@ -150,7 +150,7 @@ fn pair_table_uses_dedicated_buckingham_and_gaussian_slots() {
     };
     use std::collections::BTreeMap;
 
-    assert_eq!(std::mem::size_of::<PairInteractionGpu>(), 240);
+    assert_eq!(std::mem::size_of::<PairInteractionGpu>(), 256);
 
     let cfg = SimulationConfig {
         particles: vec![SpeciesSpec {

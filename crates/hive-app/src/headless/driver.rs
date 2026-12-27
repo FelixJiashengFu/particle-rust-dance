@@ -6,7 +6,7 @@ use crate::orchestration::rdf_first_shell_cutoff;
 use anyhow::Result;
 use hive_analytics::{
     compute_order_metrics, compute_thermo, compute_thermo_from_stats, dbscan_clusters,
-    ClusterOptions, MsdTracker, OrderCutoffCache, ThermoHistory,
+    ClusterOptions, MsdTracker, OrderCutoffCache, ThermoHistory, ThermoPoint,
 };
 use hive_core::{ParticleSnapshot, SimulationConfig};
 use std::path::Path;
@@ -68,10 +68,12 @@ impl RunRecord {
         snap: &ParticleSnapshot,
         cfg: &SimulationConfig,
         virial: f32,
+        exchanged: Option<f64>,
         opts: &HeadlessDriverOptions<'_>,
     ) {
         if opts.need_thermo {
-            self.history.push(compute_thermo(snap, cfg, virial));
+            let point = compute_thermo(snap, cfg, virial);
+            self.history.push(point.with_exchange(exchanged));
         }
         if opts.need_msd {
             self.msd.sample(snap);
@@ -327,6 +329,18 @@ pub(super) fn drive_session(
     })
 }
 
+/// A sample from the reduced totals, without a readback of the particles.
+fn sample_totals(sim: &SimBackend<'_>) -> Result<ThermoPoint> {
+    let point = compute_thermo_from_stats(
+        sim.stats()?,
+        sim.step_count(),
+        sim.sim_time(),
+        sim.particle_count(),
+        sim.config(),
+    );
+    Ok(point.with_exchange(sim.exchanged_energy()?))
+}
+
 fn drive(
     sim: &mut SimBackend<'_>,
     cfg: &SimulationConfig,
@@ -359,13 +373,7 @@ fn drive(
         let take_order = plan.order_stride.is_some() && (finished || due(plan.order_stride));
         let take_xyz = due(plan.xyz_stride) && xyz_error.is_none();
         if plan.scalar_fast_path && take_sample && !finished {
-            record.history.push(compute_thermo_from_stats(
-                sim.stats()?,
-                sim.step_count(),
-                sim.sim_time(),
-                sim.particle_count(),
-                sim.config(),
-            ));
+            record.history.push(sample_totals(sim)?);
             #[cfg(test)]
             {
                 stats_only_readbacks += 1;
@@ -381,7 +389,8 @@ fn drive(
                 record.history.record_health(&snap, cfg);
             }
             if take_sample {
-                record.add_sample(&snap, cfg, stats.sum_virial, opts);
+                let exchanged = sim.exchanged_energy()?;
+                record.add_sample(&snap, cfg, stats.sum_virial, exchanged, opts);
             }
             if take_order {
                 record.add_order(&snap, opts);
@@ -392,6 +401,7 @@ fn drive(
                 }
             }
             if finished {
+                record.history.minimization = sim.minimization()?;
                 break (snap, stats.sum_virial);
             }
         }

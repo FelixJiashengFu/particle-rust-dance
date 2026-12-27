@@ -1,6 +1,7 @@
 //! Independent double-precision energy differences for diagnosing a live
 //! engine snapshot. Coefficients are packed by the same YAML layer, but no
 //! engine force, neighbor-list or energy routines enter the reference.
+mod coulomb;
 mod differences;
 mod model;
 mod monitor;
@@ -110,6 +111,14 @@ impl Settings {
             "tolerances must be finite, nonnegative and not both zero"
         );
         Ok(())
+    }
+
+    /// The same settings with a wider absolute tolerance.
+    fn allowing(&self, extra: f64) -> Self {
+        Self {
+            absolute: self.absolute + extra,
+            ..self.clone()
+        }
     }
 
     fn selected(&self, model: &Model<'_>) -> Result<Vec<usize>> {
@@ -226,16 +235,27 @@ pub fn check(
             "{near_force_cap} particles at or near maxForce and {near_velocity_cap} at or near maxVelocity. Check the initial spacing and time step. The reference does not clip forces."
         ));
     }
+    let coulomb = model.coulomb.as_ref();
+    let (force_error, virial_error) = coulomb.map_or((0.0, 0.0), |c| c.admitted_errors(cfg));
+    let force_settings = settings.allowing(4.0 * force_error);
+    let bulk_settings = settings.allowing(10.0 * virial_error);
+    if force_error > 0.0 {
+        notes.push(format!(
+            "electrostatics.tolerance admits an RMS force error of {force_error:.1e}. The comparison allows {:.1e} for forces and {:.1e} for the virial in addition to its own tolerance. Decrease electrostatics.tolerance for a sharper check.",
+            4.0 * force_error,
+            10.0 * virial_error
+        ));
+    }
     let mut atoms = Vec::new();
     for i in settings.selected(&model)? {
         atoms.push(Atom {
             id: frame.orig_ids[i],
             species: cfg.particles[frame.types[i] as usize].name.clone(),
-            force: differences::atom(&model, i, &settings)?,
+            force: differences::atom(&model, i, &force_settings)?,
         });
     }
     let bulk = pressure
-        .map(|tensor| differences::bulk(&model, &settings, stats, tensor))
+        .map(|tensor| differences::bulk(&model, &settings, &bulk_settings, stats, tensor))
         .transpose()?;
     if bulk.is_none() {
         notes.push(

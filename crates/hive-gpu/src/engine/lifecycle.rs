@@ -128,7 +128,9 @@ impl GpuSimulation {
             live_config.has_stillinger_weber(),
             live_config.simulation.compensated_drift,
         )?;
+        let list = self.prepare_list(&live_config, &pair_data, particles.len(), &transition)?;
         self.commit_buffer_transition(transition);
+        self.install_list(list);
         self.effective_config = live_config;
 
         self.invalidate_readback_rings();
@@ -161,6 +163,7 @@ impl GpuSimulation {
     pub(super) fn forget_previous_run(&mut self) {
         self.pacer.restart();
         self.health.restart(&self.queue);
+        self.reset_dynamics();
     }
 
     pub(super) fn upload_initial_buffers(
@@ -173,6 +176,7 @@ impl GpuSimulation {
         reactions: &[ReactionRuleGpu],
     ) {
         if !particles.is_empty() {
+            self.forget_wave_vectors();
             self.queue.write_buffer(
                 &self.buffers.particles_a,
                 0,
@@ -234,6 +238,21 @@ impl GpuSimulation {
         let new_cap = (self.buffers.particle_cap.saturating_mul(2))
             .max(new_count)
             .min(max_cap);
+        // An Ewald sum may refuse new tables for a box that has grown far.
+        let pair_data = match self.effective_config.try_to_gpu_pair_table() {
+            Ok(table) => table,
+            Err(err) => {
+                log::error!("Failed to grow GPU buffers during spawn_particle: {err:#}");
+                return false;
+            }
+        };
+        let (new_cap, list) = match self.prepare_grown_list(&pair_data, new_count, new_cap) {
+            Ok(grown) => grown,
+            Err(err) => {
+                log::error!("Failed to grow the neighbor list during spawn_particle: {err:#}");
+                return false;
+            }
+        };
         let new_buffers = match GpuBuffers::allocate_for_drift(
             &self.device,
             &self.queue,
@@ -271,9 +290,9 @@ impl GpuSimulation {
             self.submit_update(encoder);
         }
         drop(old_buffers);
+        self.install_list(list);
         self.invalidate_readback_rings();
         let species_data = self.effective_config.to_gpu_species();
-        let pair_data = self.effective_config.to_gpu_pair_table();
         let sw_triplet_data = self.effective_config.to_gpu_sw_triplets();
         let rxn_data = self.effective_config.to_gpu_reactions();
         self.upload_initial_buffers(
@@ -364,7 +383,9 @@ impl GpuSimulation {
         }
 
         self.write_spawned_particle(old_count, sid, orig_id, p_pos, p_vel);
+        self.restart_search();
         self.particle_count = new_count as u32;
+        self.mark_list_stale();
         self.grid_dirty = true;
         self.forces_dirty = true;
         self.local_count_fresh = false;

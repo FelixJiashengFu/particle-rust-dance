@@ -1,14 +1,18 @@
+mod coulomb;
 mod dispatch;
 mod external;
 mod magnetic;
+mod metal;
 mod pair_cache;
 mod pairwise;
 mod rng;
 mod three_body;
 
+pub use coulomb::coulomb;
 pub use dispatch::{eval_pairwise_entry, eval_pairwise_entry_cached};
 pub use external::{eval_individual_forces, eval_soft_wall_forces};
 pub(crate) use magnetic::rotate_drift;
+pub(crate) use metal::{embedding_energy, embedding_slope, metal_density};
 pub use pair_cache::{eval_pairwise_r2_fast, CachedPairInvariants, PairCutoff, TWO_POW_1_6};
 pub(crate) use pairwise::coordination_order;
 pub use pairwise::{

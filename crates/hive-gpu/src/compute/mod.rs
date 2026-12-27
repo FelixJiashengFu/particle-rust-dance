@@ -2,13 +2,17 @@ mod buffers;
 pub mod descriptors;
 mod images;
 pub(crate) use images::PairPrecision;
+pub(crate) mod list_buffers;
+pub(crate) mod list_plan;
 pub mod stages;
 mod sw_buffers;
 
 use bytemuck::{Pod, Zeroable};
 use hive_core::{SimUniformsGpu, MAX_GRID_CELLS};
 
-pub(crate) use buffers::{create_rw_storage, PreparedBufferTransition, SwTransition};
+pub(crate) use buffers::{
+    allocate_or_err, create_rw_storage, PreparedBufferTransition, SwTransition,
+};
 pub use buffers::{GpuBufferAllocDesc, GpuBuffers};
 /// Upper bound on dense `orig_id`-indexed overlay GPU buffers (`cluster_upload`, `order_params`).
 /// Matches `hive_analytics::spatial::MAX_DENSE_ORIG_ID_LEN`.
@@ -22,11 +26,20 @@ pub use descriptors::{
     LINES_RENDER_STAGE, LINE_VERTEX_ATTRIBUTES, LINE_VERTEX_BUFFER_LAYOUTS,
     MAX_STORAGE_BUFFERS_PER_BIND_GROUP, PREFIX_SUM_STAGE, SPHERE_RENDER_STAGE, TRAILS_RENDER_STAGE,
 };
+pub use stages::fire::FIRE_STAGE;
 pub use stages::forces::{FORCES_STAGE, LOCAL_COUNT_STAGE, SW_BUILD_STAGE, SW_EVAL_STAGE};
 pub use stages::integration::VERLET_STAGE;
+pub use stages::kspace::{
+    KSPACE_FORCES_STAGE, KSPACE_SEEDS_STAGE, KSPACE_STAGE, KSPACE_STRESS_STAGE,
+};
+pub use stages::listed::{
+    LIST_DENSITY_STAGE, LIST_DRIFT_STAGE, LIST_FIRE_STAGE, LIST_FORCES_STAGE, LIST_ROWS_STAGE,
+    LIST_SETTLE_STAGE, LIST_SORT_STAGE, LIST_TOTALS_STAGE,
+};
 pub use stages::progress::PROGRESS_STAGE;
 pub use stages::reactions::REACTIONS_STAGE;
 pub use stages::reduction::REDUCE_STAGE;
+pub use stages::rescale::RESCALE_STAGE;
 pub use stages::spatial_hash::SPATIAL_HASH_STAGE;
 pub use stages::stress::{STRESS_PAIR_STAGE, STRESS_REDUCE_STAGE, STRESS_THREE_BODY_STAGE};
 pub use stages::visualization::{BONDS_STAGE, COLOR_STAGE, PICK_STAGE};
@@ -42,7 +55,7 @@ pub const COMMON_PHYSICS_WGSL: &str = include_str!("../shaders/common_physics.wg
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
-pub struct PadSimUniform(pub SimUniformsGpu, pub [u32; 24]);
+pub struct PadSimUniform(pub SimUniformsGpu, pub [u32; 20]);
 
 pub struct ComputePipelines {
     pub(crate) pair_precision: PairPrecision,
@@ -55,6 +68,8 @@ pub struct ComputePipelines {
     pub(crate) extended_drift: wgpu::ComputePipeline,
     pub apply_clusters: wgpu::ComputePipeline,
     pub local_count: wgpu::ComputePipeline,
+    /// Present while the model has metals.
+    pub(crate) metal_density: Option<wgpu::ComputePipeline>,
     pub sw_build_neighbors: wgpu::ComputePipeline,
     pub sw_eval_three_body: wgpu::ComputePipeline,
     pub compute_forces_only: wgpu::ComputePipeline,
@@ -116,6 +131,7 @@ impl ComputePipelines {
             extended_drift: integration.extended_drift,
             apply_clusters: integration.apply_clusters,
             local_count: forces.local_count,
+            metal_density: None,
             sw_build_neighbors: forces.sw_build_neighbors,
             sw_eval_three_body: forces.sw_eval_three_body,
             compute_forces_only: forces.compute_forces_only,
@@ -160,7 +176,7 @@ mod tests {
 
     #[test]
     fn pad_sim_uniform_preserves_256_byte_alignment() {
-        assert_eq!(std::mem::size_of::<SimUniformsGpu>(), 160);
+        assert_eq!(std::mem::size_of::<SimUniformsGpu>(), 176);
         assert_eq!(std::mem::size_of::<PadSimUniform>(), 256);
     }
 }

@@ -85,9 +85,11 @@ impl SimConfigState {
         &self.effective_config
     }
 
-    /// True when the active configuration defines no pairwise, three-body, or individual forces.
+    /// True when the active configuration defines no pairwise, three-body, individual, or
+    /// electrostatic forces.
     pub fn is_force_free_config(&self) -> bool {
         self.effective_config.pairwise.is_empty()
+            && self.effective_config.electrostatics.is_none()
             && self.effective_config.three_body.is_empty()
             && self.effective_config.individual.is_empty()
     }

@@ -19,7 +19,30 @@ pub(crate) struct Switch {
     pub(super) off: f32,
 }
 
-type Pair = (usize, usize);
+pub(super) type Pair = (usize, usize);
+
+impl Switch {
+    /// Checks the window of the term `name` against the neighbor search and the box.
+    pub(super) fn check(&self, cfg: &SimulationConfig, name: &str) -> Result<()> {
+        let (on, off) = (self.on, self.off);
+        let s = &cfg.simulation;
+        ensure!(
+            on.is_finite()
+                && off.is_finite()
+                && on >= 0.0
+                && off > on
+                && off - on >= 1e-5
+                && off <= s.min_grid_size,
+            "{name} requires 0 <= switchOn < switchOff <= minGridSize and width >= 0.00001"
+        );
+        ensure!(
+            s.boundary != BoundaryMode::Periodic
+                || off < s.size.shortest_edge(s.three_dimensions) * 0.5,
+            "{name} switchOff must be below half the shortest periodic edge"
+        );
+        Ok(())
+    }
+}
 
 impl PairwiseForceRule {
     pub(crate) fn has_switch(&self) -> bool {
@@ -58,22 +81,9 @@ impl PairwiseForceRule {
         let (Some(on), Some(off)) = (on, off) else {
             bail!("{name} {a}-{b} needs both switchOn and switchOff");
         };
-        let s = &cfg.simulation;
-        ensure!(
-            on.is_finite()
-                && off.is_finite()
-                && on >= 0.0
-                && off > on
-                && off - on >= 1e-5
-                && off <= s.min_grid_size,
-            "{name} {a}-{b} requires 0 <= switchOn < switchOff <= minGridSize and width >= 0.00001"
-        );
-        ensure!(
-            s.boundary != BoundaryMode::Periodic
-                || off < s.size.shortest_edge(s.three_dimensions) * 0.5,
-            "{name} {a}-{b} switchOff must be below half the shortest periodic edge"
-        );
-        Ok(Switch { terms, on, off })
+        let switch = Switch { terms, on, off };
+        switch.check(cfg, &format!("{name} {a}-{b}"))?;
+        Ok(switch)
     }
 }
 
@@ -94,12 +104,13 @@ impl SimulationConfig {
                 "switchOn/switchOff is available only for radial pair interactions"
             );
         }
-        let mut ranges = BTreeMap::<Pair, Switch>::new();
+        let mut ranges = self.metal_windows()?;
         if !self.pairwise.iter().any(PairwiseForceRule::has_switch) {
             return Ok(ranges);
         }
         let mut seen = BTreeMap::new();
-        for rule in &self.pairwise {
+        let others = |rule: &&PairwiseForceRule| rule.kind != ForceKind::SuttonChen;
+        for rule in self.pairwise.iter().filter(others) {
             let [a, b] = &rule.pair;
             let (Some(i), Some(j)) = (self.species_index(a), self.species_index(b)) else {
                 continue;

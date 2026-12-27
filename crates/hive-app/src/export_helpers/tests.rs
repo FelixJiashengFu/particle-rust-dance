@@ -292,7 +292,7 @@ fn summary_json_applies_custom_window_fractions() {
             pressure: 0.5,
             per_species_msqv: vec![],
             per_species_counts: vec![],
-            volume: None,
+            ..Default::default()
         });
     }
 

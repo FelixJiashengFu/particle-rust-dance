@@ -1,13 +1,12 @@
+//! Runs steps in batches: their uniforms, samples, volume moves and submissions.
+
 use hive_core::{IntegratorMode, ParticleGpu, SimUniformsGpu, ThermostatMode};
 
 use crate::compute::BATCH_UNIFORM_SLOTS;
 
+use super::dynamics::{rescales, searches};
 use super::series::{Recorder, SampledBatch};
 use super::GpuSimulation;
-
-/// Rounds in which particles that lost their partner look for another one in the same step. For
-/// 4096 particles that all react on contact, sixteen rounds found no pair that eight had missed.
-const REACTION_ROUNDS: u32 = 8;
 
 pub(super) struct StepPlan {
     pub(super) part_wg: u32,
@@ -15,10 +14,12 @@ pub(super) struct StepPlan {
     pub(super) a_bytes: u64,
     pub(super) need_local: bool,
     pub(super) sw_enabled: bool,
-    need_thermostat: bool,
-    need_thermostat_stats: bool,
-    has_rxns: bool,
-    can_mutate_species: bool,
+    pub(super) need_thermostat: bool,
+    pub(super) need_thermostat_stats: bool,
+    pub(super) rescales: bool,
+    pub(super) searches: bool,
+    pub(super) has_rxns: bool,
+    pub(super) can_mutate_species: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,58 +48,19 @@ pub(super) fn substep_stats_schedule(
 }
 
 impl GpuSimulation {
-    fn encode_pre_step_force_refresh(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        plan: &StepPlan,
-    ) {
-        if self.grid_dirty {
-            self.encode_spatial_hash(encoder, 0);
-            self.grid_dirty = false;
-        } else {
-            encoder.copy_buffer_to_buffer(
-                &self.buffers.particles_a,
-                0,
-                &self.buffers.particles_b,
-                0,
-                plan.p_bytes,
-            );
-            encoder.copy_buffer_to_buffer(
-                &self.buffers.aux_a,
-                0,
-                &self.buffers.aux_b,
-                0,
-                plan.a_bytes,
-            );
-        }
-        self.encode_force_evaluation(
-            encoder,
-            plan.part_wg,
-            plan.need_local,
-            plan.sw_enabled,
-            plan.a_bytes,
-        );
-        self.forces_dirty = false;
-        #[cfg(test)]
-        {
-            self.pre_step_force_refreshes += 1;
-        }
-    }
-
     pub(super) fn prepare_step_plan(&self) -> StepPlan {
         let integrator = self.effective_config.simulation.integrator;
         let thermostat = self.effective_config.simulation.thermostat;
-        let need_thermostat = integrator == IntegratorMode::VelocityVerlet
-            && matches!(
-                thermostat,
-                ThermostatMode::Berendsen | ThermostatMode::NoseHoover | ThermostatMode::Langevin
-            );
-        // Only Berendsen / Nose-Hoover read the reduced kinetic energy every substep; otherwise
+        let need_thermostat =
+            integrator == IntegratorMode::VelocityVerlet && thermostat != ThermostatMode::None;
+        // The global thermostats read the reduced kinetic energy every substep; otherwise
         // the stats reduction runs once, on the final substep, where readbacks see it.
         let need_thermostat_stats = integrator == IntegratorMode::VelocityVerlet
             && matches!(
                 thermostat,
-                ThermostatMode::Berendsen | ThermostatMode::NoseHoover
+                ThermostatMode::Berendsen
+                    | ThermostatMode::NoseHoover
+                    | ThermostatMode::VelocityRescale
             );
         let has_rxns = !self.effective_config.reactions.is_empty();
         StepPlan {
@@ -109,6 +71,8 @@ impl GpuSimulation {
             sw_enabled: self.effective_config.has_stillinger_weber(),
             need_thermostat,
             need_thermostat_stats,
+            rescales: rescales(&self.effective_config),
+            searches: searches(&self.effective_config),
             has_rxns,
             can_mutate_species: has_rxns || self.has_convert_to,
         }
@@ -133,184 +97,40 @@ impl GpuSimulation {
         );
     }
 
-    fn encode_thermostat_substep(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        dyn_off: u32,
-        part_wg: u32,
-        stats_schedule: SubstepStatsSchedule,
-    ) {
-        {
-            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("thermostat"),
-                timestamp_writes: None,
-            });
-            cpass.set_bind_group(0, &self.buffers.bg_reduce, &[dyn_off]);
-            if stats_schedule.compute_thermostat_scale {
-                cpass.set_pipeline(&self.pipelines.thermostat_compute_scale);
-                cpass.dispatch_workgroups(1, 1, 1);
-            }
-            cpass.set_pipeline(&self.pipelines.thermostat_apply);
-            cpass.dispatch_workgroups(part_wg, 1, 1);
-        }
-        if stats_schedule.reduce_after_thermostat {
-            self.encode_reduce_stats(encoder, dyn_off);
-        }
-    }
-
-    fn encode_reaction_substep(
-        &self,
+    /// Encodes `chunk` steps and returns those with a sample. The last step ends with the totals if
+    /// `until_stats` steps are then done.
+    fn encode_batch(
+        &mut self,
         encoder: &mut wgpu::CommandEncoder,
         plan: &StepPlan,
-        dyn_off: u32,
-        with_stats: bool,
-    ) {
-        encoder.copy_buffer_to_buffer(
-            &self.buffers.particles_a,
-            0,
-            &self.buffers.particles_b,
-            0,
-            plan.p_bytes,
-        );
-        {
-            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("reactions"),
-                timestamp_writes: None,
-            });
-            cpass.set_bind_group(0, &self.buffers.bg_reactions, &[dyn_off]);
-            cpass.set_pipeline(&self.pipelines.zero_claims);
-            cpass.dispatch_workgroups(plan.part_wg, 1, 1);
-            if plan.has_rxns {
-                for round in 0..REACTION_ROUNDS {
-                    if round > 0 {
-                        cpass.set_pipeline(&self.pipelines.clear_bids);
-                        cpass.dispatch_workgroups(plan.part_wg, 1, 1);
-                    }
-                    cpass.set_pipeline(&self.pipelines.propose_reactions);
-                    cpass.dispatch_workgroups(plan.part_wg, 1, 1);
-                    cpass.set_pipeline(&self.pipelines.apply_pair_reactions);
-                    cpass.dispatch_workgroups(plan.part_wg, 1, 1);
-                }
-            }
-            if self.has_convert_to {
-                cpass.set_pipeline(&self.pipelines.apply_convert_to);
-                cpass.dispatch_workgroups(plan.part_wg, 1, 1);
-            }
+        chunk: u32,
+        until_stats: u32,
+        recorder: Option<&dyn Recorder>,
+    ) -> Vec<u64> {
+        if self.uses_list() {
+            return self.encode_listed_batch(encoder, plan, chunk, until_stats, recorder);
         }
-        // The grid order still matches the unchanged positions. Refresh the
-        // sorted force input with the new species and inverse masses.
-        encoder.copy_buffer_to_buffer(
-            &self.buffers.particles_a,
-            0,
-            &self.buffers.particles_b,
-            0,
-            plan.p_bytes,
-        );
-        if plan.need_local && self.effective_config.has_conservative_tersoff() {
-            // Species changes leave z unchanged but invalidate dE/dz.
-            let mut response = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("refresh_product_coordination"),
-                timestamp_writes: None,
-            });
-            response.set_pipeline(&self.pipelines.local_count);
-            response.set_bind_group(0, &self.buffers.bg_local_count, &[dyn_off]);
-            response.dispatch_workgroups_indirect(&self.buffers.reaction_claims, 0);
-        }
-        if plan.sw_enabled {
-            self.encode_sw_three_body_indirect(encoder, dyn_off);
-        }
-        {
-            let mut refresh = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("refresh_product_forces"),
-                timestamp_writes: None,
-            });
-            refresh.set_pipeline(&self.pipelines.compute_forces_only);
-            refresh.set_bind_group(0, &self.buffers.bg_forces, &[dyn_off]);
-            refresh.dispatch_workgroups_indirect(&self.buffers.reaction_claims, 0);
-        }
-        if with_stats {
-            self.encode_reduce_stats(encoder, dyn_off);
-        }
-    }
-
-    /// Encodes one step. `with_stats` leaves the totals of the finished step in `stats_out`.
-    fn encode_substep(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        plan: &StepPlan,
-        dyn_off: u32,
-        cur_step: u64,
-        with_stats: bool,
-    ) {
-        let reaction_step = plan.can_mutate_species
-            && self
-                .effective_config
-                .should_run_reactions_at_step(cur_step.saturating_add(1));
-        let stats_schedule = substep_stats_schedule(
-            plan.need_thermostat,
-            plan.need_thermostat_stats,
-            with_stats && !reaction_step,
-        );
-
-        // 1. Half-step / drift / BAOAB / Minimize
-        {
-            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("verlet_half"),
-                timestamp_writes: None,
-            });
-            let s = &self.effective_config.simulation;
-            cpass.set_pipeline(if s.compensated_drift || s.magnetic_rotation {
-                &self.pipelines.extended_drift
-            } else {
-                &self.pipelines.verlet_half
-            });
-            cpass.set_bind_group(0, &self.buffers.bg_verlet, &[dyn_off]);
-            cpass.dispatch_workgroups(plan.part_wg, 1, 1);
-        }
-
-        // 2. Spatial hash + multi-level Blelloch prefix sum + scatter
-        self.encode_spatial_hash(encoder, dyn_off);
-
-        // 3. Optional local coordination count (Tersoff) and 3-body Stillinger-Weber
-        if plan.need_local {
-            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("local_count"),
-                timestamp_writes: None,
-            });
-            cpass.set_pipeline(&self.pipelines.local_count);
-            cpass.set_bind_group(0, &self.buffers.bg_local_count, &[dyn_off]);
-            cpass.dispatch_workgroups(plan.part_wg, 1, 1);
-        }
-        if plan.sw_enabled {
-            self.encode_sw_three_body(encoder, dyn_off, plan.part_wg);
-        }
-
-        // 4. Pairwise + external forces + SoftWall + brush + 2nd half-kick
-        {
-            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("forces_and_step"),
-                timestamp_writes: None,
-            });
-            cpass.set_pipeline(
-                self.pipelines
-                    .force_variants
-                    .pipeline(&self.pipelines.compute_forces_and_step),
+        let mut sampled = Vec::new();
+        for i in 0..chunk {
+            let dyn_off = i * (self.buffers.uniform_stride as u32);
+            let step = self.step_count + i as u64;
+            let due = recorder.filter(|r| r.is_due(step + 1));
+            self.encode_substep(
+                encoder,
+                plan,
+                dyn_off,
+                step,
+                is_final_substep(until_stats, chunk, i)
+                    || due.is_some_and(|recorder| recorder.needs_stats()),
             );
-            cpass.set_bind_group(0, &self.buffers.bg_forces, &[dyn_off]);
-            cpass.dispatch_workgroups(plan.part_wg, 1, 1);
+            if let Some(recorder) = due {
+                recorder.encode(self, encoder, step, dyn_off);
+                sampled.push(step);
+            }
         }
-        encoder.copy_buffer_to_buffer(&self.buffers.aux_b, 0, &self.buffers.aux_a, 0, plan.a_bytes);
-
-        // 5-7. Stats reduction, thermostat, and chemical reactions
-        if stats_schedule.reduce_before_thermostat {
-            self.encode_reduce_stats(encoder, dyn_off);
-        }
-        if plan.need_thermostat {
-            self.encode_thermostat_substep(encoder, dyn_off, plan.part_wg, stats_schedule);
-        }
-        if reaction_step {
-            self.encode_reaction_substep(encoder, plan, dyn_off, with_stats);
-        }
+        self.grid_dirty = false;
+        self.local_count_fresh = plan.need_local;
+        sampled
     }
 
     /// Advances the simulation by `passes` physics timesteps on the GPU. After an error it does
@@ -320,22 +140,31 @@ impl GpuSimulation {
         let _ = self.advance(passes, None);
     }
 
+    /// The plan for `passes` steps, or `None` if they need no work on the GPU.
+    fn plan_advance(&mut self, passes: u32, recording: bool) -> anyhow::Result<Option<StepPlan>> {
+        if passes == 0 {
+            return Ok(None);
+        }
+        let idle = self.particle_count == 0 || (!recording && self.search_is_over(passes)?);
+        if idle {
+            let dt = self.effective_config.simulation.dt as f64;
+            self.step_count = self.step_count.saturating_add(passes as u64);
+            self.sim_time += dt * (passes as f64);
+            return Ok(None);
+        }
+        self.prepare_dynamics();
+        Ok(Some(self.prepare_step_plan()))
+    }
+
     pub(super) fn advance(
         &mut self,
         passes: u32,
         mut recorder: Option<&mut dyn Recorder>,
     ) -> anyhow::Result<()> {
-        if passes == 0 {
+        let Some(plan) = self.plan_advance(passes, recorder.is_some())? else {
             return Ok(());
-        }
+        };
         let dt = self.effective_config.simulation.dt as f64;
-        if self.particle_count == 0 {
-            self.step_count = self.step_count.saturating_add(passes as u64);
-            self.sim_time += dt * (passes as f64);
-            return Ok(());
-        }
-
-        let plan = self.prepare_step_plan();
         let barostat = self.active_barostat();
         let stride = self.buffers.uniform_stride;
         let sim_u_sz = std::mem::size_of::<SimUniformsGpu>() as u64;
@@ -349,6 +178,7 @@ impl GpuSimulation {
                 self.health.record(&err);
             }
             self.health.ensure_sound()?;
+            self.adapt_list_rows();
             let mut chunk = remaining.min(self.pacer.steps());
             // A volume move changes the uniforms of every later step, so the batch ends there.
             let mut volume_move = None;
@@ -371,24 +201,15 @@ impl GpuSimulation {
             if self.forces_dirty {
                 self.encode_pre_step_force_refresh(&mut encoder, &plan);
             }
-            let mut sampled = Vec::new();
-            for i in 0..chunk {
-                let dyn_off = i * (stride as u32);
-                let step = self.step_count + i as u64;
-                let due = recorder.as_ref().filter(|r| r.is_due(step + 1));
-                self.encode_substep(
-                    &mut encoder,
-                    &plan,
-                    dyn_off,
-                    step,
-                    is_final_substep(until_stats, chunk, i)
-                        || due.is_some_and(|recorder| recorder.needs_stats()),
-                );
-                if let Some(recorder) = due {
-                    recorder.encode(self, &mut encoder, step, dyn_off);
-                    sampled.push(step);
-                }
-            }
+            let sampled = self.encode_batch(
+                &mut encoder,
+                &plan,
+                chunk,
+                until_stats,
+                recorder
+                    .as_deref()
+                    .map(|recorder| recorder as &dyn Recorder),
+            );
 
             self.health.ensure_sound()?;
             let last_off = ((chunk - 1) as u64) * stride;
@@ -405,14 +226,16 @@ impl GpuSimulation {
             if let Some(recorder) = recorder.as_ref().filter(|_| !sampled.is_empty()) {
                 recorder.finish_batch(self, &mut encoder);
             }
+            self.encode_row_probe(&mut encoder);
             let submission = self.health.submit_batch(&self.queue, encoder.finish());
+            if let Some(list) = &mut self.list {
+                list.probe.submitted();
+            }
             self.pacer.submitted(&self.queue, submission.clone(), chunk);
             self.step_count = self.step_count.saturating_add(chunk as u64);
             remaining -= chunk;
             // One product instead of a sum over batches, whose lengths differ between runs.
             self.sim_time = start_time + dt * f64::from(passes - remaining);
-            self.grid_dirty = false;
-            self.local_count_fresh = plan.need_local;
             self.invalidate_visual_cache(false);
             if let Some(recorder) = recorder.as_mut().filter(|_| !sampled.is_empty()) {
                 let batch = SampledBatch {

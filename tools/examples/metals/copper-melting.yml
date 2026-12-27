@@ -1,0 +1,44 @@
+# Copper is heated until the crystal melts, held as a liquid and quenched. Units as in copper.yml:
+# Angstrom, eV, ps. kT = 8.617333e-5 eV/K times the temperature, and target_v2 = 3 kT, so that
+# 0.0776 is 300 K and 0.6463 is 2500 K.
+#
+# Watch the volume and the potential energy: both jump when the crystal melts. A small periodic
+# crystal has no surface where melting could start. It overheats, and the jump comes far above the
+# melting point of the model. The quench of 11 ps is too fast for an ordered crystal.
+name: Melting and quenching copper
+simulation:
+  count: 256
+  threeDimensions: true
+  size: { width: 14.5, height: 14.5, depth: 14.5 }
+  boundary: periodic
+  minGridSize: 7.05
+  dT: 0.002
+  integrator: langevin
+  langevinGamma: 5
+  initTemperature: 0.051704
+  targetVelocity: 0.0776
+  maxVelocity: 1000
+  maxForce: 100000
+  barostat: cellRescale
+  targetPressure: 6.2415e-7
+  barostatTau: 0.3
+  compressibility: 1.12
+  barostatEvery: 5
+  passesPerFrame: 10
+  initialCell:
+    repeat: [4, 4, 4]
+    sites:
+      - { at: [0, 0, 0] }
+      - { at: [0.5, 0.5, 0] }
+      - { at: [0.5, 0, 0.5] }
+      - { at: [0, 0.5, 0.5] }
+particles:
+  Cu: { color: "c8804a", radius: 1.28, mass: 0.0065861, distribution: 1 }
+interactions:
+  suttonChen:
+    # A shorter window than in copper.yml, from 1.7 a to 1.94 a with 134 neighbors.
+    Cu-Cu: { epsilon: 0.012382, a: 3.61, n: 9, m: 6, c: 39.432, switchOn: 6.14, switchOff: 7.0 }
+annealing:
+  - { name: Heat to 2500 K, duration_steps: 5500, start_target_v2: 0.0776, end_target_v2: 0.6463, strength: 1 }
+  - { name: Hold the liquid, duration_steps: 1500, start_target_v2: 0.6463, end_target_v2: 0.6463, strength: 1 }
+  - { name: Quench to 300 K, duration_steps: 5500, start_target_v2: 0.6463, end_target_v2: 0.0776, strength: 1 }

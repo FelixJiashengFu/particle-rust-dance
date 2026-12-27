@@ -121,6 +121,13 @@ pub(super) fn min_image_vec(
     d
 }
 
+/// What decides the order of two particles when their order in memory must leave no trace: the
+/// persistent number, and in frames that repeat a number the position and the velocity.
+pub(super) fn storage_key(p: &ParticleGpu) -> (u32, [[u32; 4]; 2]) {
+    let bits = [p.pos_radius, p.vel_inv_mass].map(|v| v.map(f32::to_bits));
+    (p.meta[1], bits)
+}
+
 /// Persistent spatial grid workspace partitioning sorted particle buffers by grid cell.
 pub(super) struct SpatialGrid {
     box_size: [f32; 3],
@@ -190,6 +197,42 @@ impl SpatialGrid {
         cfg: &SimulationConfig,
     ) {
         self.rebuild_with_threshold(particles, aux, cfg, PARALLEL_GRID_THRESHOLD);
+    }
+
+    /// Follows a change of the box while the particles keep their cells.
+    pub(super) fn set_box(&mut self, cfg: &SimulationConfig) {
+        let is_3d = cfg.simulation.three_dimensions;
+        let edges = cfg.simulation.size.as_array(is_3d);
+        self.box_size = [edges[0], edges[1], if is_3d { edges[2] } else { 1.0 }];
+        self.inv_box = self.box_size.map(|edge| 1.0 / edge);
+        self.cell_size = std::array::from_fn(|k| self.box_size[k] / self.cells[k] as f32);
+    }
+
+    /// Orders the particles of every cell by their persistent number. The order in memory then
+    /// follows from the positions alone and not from the history of the run.
+    pub(super) fn order_cells_by_id(
+        &self,
+        particles: &mut [ParticleGpu],
+        aux: &mut [AuxParticleGpu],
+    ) {
+        let n = particles.len();
+        let residuals = aux.len() > n;
+        for (&start, &end) in self.cell_starts.iter().zip(&self.cell_ends) {
+            for i in start as usize + 1..end as usize {
+                let mut k = i;
+                while k > start as usize
+                    && storage_key(&particles[k - 1]) > storage_key(&particles[k])
+                {
+                    particles.swap(k - 1, k);
+                    aux.swap(k - 1, k);
+                    if residuals {
+                        aux.swap(n + 2 * k - 2, n + 2 * k);
+                        aux.swap(n + 2 * k - 1, n + 2 * k + 1);
+                    }
+                    k -= 1;
+                }
+            }
+        }
     }
 
     fn rebuild_with_threshold(
