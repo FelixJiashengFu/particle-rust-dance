@@ -1,5 +1,7 @@
 # 可复现的粒子模拟 · Reproducible particle simulations
 
+[长轨迹与数据精度 · Long trajectories and data precision](release-notes/v0.21.0.md) · v0.21.0 · selected frames, replica checks, numeric precision and reaction cutoffs
+
 [引擎新方法 · Newer engine methods](ENGINE-METHODS.md) · v0.20.0 · neighbor lists, electrostatics, canonical temperature control, FIRE and metals
 
 [受力与轨迹核对 · Engine checks](ENGINE-CHECKS.md) · v0.19.0 · forces, pressure, trajectory limits and benchmarks
