@@ -37,7 +37,7 @@ fn axis_neighbor_cells(coord: i32, nc: i32, stride: usize, is_pbc: bool) -> ([us
 }
 
 impl SpatialGrid {
-    /// Visits every particle index `j` in the `3^d` spatial neighborhood of sorted
+    /// Visits every particle index `j` in the requested neighborhood of sorted
     /// particle `particle_idx`, stopping early if `visit` returns `ControlFlow::Break(())`.
     #[inline]
     pub(in crate::cpu_sim) fn for_each_neighbor<F>(
@@ -69,6 +69,10 @@ impl SpatialGrid {
         mut visit: impl FnMut(std::ops::Range<usize>) -> ControlFlow<()>,
     ) {
         let c = self.sorted_cell_coords[particle_idx];
+        if let VisitOrder::Reactions(cutoff) = order {
+            self.reaction_ranges(c, cutoff, is_pbc, visit);
+            return;
+        }
         let nx = self.cells[0] as usize;
         let ny = self.cells[1] as usize;
         let stride_y = nx;
@@ -81,13 +85,8 @@ impl SpatialGrid {
             ([0; 3], 1)
         };
 
-        // Reactions consume RNG in z/y/x order. Keep x/y/z order for the
-        // force and coordination sums to preserve their rounding behavior.
-        let (outer, inner) = if matches!(order, VisitOrder::Reactions) {
-            (&zs[..z_len], &xs[..x_len])
-        } else {
-            (&xs[..x_len], &zs[..z_len])
-        };
+        // Keep x/y/z order for force and coordination sums to preserve rounding.
+        let (outer, inner) = (&xs[..x_len], &zs[..z_len]);
         let center = (c[0] as usize) + (c[1] as usize) * stride_y + (c[2] as usize) * stride_z;
         for &a in outer {
             for &cy in &ys[..y_len] {
@@ -100,6 +99,54 @@ impl SpatialGrid {
                         _ => self.cell_starts[nc] as usize,
                     };
                     let end = self.cell_ends[nc] as usize;
+                    if start < end && visit(start..end).is_break() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reactions consume random draws in z/y/x order. Search as far as the longest
+    /// cutoff, visiting each periodic image at most once, even in a one-cell box.
+    fn reaction_ranges(
+        &self,
+        center: [i32; 3],
+        cutoff: f32,
+        periodic: bool,
+        mut visit: impl FnMut(std::ops::Range<usize>) -> ControlFlow<()>,
+    ) {
+        let axis = |k: usize| {
+            let n = self.cells[k] as i32;
+            let c = center[k];
+            // Distances at the cutoff are included. Binning and subtracting coordinates
+            // near an edge can round in opposite directions by a few ULPs of the box.
+            let reach = cutoff / self.cell_size[k] + 4.0 * f32::EPSILON * n as f32;
+            let span = (reach.ceil() as i32).clamp(1, n);
+            // Match reaction_axis in reactions.wgsl. A tie at half a box goes forward.
+            let cells = if periodic {
+                c - span.min((n - 1) / 2)..=c + span.min(n / 2)
+            } else {
+                (c - span).max(0)..=(c + span).min(n - 1)
+            };
+            cells.map(move |x| {
+                (if x < 0 {
+                    x + n
+                } else if x >= n {
+                    x - n
+                } else {
+                    x
+                }) as usize
+            })
+        };
+        let [xs, ys, zs] = [0, 1, 2].map(axis);
+        for z in zs {
+            for y in ys.clone() {
+                let base = (z * self.cells[1] as usize + y) * self.cells[0] as usize;
+                for x in xs.clone() {
+                    let cell = base + x;
+                    let start = self.cell_starts[cell] as usize;
+                    let end = self.cell_ends[cell] as usize;
                     if start < end && visit(start..end).is_break() {
                         return;
                     }

@@ -234,7 +234,8 @@ impl SimulationConfig {
     }
 
     pub fn to_gpu_reactions(&self) -> Vec<ReactionRuleGpu> {
-        self.reactions
+        let mut rules: Vec<_> = self
+            .reactions
             .iter()
             .filter_map(|r| {
                 let ra = self.species_index(&r.reactants[0])? as u32;
@@ -251,7 +252,14 @@ impl SimulationConfig {
                     ],
                 })
             })
-            .collect()
+            .collect();
+        // The two engines search the same neighborhood, even when a reaction reaches
+        // farther than the pair forces. The live cell widths may change with the box.
+        let longest = rules.iter().map(|r| r.params[0]).fold(0.0, f32::max);
+        for rule in &mut rules {
+            rule.params[3] = longest;
+        }
+        rules
     }
 }
 

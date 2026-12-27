@@ -12,7 +12,7 @@
 
 struct ReactionRuleGpu {
     types: vec4<u32>,  // [reactant_a, reactant_b, product_a, product_b]
-    params: vec4<f32>, // [cutoff, probability, energy_barrier, 0.0]
+    params: vec4<f32>, // [cutoff, probability, energy_barrier, longest reaction cutoff]
 };
 
 @group(0) @binding(0) var<uniform> uniforms: SimUniformsGpu;
@@ -75,6 +75,24 @@ fn clear_bids(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 }
 
+// Reactions may reach beyond the adjacent force cells. Match the CPU z/y/x
+// traversal and visit the opposite cell of an even periodic axis just once.
+fn reaction_axis(c: i32, n: i32, edge: f32, cutoff: f32, periodic: bool) -> vec2<i32> {
+    if (n == 1) { return vec2<i32>(0); }
+    let width = edge / f32(n);
+    // The cutoff is inclusive. Allow for rounding of cell and distance calculations.
+    let reach = cutoff / width + 4.0 * 1.1920928955078125e-7 * f32(n);
+    let span = i32(clamp(ceil(reach), 1.0, f32(n)));
+    if (periodic) {
+        return vec2<i32>(c - min(span, (n - 1) / 2), c + min(span, n / 2));
+    }
+    return vec2<i32>(max(0, c - span), min(n - 1, c + span));
+}
+
+fn reaction_cell(c: i32, n: i32) -> i32 {
+    return select(select(c, c - n, c >= n), c + n, c < 0);
+}
+
 @compute @workgroup_size(64, 1, 1)
 fn propose_reactions(@builtin(global_invocation_id) gid: vec3<u32>) {
     let id = gid.x;
@@ -101,21 +119,22 @@ fn propose_reactions(@builtin(global_invocation_id) gid: vec3<u32>) {
     );
 
     let cell = grid_cell_coord(pi.pos_radius.xyz, grid_cells, uniforms.box_size.xyz, boundary, is_3d);
-    let nr = grid_neighbor_range(grid_cells, boundary, is_3d);
+    let n = vec3<i32>(grid_cells);
+    let reach = reactions[0].params.w;
+    let xs = reaction_axis(cell.x, n.x, uniforms.box_size.x, reach, boundary == 0u);
+    let ys = reaction_axis(cell.y, n.y, uniforms.box_size.y, reach, boundary == 0u);
+    let zs = reaction_axis(cell.z, n.z, uniforms.box_size.z, reach, boundary == 0u);
 
     let step_idx = uniforms.modes.z;
     let rng_key = uniforms.modes.w;
     var salt = 1u;
 
-    for (var dz = nr.min_off.z; dz <= nr.max_off.z; dz += 1) {
-        let ncz = select(0, grid_resolve_axis(cell.z + dz, grid_cells.z, boundary), is_3d);
-        if (ncz < 0) { continue; }
-        for (var dy = nr.min_off.y; dy <= nr.max_off.y; dy += 1) {
-            let ncy = grid_resolve_axis(cell.y + dy, grid_cells.y, boundary);
-            if (ncy < 0) { continue; }
-            for (var dx = nr.min_off.x; dx <= nr.max_off.x; dx += 1) {
-                let ncx = grid_resolve_axis(cell.x + dx, grid_cells.x, boundary);
-                if (ncx < 0) { continue; }
+    for (var z = zs.x; z <= zs.y; z += 1) {
+        let ncz = reaction_cell(z, n.z);
+        for (var y = ys.x; y <= ys.y; y += 1) {
+            let ncy = reaction_cell(y, n.y);
+            for (var x = xs.x; x <= xs.y; x += 1) {
+                let ncx = reaction_cell(x, n.x);
                 let cid = grid_cell_id(vec3<i32>(ncx, ncy, ncz), grid_cells);
                 let start = cell_offsets[cid];
                 let end = start + cell_counts[cid];

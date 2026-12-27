@@ -63,6 +63,7 @@ impl CpuSimulation {
         let inv_box = grid.inv_box();
         let species_gpu = &self.species_gpu;
         let reactions_gpu = &self.reactions_gpu;
+        let order = VisitOrder::Reactions(reactions_gpu[0].params[3]);
         let particles = &mut self.particles;
         let n = particles.len();
         let mut species_changed = false;
@@ -81,7 +82,7 @@ impl CpuSimulation {
             let ti = p_i.meta[0];
             let mut salt = 1u32;
 
-            grid.for_each_neighbor(i, is_3d, is_pbc, VisitOrder::Reactions, |j| {
+            grid.for_each_neighbor(i, is_3d, is_pbc, order, |j| {
                 if j <= i || claimed[j] {
                     return ControlFlow::Continue(());
                 }

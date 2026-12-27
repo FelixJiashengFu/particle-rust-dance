@@ -130,7 +130,7 @@ fn reference_for_each_neighbor(
     let nx = grid.cells[0] as usize;
     let ny = grid.cells[1] as usize;
     let center = (c[0] as usize) + (c[1] as usize) * nx + (c[2] as usize) * nx * ny;
-    let reaction_order = matches!(order, VisitOrder::Reactions);
+    let reaction_order = matches!(order, VisitOrder::Reactions(_));
     let (outer, inner) = if reaction_order {
         (&oz, &ox)
     } else {
@@ -218,7 +218,11 @@ interactions: {{}}
                     );
                     assert_eq!(grid.sorted_cell_coords[i], expected_c);
 
-                    for order in [VisitOrder::Full, VisitOrder::Half(i), VisitOrder::Reactions] {
+                    for order in [
+                        VisitOrder::Full,
+                        VisitOrder::Half(i),
+                        VisitOrder::Reactions(0.9 * min_grid),
+                    ] {
                         let expected =
                             reference_for_each_neighbor(&grid, &particles, i, is_3d, is_pbc, order);
                         let mut got = Vec::new();
@@ -394,5 +398,30 @@ interactions: {{}}
             elapsed_ms / iters as f64,
             elapsed_ms
         );
+    }
+}
+
+#[test]
+fn reaction_cells_include_rounded_cutoff_and_never_repeat_periodic_partners() {
+    let mut cfg = parse_yaml_config("simulation: {count: 2, minGridSize: 1.1, size: {width: 8.8, height: 4.4}, boundary: reflect}\nparticles: {A: {mass: 1}}").unwrap();
+    for periodic in [false, true] {
+        if periodic {
+            cfg.simulation.boundary = BoundaryMode::Periodic;
+        }
+        let mut init = init_particles(&cfg, 42);
+        for (p, x) in init.particles.iter_mut().zip([1.0999999, 5.5]) {
+            p.pos_radius = [x, 1., 0., 0.5];
+        }
+        assert_eq!(5.5_f32 - 1.0999999, 4.4);
+        let mut grid = SpatialGrid::new();
+        grid.rebuild(&mut init.particles, &mut init.aux, &cfg);
+        for reach in [4.4, 500.] {
+            let mut visits = [0; 2];
+            grid.for_each_neighbor(0, false, periodic, VisitOrder::Reactions(reach), |j| {
+                visits[j] += 1;
+                ControlFlow::Continue(())
+            });
+            assert_eq!(visits, [1, 1], "periodic {periodic}, reach {reach}");
+        }
     }
 }

@@ -202,6 +202,6 @@ pub struct GpuStatsOut {
 pub struct ReactionRuleGpu {
     /// `[reactant_a, reactant_b, product_a, product_b]`
     pub types: [u32; 4],
-    /// `[cutoff, probability, energy_barrier, 0.0]`
+    /// `[cutoff, probability, energy_barrier, longest reaction cutoff]`
     pub params: [f32; 4],
 }

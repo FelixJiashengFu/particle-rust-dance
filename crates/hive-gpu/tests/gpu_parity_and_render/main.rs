@@ -16,6 +16,7 @@ mod parity_potentials;
 mod parity_reactions;
 mod parity_sw;
 mod parity_sw_precedence;
+mod reaction_range;
 mod readback_and_reload;
 mod recording;
 mod render_and_picking;

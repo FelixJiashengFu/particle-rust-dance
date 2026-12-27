@@ -155,7 +155,7 @@ pub(super) struct SpatialGrid {
 
 #[derive(Copy, Clone)]
 pub(super) enum VisitOrder {
-    Reactions,
+    Reactions(f32),
     Full,
     Half(usize),
 }
