@@ -331,3 +331,53 @@ fn materials_csv_accepts_empty_slices_and_none_optional_metrics() {
     assert_eq!(none_text.lines().count(), 3);
     assert!(none_text.contains(",,,y,2,0,0,5,2,1"));
 }
+
+#[test]
+fn small_measurements_and_close_times_remain_distinct_in_series_exports() {
+    let tmp = tempfile::tempdir().unwrap();
+    let time = 1. + 1e-10;
+    let signal = 1.25e-9_f32;
+    let read = |file: &Path| {
+        std::fs::read_to_string(file)
+            .unwrap()
+            .lines()
+            .nth(1)
+            .unwrap()
+            .split(',')
+            .map(|s| s.parse::<f64>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let path = tmp.path().join("series.csv");
+    let mut h = ThermoHistory::new(4);
+    let mut point = ThermoPoint {
+        step: 1,
+        time,
+        pressure: signal,
+        volume: Some(time),
+        ..Default::default()
+    };
+    h.push(point.clone());
+    write_thermo_csv(&path, &h, &[]).unwrap();
+    let cols = read(&path);
+    assert_eq!(cols[1], time);
+    assert_eq!(cols[7] as f32, signal);
+    assert_eq!(cols[8], time);
+    let msd = MsdPoint {
+        time,
+        msd: signal,
+        diffusion_coeff: signal,
+        ..Default::default()
+    };
+    write_msd_csv(&path, &[msd], &[]).unwrap();
+    assert_eq!(read(&path)[0], time);
+    assert_eq!(read(&path)[1] as f32, signal);
+    write_order_history_csv(&path, &[[time, 1e-12]], false).unwrap();
+    assert_eq!(read(&path), [time, 1e-12]);
+    let saved = std::fs::read(&path).unwrap();
+    point.volume = Some(f64::INFINITY);
+    point.step += 1;
+    point.time += 1.;
+    h.push(point);
+    assert!(write_thermo_csv(&path, &h, &[]).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), saved);
+}

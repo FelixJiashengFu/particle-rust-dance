@@ -8,6 +8,7 @@ use hive_core::{BoundaryMode, ParticleSnapshot, SimulationConfig};
 use crate::clustering::ClusterResult;
 use crate::order::OrderMetrics;
 
+use super::decimal::{write_column, Decimal};
 use super::species_name::written_species_name;
 use super::{ensure_finite_f32, ensure_finite_f64, ensure_parent_dir};
 
@@ -250,7 +251,7 @@ fn collect_species_metadata_tokens(
             .or_else(|| config.particles.get(type_id).map(|s| s.def.mass))
             .filter(|v| v.is_finite() && *v > 0.0)
         {
-            masses.push(format!("{sp_name}:{m:.6}"));
+            masses.push(format!("{sp_name}:{}", Decimal(m)));
         }
         if let Some(r) = snapshot
             .species_radii
@@ -259,7 +260,7 @@ fn collect_species_metadata_tokens(
             .or_else(|| config.particles.get(type_id).map(|s| s.def.radius))
             .filter(|v| v.is_finite() && *v > 0.0)
         {
-            radii.push(format!("{sp_name}:{r:.6}"));
+            radii.push(format!("{sp_name}:{}", Decimal(r)));
         }
     }
     (masses, radii)
@@ -267,7 +268,7 @@ fn collect_species_metadata_tokens(
 
 fn write_frame_header<W: Write>(w: &mut W, ctx: &RowWriteCtx<'_>, lattice: [f32; 3]) -> Result<()> {
     let snapshot = ctx.snapshot;
-    let [lx, ly, lz] = lattice;
+    let [lx, ly, lz] = lattice.map(Decimal);
     let pbc = match (snapshot.boundary, snapshot.is_3d) {
         (BoundaryMode::Periodic, true) => "T T T",
         (BoundaryMode::Periodic, false) => "T T F",
@@ -280,7 +281,7 @@ fn write_frame_header<W: Write>(w: &mut W, ctx: &RowWriteCtx<'_>, lattice: [f32;
     write!(
         w,
         "Lattice=\"{lx:.6} 0.0 0.0 0.0 {ly:.6} 0.0 0.0 0.0 {lz:.6}\" pbc=\"{pbc}\" Properties={props} Step={} Time={:.8}",
-        snapshot.step, snapshot.sim_time
+        snapshot.step, Decimal(snapshot.sim_time)
     )?;
     if !species_masses_tokens.is_empty() {
         write!(w, " SpeciesMasses=\"{}\"", species_masses_tokens.join(" "))?;
@@ -327,46 +328,43 @@ fn resolve_cluster_id(ctx: &RowWriteCtx<'_>, i: usize, oid: u32) -> i32 {
 fn write_particle_row<W: Write>(w: &mut W, ctx: &RowWriteCtx<'_>, i: usize) -> Result<()> {
     let snapshot = ctx.snapshot;
     let type_id = snapshot.types.get(i).copied().unwrap_or(0) as usize;
-    let sp_name = species_name_from_table(ctx.species_names, type_id);
-    let pos = snapshot.positions[i];
-    let frc = snapshot.forces.get(i).copied().unwrap_or([0.0; 3]);
     let oid = snapshot.orig_ids.get(i).copied().unwrap_or(i as u32);
-    let pz = if snapshot.is_3d { pos[2] } else { 0.0 };
-    let fz = if snapshot.is_3d { frc[2] } else { 0.0 };
+    let vector = |w: &mut W, [x, y, z]: [f32; 3]| {
+        let z = if snapshot.is_3d { z } else { 0.0 };
+        write_column(w, x)?;
+        write_column(w, y)?;
+        write_column(w, z)
+    };
 
-    write!(w, "{sp_name} {:.6} {:.6} {:.6}", pos[0], pos[1], pz)?;
+    w.write_all(species_name_from_table(ctx.species_names, type_id).as_bytes())?;
+    vector(w, snapshot.positions[i])?;
     if ctx.cols.has_velocities {
-        let vel = snapshot.velocities[i];
-        let vz = if snapshot.is_3d { vel[2] } else { 0.0 };
-        write!(w, " {:.6} {:.6} {:.6}", vel[0], vel[1], vz)?;
+        vector(w, snapshot.velocities[i])?;
     }
-    write!(w, " {:.6} {:.6} {:.6} {oid}", frc[0], frc[1], fz)?;
+    vector(w, snapshot.forces.get(i).copied().unwrap_or_default())?;
+    write!(w, " {oid}")?;
     if ctx.cols.has_pe {
-        write!(w, " {:.6}", snapshot.potential_energies[i])?;
+        write_column(w, snapshot.potential_energies[i])?;
     }
     if ctx.cols.has_unwrapped {
-        let up = snapshot.unwrapped_positions[i];
-        let uz = if snapshot.is_3d { up[2] } else { 0.0 };
-        write!(w, " {:.6} {:.6} {:.6}", up[0], up[1], uz)?;
+        vector(w, snapshot.unwrapped_positions[i])?;
     }
     if ctx.cols.has_local_count {
-        write!(w, " {:.6}", snapshot.local_counts[i])?;
+        write_column(w, snapshot.local_counts[i])?;
     }
     if ctx.cols.has_clusters {
         write!(w, " {}", resolve_cluster_id(ctx, i, oid))?;
     }
     if let Some(ord) = ctx.order {
-        if ctx.cols.has_psi4 {
-            write!(w, " {:.6}", ord.per_particle_psi4[i])?;
-        }
-        if ctx.cols.has_psi6 {
-            write!(w, " {:.6}", ord.per_particle_psi6[i])?;
-        }
-        if ctx.cols.has_q4 {
-            write!(w, " {:.6}", ord.per_particle_q4[i])?;
-        }
-        if ctx.cols.has_q6 {
-            write!(w, " {:.6}", ord.per_particle_q6[i])?;
+        for (enabled, values) in [
+            (ctx.cols.has_psi4, &ord.per_particle_psi4),
+            (ctx.cols.has_psi6, &ord.per_particle_psi6),
+            (ctx.cols.has_q4, &ord.per_particle_q4),
+            (ctx.cols.has_q6, &ord.per_particle_q6),
+        ] {
+            if enabled {
+                write_column(w, values[i])?;
+            }
         }
     }
     writeln!(w)?;
@@ -418,14 +416,24 @@ fn write_validated_frame<W: Write>(
     lattice: [f32; 3],
 ) -> Result<()> {
     let n = ctx.snapshot.len();
-    let mut indices: Vec<usize> = (0..n).collect();
-    indices.sort_by_key(|&i| ctx.snapshot.orig_ids.get(i).copied().unwrap_or(i as u32));
-
     writeln!(w, "{n}")?;
     write_frame_header(w, ctx, lattice)?;
 
-    for &i in &indices {
-        write_particle_row(w, ctx, i)?;
+    let ids = &ctx.snapshot.orig_ids;
+    if ids.is_empty() || (ids.len() == n && ids.is_sorted()) {
+        for i in 0..n {
+            write_particle_row(w, ctx, i)?;
+        }
+    } else {
+        let id = |i: usize| ids.get(i).copied().unwrap_or(i as u32);
+        let indices = hive_core::state::dense_id_permutation((0..n).map(id)).unwrap_or_else(|| {
+            let mut indices: Vec<_> = (0..n).collect();
+            indices.sort_by_key(|&i| id(i));
+            indices
+        });
+        for i in indices {
+            write_particle_row(w, ctx, i)?;
+        }
     }
     Ok(())
 }

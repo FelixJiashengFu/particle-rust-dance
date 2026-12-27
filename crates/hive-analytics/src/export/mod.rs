@@ -1,5 +1,6 @@
 mod csv;
 mod csv_curves;
+mod decimal;
 mod json;
 mod mixing_csv;
 mod species_name;

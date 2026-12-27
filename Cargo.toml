@@ -32,6 +32,7 @@ glam = { version = "0.34", features = ["bytemuck", "serde"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_yaml_ng = "0.10"
+ryu = "1"
 # Without float_roundtrip, reading and writing a number can change its last digit.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 rayon = "1.12"
