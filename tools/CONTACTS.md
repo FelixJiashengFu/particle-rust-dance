@@ -11,8 +11,8 @@ check the exit status before using the CSV.
 Use `particle-hive-rs trajectory contact-survival` in the release binary.
 发行版内置 Rust 实现，以下示例使用原生命令。Python 测试可单独运行。
 
-The native reader accepts up to 256 MiB of decompressed XYZ data and keeps the selected frames in memory.
-原生读取器支持解压后最多 256 MiB 的 XYZ 数据，所选帧会保存在内存中。
+The native reader accepts up to 256 MiB of decompressed XYZ data. To scan a larger input, use a positive `--start-step` or set `--stop-step`. The selected records and the identity table must fit the limit. Each replica is read and checked separately.
+原生读取器支持解压后最多 256 MiB 的 XYZ 数据。对于更长的轨迹，可指定大于零的 `--start-step` 或设置 `--stop-step`。所选记录和粒子身份信息须在上限以内。多个副本会逐个读取并校验。
 
 ```sh
 particle-hive-rs run presets/17_dynamic_ion_traps.yml --backend cpu --seed 42 \

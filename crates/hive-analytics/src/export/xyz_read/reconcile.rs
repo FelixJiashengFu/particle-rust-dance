@@ -1,13 +1,11 @@
 //! Post-parse frame reconciliation: box-size fallback, order-metric scalar reconciliation,
 //! and shared species metadata backfilling.
 
-use std::sync::Arc;
-
 use anyhow::Result;
 
 use crate::order::OrderMetrics;
 
-use super::header::{parse_f32_finite, OrderColumnFlags, SpeciesMetadataAcc};
+use super::header::{parse_f32_finite, OrderColumnFlags};
 use super::lattice::ensure_positive_z_lattice_length;
 use super::ExtendedXyzFrame;
 
@@ -111,47 +109,4 @@ pub(super) fn reconcile_order_metrics(
     ord.qualified_fraction = scalars[9].unwrap_or(fallback.qualified_fraction);
     ord.mean_neighbors = scalars[10].unwrap_or(fallback.mean_neighbors);
     Ok(())
-}
-
-pub(super) fn backfill_species_metadata(
-    frames: &mut [ExtendedXyzFrame],
-    mut species_meta: SpeciesMetadataAcc,
-) {
-    if species_meta.species_names.is_empty() {
-        species_meta.species_names.push("A".to_string());
-    }
-    let masses: Vec<f32> = species_meta
-        .species_names
-        .iter()
-        .enumerate()
-        .map(|(i, name)| {
-            species_meta
-                .masses_by_name
-                .get(name)
-                .copied()
-                .or_else(|| species_meta.positional_masses.get(i).copied())
-                .unwrap_or(1.0)
-        })
-        .collect();
-    let radii: Vec<f32> = species_meta
-        .species_names
-        .iter()
-        .enumerate()
-        .map(|(i, name)| {
-            species_meta
-                .radii_by_name
-                .get(name)
-                .copied()
-                .or_else(|| species_meta.positional_radii.get(i).copied())
-                .unwrap_or(1.5)
-        })
-        .collect();
-    let names: Arc<[String]> = species_meta.species_names.into();
-    let masses: Arc<[f32]> = masses.into();
-    let radii: Arc<[f32]> = radii.into();
-    for frame in frames {
-        frame.snapshot.species_names = Arc::clone(&names);
-        frame.snapshot.species_masses = Arc::clone(&masses);
-        frame.snapshot.species_radii = Arc::clone(&radii);
-    }
 }

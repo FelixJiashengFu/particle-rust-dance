@@ -1,12 +1,11 @@
-use std::time::{Duration, Instant};
-
 use hive_core::{AuxParticleGpu, GpuStatsOut, ParticleGpu};
 use pollster::block_on;
 
 use super::ring::AsyncReadbackRing;
 use super::sync_staging::map_staging_batch;
 use super::{
-    map_buffer_read_sync, SnapshotReadbackRequest, SnapshotReadbackRing, READBACK_RING_SLOTS,
+    map_buffer_read_sync, wait_for_readback_callbacks, RawSnapshotReadback,
+    SnapshotReadbackRequest, SnapshotReadbackRing, StepCounts, READBACK_RING_SLOTS,
 };
 
 fn headless_device() -> Option<(wgpu::Device, wgpu::Queue)> {
@@ -183,6 +182,25 @@ fn snapshot_ring_empty_request_skips_allocation_and_discards_stale_generation() 
     assert!(!ring.has_inflight());
 }
 
+fn drain_snapshots(
+    ring: &mut SnapshotReadbackRing,
+    device: &wgpu::Device,
+    generation: u64,
+) -> Option<(RawSnapshotReadback, StepCounts)> {
+    // Exercise the non-blocking path first. Only wait for the GPU when a slot
+    // is still pending. The final poll must recycle every submitted slot.
+    let mut latest = ring.poll(device, generation);
+    if ring.has_inflight() {
+        wait_for_readback_callbacks(device);
+        latest = ring.poll(device, generation).or(latest);
+    }
+    assert!(
+        !ring.has_inflight(),
+        "snapshot slot remained busy after completion"
+    );
+    latest
+}
+
 #[test]
 fn snapshot_ring_saturation_reuse_and_stale_generation_discard() {
     let Some((device, queue)) = headless_device() else {
@@ -217,19 +235,8 @@ fn snapshot_ring_saturation_reuse_and_stale_generation_discard() {
         "ring should refuse requests once all slots are busy"
     );
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut latest = None;
-    while ring.has_inflight() {
-        if let Some(snap) = ring.poll(&device, 1) {
-            latest = Some(snap);
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out draining snapshot ring"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    let (latest, steps) = latest.expect("polling saturated ring should yield a snapshot");
+    let (latest, steps) = drain_snapshots(&mut ring, &device, 1)
+        .expect("polling saturated ring should yield a snapshot");
     assert_eq!((steps.done, steps.submitted), (0, 3));
     assert_eq!(latest.step, READBACK_RING_SLOTS as u64);
     assert_eq!(latest.particles.len(), 4);
@@ -238,25 +245,14 @@ fn snapshot_ring_saturation_reuse_and_stale_generation_discard() {
     // Stale generation readback must be discarded while still unmapping and recycling the slot.
     assert!(ring.request(&device, &queue, make_req(1, 50)));
     assert!(ring.has_inflight());
-    while ring.has_inflight() {
-        assert!(
-            ring.poll(&device, 2).is_none(),
-            "stale generation readback must be discarded"
-        );
-        assert!(Instant::now() < deadline, "timed out draining stale slot");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    assert!(
+        drain_snapshots(&mut ring, &device, 2).is_none(),
+        "stale generation readback must be discarded"
+    );
 
     // Slot was unmapped and recycled, so a fresh request succeeds.
     assert!(ring.request(&device, &queue, make_req(1, 51)));
-    let mut recovered = None;
-    while ring.has_inflight() {
-        if let Some(snap) = ring.poll(&device, 1) {
-            recovered = Some(snap);
-        }
-        assert!(Instant::now() < deadline, "timed out polling recycled slot");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    let recovered = drain_snapshots(&mut ring, &device, 1);
     assert_eq!(recovered.expect("recycled slot should complete").0.step, 51);
 }
 
@@ -291,18 +287,15 @@ fn async_ring_partial_map_failed_unmaps_only_ready_buffers_and_recycles_slot() {
     assert!(submitted);
     assert!(ring.has_inflight());
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while ring.has_inflight() {
-        let decoded: Option<()> = ring.poll(&device, 1, "test", |_, _, _, _, _| {
-            panic!("decode must not be called when any buffer fails to map");
-        });
-        assert!(decoded.is_none());
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for partial MAP_FAILED slot to recycle"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    wait_for_readback_callbacks(&device);
+    let decoded: Option<()> = ring.poll(&device, 1, "test", |_, _, _, _, _| {
+        panic!("decode must not be called when any buffer fails to map");
+    });
+    assert!(decoded.is_none());
+    assert!(
+        !ring.has_inflight(),
+        "partial MAP_FAILED slot was not recycled"
+    );
     let _ = block_on(scope.pop());
 
     // Buffers 0 and 2 reached MAP_READY and must have been unmapped cleanly so they can be

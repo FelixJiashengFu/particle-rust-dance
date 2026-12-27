@@ -5,7 +5,8 @@ use std::io::BufRead;
 use anyhow::{bail, Context, Result};
 
 use super::budget::{estimate_frame_payload_bytes, ParsedBudget};
-use super::header::{parse_f32_finite, OrderColumnFlags, PropKind, PropSpec, SpeciesMetadataAcc};
+use super::header::{parse_f32_finite, OrderColumnFlags, PropKind, PropSpec};
+use super::metadata::SpeciesMetadataAcc;
 use super::MAX_EXTXYZ_COLUMNS;
 
 struct ParsedRow {
@@ -302,22 +303,24 @@ pub(super) fn read_frame_particle_rows<R: BufRead>(
     let has_cluster_id = prop_specs.iter().any(|s| s.kind == PropKind::ClusterId);
     let order_flags = OrderColumnFlags::from_specs(prop_specs);
 
-    let frame_bytes = estimate_frame_payload_bytes(
-        n_particles,
-        has_cluster_id,
-        order_flags.has_psi4,
-        order_flags.has_psi6,
-        order_flags.has_q4,
-        order_flags.has_q6,
-    )?;
     budget.frame_number += 1;
-    budget.kept_frames += 1;
     let frame_number = budget.frame_number;
-    budget.payload_bytes = budget.payload_bytes.saturating_add(frame_bytes);
-    budget.check(&species_meta.species_names)?;
-
+    if budget.keep {
+        let frame_bytes = estimate_frame_payload_bytes(
+            n_particles,
+            has_cluster_id,
+            order_flags.has_psi4,
+            order_flags.has_psi6,
+            order_flags.has_q4,
+            order_flags.has_q6,
+        )?;
+        budget.kept_frames += 1;
+        budget.payload_bytes = budget.payload_bytes.saturating_add(frame_bytes);
+        budget.check(&species_meta.species_names)?;
+    }
+    let retained = if budget.keep { n_particles } else { 0 };
     let mut cols = FrameColumns::with_capacity(
-        n_particles,
+        retained,
         has_unwrapped,
         has_local_count,
         has_cluster_id,
@@ -344,14 +347,20 @@ pub(super) fn read_frame_particle_rows<R: BufRead>(
         if species_count != species_meta.species_names.len() {
             budget.check(&species_meta.species_names)?;
         }
-        cols.push_row(row, has_unwrapped, has_local_count);
+        if budget.keep {
+            budget.count_text(line_buf.len())?;
+            cols.push_row(row, has_unwrapped, has_local_count);
+        } else {
+            // A skipped row still contributes to dimension checks and species metadata.
+            cols.has_nonzero_z |= row.has_nonzero_z;
+        }
     }
 
     if !has_unwrapped {
         cols.unwrapped_positions = cols.positions.clone();
     }
     if !has_local_count {
-        cols.local_counts = vec![0.0; n_particles];
+        cols.local_counts = vec![0.0; retained];
     }
     Ok(cols)
 }

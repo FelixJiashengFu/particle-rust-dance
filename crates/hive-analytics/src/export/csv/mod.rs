@@ -12,6 +12,7 @@ use crate::msd::MsdPoint;
 use crate::rdf::RdfResult;
 use crate::thermo::{ThermoHistory, ThermoPoint};
 
+use super::decimal::Decimal;
 use super::{ensure_finite_f32, ensure_finite_f64, ensure_parent_dir};
 
 pub use structure::{
@@ -115,23 +116,12 @@ const OPTIONAL_COLUMNS: [OptionalColumn; 2] = [
     ("conserved_energy", |point| point.conserved_energy),
 ];
 
-/// Writes thermodynamic history CSV with an optional `#` comment header (provenance).
-///
-/// Per-species `<v^2>` columns use sanitized configured species names (`<name>_msqv`),
-/// falling back to `species_{s}_msqv` when a name is missing or empty. A `volume` column
-/// follows for runs at constant pressure, and `conserved_energy` for runs whose thermostat books
-/// the energy that it adds.
-pub fn write_thermo_csv_with_header(
-    path: &Path,
-    history: &ThermoHistory,
-    species_names: &[String],
-    comment_header: Option<&str>,
-) -> Result<()> {
+fn validate_thermo_history(history: &ThermoHistory) -> Result<()> {
     for (idx, pt) in history.points().iter().enumerate() {
         if !pt.time.is_finite() {
             bail!(
                 "cannot export thermo CSV: non-finite time ({}) at sample {idx} (step {})",
-                pt.time,
+                Decimal(pt.time),
                 pt.step
             );
         }
@@ -150,6 +140,14 @@ pub fn write_thermo_csv_with_header(
                 );
             }
         }
+        for (name, column) in OPTIONAL_COLUMNS {
+            if column(pt).is_some_and(|v| !v.is_finite()) {
+                bail!(
+                    "cannot export thermo CSV: non-finite {name} at sample {idx} (step {})",
+                    pt.step
+                );
+            }
+        }
         for (s, &v) in pt.per_species_msqv.iter().enumerate() {
             if !v.is_finite() {
                 bail!(
@@ -160,6 +158,22 @@ pub fn write_thermo_csv_with_header(
         }
     }
 
+    Ok(())
+}
+
+/// Writes thermodynamic history CSV with an optional `#` comment header (provenance).
+///
+/// Per-species `<v^2>` columns use sanitized configured species names (`<name>_msqv`),
+/// falling back to `species_{s}_msqv` when a name is missing or empty. A `volume` column
+/// follows for runs at constant pressure, and `conserved_energy` for runs whose thermostat books
+/// the energy that it adds.
+pub fn write_thermo_csv_with_header(
+    path: &Path,
+    history: &ThermoHistory,
+    species_names: &[String],
+    comment_header: Option<&str>,
+) -> Result<()> {
+    validate_thermo_history(history)?;
     write_csv_file(path, comment_header, |w| {
         let max_sp = history
             .points()
@@ -202,17 +216,17 @@ pub fn write_thermo_csv_with_header(
                 w,
                 "{},{:.8},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6}",
                 pt.step,
-                pt.time,
-                pt.kinetic_energy,
-                pt.potential_energy,
-                pt.total_energy,
-                pt.temperature,
-                pt.msqv,
-                pt.pressure
+                Decimal(pt.time),
+                Decimal(pt.kinetic_energy),
+                Decimal(pt.potential_energy),
+                Decimal(pt.total_energy),
+                Decimal(pt.temperature),
+                Decimal(pt.msqv),
+                Decimal(pt.pressure)
             )?;
             for s in 0..max_sp {
                 let v = pt.per_species_msqv.get(s).copied().unwrap_or(0.0);
-                write!(w, ",{v:.6}")?;
+                write!(w, ",{}", Decimal(v))?;
             }
             for s in 0..max_sp {
                 let c = pt.per_species_counts.get(s).copied().unwrap_or(0);
@@ -220,8 +234,10 @@ pub fn write_thermo_csv_with_header(
             }
             // A run that switched to a fixed box in between leaves the field empty there.
             for (_, value) in recorded.iter().flatten() {
-                let text = value(pt).map(|v| format!("{v:.6}")).unwrap_or_default();
-                write!(w, ",{text}")?;
+                w.write_all(b",")?;
+                if let Some(v) = value(pt) {
+                    write!(w, "{}", Decimal(v))?;
+                }
             }
             writeln!(w)?;
         }
@@ -325,11 +341,17 @@ pub fn write_msd_csv_with_header(
         writeln!(w)?;
 
         for pt in history {
-            write!(w, "{:.8},{:.6},{:.6}", pt.time, pt.msd, pt.diffusion_coeff)?;
+            write!(
+                w,
+                "{:.8},{},{}",
+                Decimal(pt.time),
+                Decimal(pt.msd),
+                Decimal(pt.diffusion_coeff)
+            )?;
             for s in 0..max_sp {
                 let sp_msd = pt.per_species_msd.get(s).copied().unwrap_or(0.0);
                 let sp_diff = pt.per_species_diffusion.get(s).copied().unwrap_or(0.0);
-                write!(w, ",{sp_msd:.6},{sp_diff:.6}")?;
+                write!(w, ",{},{}", Decimal(sp_msd), Decimal(sp_diff))?;
             }
             writeln!(w)?;
         }

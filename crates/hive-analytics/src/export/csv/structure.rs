@@ -5,7 +5,7 @@ use anyhow::{bail, Result};
 
 use crate::bonds::BondAnalysis;
 use crate::clustering::ClusterResult;
-use crate::export::{ensure_finite_f32, ensure_finite_f64};
+use crate::export::{decimal::Decimal, ensure_finite_f32, ensure_finite_f64};
 use crate::stats::DensityProfile;
 
 use super::{format_csv_field, sanitize_csv_header, write_csv_file};
@@ -66,7 +66,7 @@ pub fn write_order_history_csv_with_header(
     write_csv_file(path, comment_header, |w| {
         writeln!(w, "time,{col}")?;
         for &[t, val] in history {
-            writeln!(w, "{t:.8},{val:.6}")?;
+            writeln!(w, "{:.8},{}", Decimal(t), Decimal(val))?;
         }
         Ok(())
     })

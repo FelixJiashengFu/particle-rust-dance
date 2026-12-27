@@ -6,9 +6,7 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use hive_analytics::mixing::{mixing_series, MixingFrame, MixingSeries};
-use hive_analytics::replicates::{
-    aggregate_scalars, mean_finite, validate_replicates, ValidatedReplicates,
-};
+use hive_analytics::replicates::{aggregate_scalars, mean_finite, ValidatedReplicates};
 use hive_analytics::trajectory::{Fields, Trajectory};
 use hive_analytics::{write_mixing_frames_rows, write_mixing_pairs_rows};
 use serde_json::{json, Value};
@@ -120,25 +118,9 @@ fn write_json(
     w: &mut impl Write,
     args: &Args,
     validated: ValidatedReplicates,
-    reports: &[(String, MixingSeries)],
+    replicates: Vec<ReplicateOutput>,
+    single: Option<&MixingSeries>,
 ) -> Result<()> {
-    let mut replicates = Vec::with_capacity(reports.len());
-    for (path, report) in reports {
-        let scalars = mixing_scalars(report);
-        let curve = (!args.window.omit_curves).then(|| {
-            report
-                .frames
-                .iter()
-                .map(|f| serde_json::to_value(f).expect("serializable mixing frame"))
-                .collect()
-        });
-        replicates.push(ReplicateOutput {
-            path: path.clone(),
-            frames: report.frames.len(),
-            scalars,
-            curve,
-        });
-    }
     let summary = aggregate_scalars(SCALAR_KEYS, replicates.iter().map(|r| &r.scalars));
     let inputs: Vec<String> = args
         .window
@@ -168,16 +150,14 @@ fn write_json(
         "replicates": replicates,
     });
     // Preserve single-file MixingSeries top-level fields for backwards compatibility.
-    if let [(_, single)] = reports {
-        if !args.window.omit_curves {
-            let obj = payload.as_object_mut().expect("payload is object");
-            obj.insert("schema".into(), json!(single.schema));
-            obj.insert("dimensions".into(), json!(single.dimensions));
-            obj.insert("cutoff".into(), json!(single.cutoff));
-            obj.insert("every".into(), json!(single.every));
-            obj.insert("species".into(), json!(single.species));
-            obj.insert("frames".into(), serde_json::to_value(&single.frames)?);
-        }
+    if let Some(single) = single {
+        let obj = payload.as_object_mut().expect("payload is object");
+        obj.insert("schema".into(), json!(single.schema));
+        obj.insert("dimensions".into(), json!(single.dimensions));
+        obj.insert("cutoff".into(), json!(single.cutoff));
+        obj.insert("every".into(), json!(single.every));
+        obj.insert("species".into(), json!(single.species));
+        obj.insert("frames".into(), serde_json::to_value(&single.frames)?);
     }
     serde_json::to_writer_pretty(&mut *w, &payload)?;
     writeln!(w)?;
@@ -281,16 +261,33 @@ pub(super) fn run(args: Args) -> Result<()> {
             write_output(args.window.out.as_deref(), |w| write_html(w, &report))?;
         }
         OutputFormat::Json => {
-            let loaded = args.window.read_all(Fields::Positions)?;
-            let validated = validate_replicates(&loaded, false, None)?;
-            let mut reports = Vec::with_capacity(loaded.len());
-            for (path, traj) in &loaded {
-                let series = mixing_series(traj, args.cutoff, args.every.get())
-                    .with_context(|| format!("compute mixing for {}", path.display()))?;
-                reports.push((path.display().to_string(), series));
-            }
+            let mut single = None;
+            let (validated, replicates) =
+                args.window
+                    .analyze_each(Fields::Positions, false, None, |path, traj, _| {
+                        let report = mixing_series(traj, args.cutoff, args.every.get())
+                            .with_context(|| format!("compute mixing for {}", path.display()))?;
+                        let output = ReplicateOutput {
+                            path: path.display().to_string(),
+                            frames: report.frames.len(),
+                            scalars: mixing_scalars(&report),
+                            curve: (!args.window.omit_curves).then(|| {
+                                report
+                                    .frames
+                                    .iter()
+                                    .map(|f| {
+                                        serde_json::to_value(f).expect("serializable mixing frame")
+                                    })
+                                    .collect()
+                            }),
+                        };
+                        if args.window.trajectories.len() == 1 && !args.window.omit_curves {
+                            single = Some(report);
+                        }
+                        Ok(output)
+                    })?;
             write_output(args.window.out.as_deref(), |w| {
-                write_json(w, &args, validated, &reports)
+                write_json(w, &args, validated, replicates, single.as_ref())
             })?;
         }
     }

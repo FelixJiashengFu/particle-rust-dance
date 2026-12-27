@@ -1,6 +1,6 @@
 use super::{FrameReadbackRing, READBACK_RING_SLOTS};
+use crate::readback::wait_for_readback_callbacks;
 use pollster::block_on;
-use std::time::{Duration, Instant};
 
 fn headless_device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -86,15 +86,16 @@ fn ring_reuses_buffers_and_strips_row_padding() {
         assert!(encoded);
         queue.submit(Some(encoder.finish()));
 
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let mut got = Vec::new();
-        while got.is_empty() {
-            got = ring.poll(&device);
-            assert!(Instant::now() < deadline, "timed out polling frame ring");
-            if got.is_empty() {
-                std::thread::sleep(Duration::from_millis(1));
-            }
+        // The first poll starts mapping the encoded texture copy.
+        let mut got = ring.poll(&device);
+        if ring.has_inflight() {
+            wait_for_readback_callbacks(&device);
+            got.extend(ring.poll(&device));
         }
+        assert!(
+            !ring.has_inflight(),
+            "completed frame slot was not recycled"
+        );
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].width, w);
         assert_eq!(got[0].height, h);

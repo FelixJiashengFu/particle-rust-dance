@@ -1,4 +1,6 @@
-use std::collections::HashMap;
+mod origin;
+use crate::recent::Recent;
+use origin::Coordinates;
 
 use hive_core::ParticleSnapshot;
 use serde::{Deserialize, Serialize};
@@ -7,7 +9,7 @@ const DEFAULT_MSD_CAPACITY: usize = 4096;
 const MAX_MSD_SPECIES: usize = 256;
 
 /// Single mean-squared displacement sample and Einstein self-diffusion coefficient `D`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MsdPoint {
     pub time: f64,
     pub msd: f32,
@@ -33,8 +35,8 @@ pub struct MsdTracker {
     t0: f64,
     is_3d: bool,
     initialized: bool,
-    initial_coords: HashMap<u32, [f32; 3]>,
-    history: Vec<MsdPoint>,
+    initial_coords: Coordinates,
+    history: Recent<MsdPoint>,
     capacity: usize,
 }
 
@@ -54,8 +56,8 @@ impl MsdTracker {
             t0: 0.0,
             is_3d: false,
             initialized: false,
-            initial_coords: HashMap::new(),
-            history: Vec::new(),
+            initial_coords: Coordinates::Dense(Vec::new()),
+            history: Recent::new(Vec::new()),
             capacity: capacity.max(1),
         }
     }
@@ -67,46 +69,44 @@ impl MsdTracker {
             tracker.t0 = origin.time;
             tracker.is_3d = origin.is_3d;
             tracker.initialized = true;
-            tracker.initial_coords = origin.positions.into_iter().collect();
+            tracker.initial_coords = Coordinates::from_records(origin.positions.iter().copied());
         }
-        tracker.history = history;
+        tracker.history = Recent::new(history);
         tracker
     }
 
     /// The reference frame, once there is one.
     pub fn origin(&self) -> Option<MsdOrigin> {
-        self.initialized.then(|| {
-            let mut positions: Vec<_> = self.initial_coords.iter().map(|(&k, &v)| (k, v)).collect();
-            positions.sort_unstable_by_key(|(id, _)| *id);
-            MsdOrigin {
-                time: self.t0,
-                is_3d: self.is_3d,
-                positions,
-            }
+        self.initialized.then(|| MsdOrigin {
+            time: self.t0,
+            is_3d: self.is_3d,
+            positions: self.initial_coords.ordered(),
         })
     }
 
     /// Stores the reference unwrapped coordinates from `snapshot` and clears recorded history.
     pub fn reset(&mut self, snapshot: &ParticleSnapshot) {
+        if !snapshot.sim_time.is_finite() {
+            return;
+        }
         self.t0 = snapshot.sim_time;
         self.is_3d = snapshot.is_3d;
         self.initialized = true;
         self.history.clear();
-        self.initial_coords.clear();
-        self.initial_coords.reserve(snapshot.len());
-
         let coords = snapshot_unwrapped_or_pos(snapshot);
-        for (idx, &pos) in coords.iter().enumerate() {
-            let oid = snapshot.orig_ids.get(idx).copied().unwrap_or(idx as u32);
-            self.initial_coords.insert(oid, pos);
-        }
+        self.initial_coords = Coordinates::from_records(
+            coords
+                .iter()
+                .enumerate()
+                .map(|(i, &pos)| (snapshot.orig_ids.get(i).copied().unwrap_or(i as u32), pos)),
+        );
     }
 
     /// Clears both the reference coordinates and recorded MSD history.
     pub fn clear(&mut self) {
         self.initialized = false;
         self.t0 = 0.0;
-        self.initial_coords.clear();
+        self.initial_coords = Coordinates::Dense(Vec::new());
         self.history.clear();
     }
 
@@ -115,7 +115,17 @@ impl MsdTracker {
     }
 
     /// Computes MSD relative to the stored reference frame and appends an [`MsdPoint`] to history.
+    /// A non-finite or non-advancing timestamp leaves the tracker unchanged.
     pub fn sample(&mut self, snapshot: &ParticleSnapshot) -> MsdPoint {
+        if !snapshot.sim_time.is_finite()
+            || (self.initialized && snapshot.sim_time < self.t0)
+            || self
+                .history
+                .last()
+                .is_some_and(|last| snapshot.sim_time <= last.time)
+        {
+            return self.latest().cloned().unwrap_or_default();
+        }
         let max_type = snapshot
             .types
             .iter()
@@ -141,12 +151,6 @@ impl MsdTracker {
             return pt;
         }
 
-        if let Some(last) = self.history.last() {
-            if snapshot.sim_time <= last.time {
-                return last.clone();
-            }
-        }
-
         let coords = snapshot_unwrapped_or_pos(snapshot);
         let mut sum_dr2 = 0.0f64;
         let mut matched = 0usize;
@@ -155,7 +159,7 @@ impl MsdTracker {
 
         for (idx, &pos) in coords.iter().enumerate() {
             let oid = snapshot.orig_ids.get(idx).copied().unwrap_or(idx as u32);
-            if let Some(&p0) = self.initial_coords.get(&oid) {
+            if let Some(&p0) = self.initial_coords.get(oid) {
                 let dx = (pos[0] - p0[0]) as f64;
                 let dy = (pos[1] - p0[1]) as f64;
                 let dz = if self.is_3d && snapshot.is_3d {
@@ -266,11 +270,7 @@ impl MsdTracker {
     }
 
     fn push_point(&mut self, pt: MsdPoint) {
-        self.history.push(pt);
-        if self.history.len() > self.capacity {
-            let excess = self.history.len() - self.capacity;
-            self.history.drain(0..excess);
-        }
+        self.history.push_bounded(pt, self.capacity);
     }
 }
 
@@ -284,88 +284,4 @@ fn snapshot_unwrapped_or_pos(snapshot: &ParticleSnapshot) -> &[[f32; 3]] {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{MsdPoint, MsdTracker};
-    use crate::test_support::make_snap;
-    use hive_core::BoundaryMode;
-
-    #[test]
-    fn a_restored_tracker_continues_from_the_same_origin() {
-        let at = |x: f32, time: f64| {
-            let positions = vec![[x, 0.0, 0.0], [0.0, 2.0 * x, 0.0]];
-            let mut snap = make_snap(positions, false, BoundaryMode::Periodic, [50.0; 3]);
-            snap.orig_ids = vec![9, 4];
-            snap.sim_time = time;
-            snap
-        };
-        let mut tracker = MsdTracker::with_capacity(8);
-        assert_eq!(tracker.origin(), None);
-        tracker.sample(&at(1.0, 0.5));
-        tracker.sample(&at(2.0, 1.0));
-
-        let origin = tracker.origin().expect("sampled before");
-        assert_eq!(origin.positions[0], (4, [0.0, 2.0, 0.0]));
-        let mut restored = MsdTracker::restored(Some(origin), tracker.history().to_vec(), 8);
-        // Displacements 2 and 4 since the origin.
-        assert_eq!(restored.sample(&at(3.0, 1.5)).msd, 10.0);
-        tracker.sample(&at(3.0, 1.5));
-        assert_eq!(restored.history(), tracker.history());
-        assert_eq!(restored.origin_time(), 0.5);
-    }
-
-    fn msd_at(time: f64, msd: f32) -> MsdPoint {
-        MsdPoint {
-            time,
-            msd,
-            diffusion_coeff: msd * 0.25,
-            per_species_msd: Vec::new(),
-            per_species_diffusion: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn msd_tracker_at_time_handles_empty_matches_ties_bounds_and_non_finite() {
-        let mut tracker = MsdTracker::with_capacity(4);
-        assert_eq!(tracker.at_time(0.0), None);
-        assert_eq!(tracker.at_time(f64::NAN), None);
-
-        tracker.push_sample(msd_at(1.0, 0.1));
-        assert_eq!(tracker.at_time(0.0).map(|p| p.msd), Some(0.1));
-        assert_eq!(tracker.at_time(1.0).map(|p| p.msd), Some(0.1));
-        assert_eq!(tracker.at_time(5.0).map(|p| p.msd), Some(0.1));
-
-        tracker.push_sample(msd_at(2.0, 0.2));
-        tracker.push_sample(msd_at(4.0, 0.4));
-        tracker.push_sample(msd_at(10.0, 1.0));
-
-        // Exact matches
-        assert_eq!(tracker.at_time(1.0).map(|p| p.msd), Some(0.1));
-        assert_eq!(tracker.at_time(2.0).map(|p| p.msd), Some(0.2));
-        assert_eq!(tracker.at_time(4.0).map(|p| p.msd), Some(0.4));
-        assert_eq!(tracker.at_time(10.0).map(|p| p.msd), Some(1.0));
-
-        // Nearest neighbor
-        assert_eq!(tracker.at_time(1.4).map(|p| p.msd), Some(0.1));
-        assert_eq!(tracker.at_time(1.6).map(|p| p.msd), Some(0.2));
-        assert_eq!(tracker.at_time(6.9).map(|p| p.msd), Some(0.4));
-        assert_eq!(tracker.at_time(7.1).map(|p| p.msd), Some(1.0));
-
-        // Exact midpoint tie picks the earlier sample deterministically
-        assert_eq!(tracker.at_time(1.5).map(|p| p.msd), Some(0.1));
-        assert_eq!(tracker.at_time(3.0).map(|p| p.msd), Some(0.2));
-        assert_eq!(tracker.at_time(7.0).map(|p| p.msd), Some(0.4));
-
-        // Out-of-range clamping
-        assert_eq!(tracker.at_time(-10.0).map(|p| p.msd), Some(0.1));
-        assert_eq!(tracker.at_time(99.0).map(|p| p.msd), Some(1.0));
-
-        // Capacity eviction clamps earlier times to the oldest retained sample
-        tracker.push_sample(msd_at(12.0, 1.2));
-        assert_eq!(tracker.at_time(1.0).map(|p| p.msd), Some(0.2));
-
-        // Non-finite inputs return None
-        assert_eq!(tracker.at_time(f64::NAN), None);
-        assert_eq!(tracker.at_time(f64::INFINITY), None);
-        assert_eq!(tracker.at_time(f64::NEG_INFINITY), None);
-    }
-}
+mod tests;

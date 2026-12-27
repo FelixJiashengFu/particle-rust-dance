@@ -3,9 +3,7 @@ use std::time::Instant;
 
 use crate::config_io::load_config_source;
 use anyhow::{bail, Result};
-use hive_analytics::{
-    adapt_config_to_trajectory_frame, config_from_trajectory_frame, read_extended_xyz_frames,
-};
+use hive_analytics::{adapt_config_to_trajectory_frame, config_from_trajectory_frame};
 use hive_core::{ensure_valid_config, ParticleSnapshot, SimulationConfig};
 use hive_gpu::{Camera3D, CameraPreset, GpuSimulation, SceneRenderer};
 
@@ -81,6 +79,7 @@ pub(crate) fn render_backend_to_png(
 
 /// Executes the `render` subcommand producing a high-resolution offscreen PNG.
 pub fn cmd_render(args: RenderArgs) -> Result<()> {
+    super::outputs::check_render_output(&args)?;
     if let Some(theme_id) = args.theme.as_deref() {
         let _ = resolve_theme_backdrop(theme_id, args.height)?;
     }
@@ -90,12 +89,9 @@ pub fn cmd_render(args: RenderArgs) -> Result<()> {
         .as_deref()
         .or(args.config_file.as_deref());
     let (cfg, mut sim, t0) = if let Some(xyz_path) = &args.from_xyz {
-        let mut parsed_frames = read_extended_xyz_frames(xyz_path)?;
-        let frame_idx = args
-            .frame
-            .unwrap_or(FrameSelector::Last)
-            .resolve(parsed_frames.len())?;
-        let snap = &parsed_frames[frame_idx].snapshot;
+        let selector = args.frame.unwrap_or(FrameSelector::Last);
+        let (_, mut frame) = super::start::selected_frame(xyz_path, selector)?;
+        let snap = &frame.snapshot;
         let cfg = if config_path.is_some() || args.source.preset.is_some() {
             let loaded = load_config_source(
                 config_path,
@@ -104,7 +100,7 @@ pub fn cmd_render(args: RenderArgs) -> Result<()> {
             )?;
             let cfg = adapt_config_to_trajectory_frame(&loaded.config, snap)?;
             hive_analytics::hydrate::align_frames_to_config(
-                &mut parsed_frames[frame_idx..=frame_idx],
+                std::slice::from_mut(&mut frame),
                 &cfg,
             )?;
             cfg
@@ -118,7 +114,7 @@ pub fn cmd_render(args: RenderArgs) -> Result<()> {
             ensure_valid_config(&cfg)?;
             cfg
         };
-        let snap = &parsed_frames[frame_idx].snapshot;
+        let snap = &frame.snapshot;
         let t0 = Instant::now();
         let mut sim = GpuSimulation::new_headless_from_snapshot(&cfg, snap)?;
         prepare_colors(&mut sim, &cfg, args.color_mode, Some(snap))?;

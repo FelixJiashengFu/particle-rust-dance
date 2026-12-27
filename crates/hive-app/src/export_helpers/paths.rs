@@ -5,6 +5,27 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{ensure, Context, Result};
 use same_file::Handle;
 
+impl<'a> super::ExportTargets<'a> {
+    /// File outputs common to run, analyze and the trajectory bundle alias.
+    pub(crate) fn named_files(&self) -> Vec<(&'static str, &'a Path)> {
+        [
+            ("--out-csv", self.out_csv),
+            ("--out-json", self.out_json),
+            ("--out-speeds", self.out_speeds),
+            ("--out-rdf", self.out_rdf),
+            ("--out-msd", self.out_msd),
+            ("--out-clusters", self.out_clusters),
+            ("--out-sq", self.out_sq),
+            ("--out-density", self.out_density),
+            ("--out-materials", self.out_materials),
+            ("--out-mixing", self.out_mixing),
+        ]
+        .into_iter()
+        .filter_map(|(flag, path)| Some((flag, path?)))
+        .collect()
+    }
+}
+
 /// Flat files produced by AnalyticsExportBundle::write_bundle_dir.
 pub(crate) const BUNDLE_FILES: [(&str, Option<&str>); 13] = [
     ("manifest.json", None),

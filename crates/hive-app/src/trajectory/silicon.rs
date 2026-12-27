@@ -2,7 +2,6 @@
 use std::io::Write;
 
 use anyhow::{ensure, Result};
-use hive_analytics::replicates::validate_replicates;
 use hive_analytics::silicon::{silicon_order as compute_silicon, silicon_scalars, SiliconResult};
 use hive_analytics::trajectory::{Fields, Trajectory};
 use serde_json::json;
@@ -112,39 +111,37 @@ pub(super) fn run(
             })?;
         }
         OutputFormat::Json => {
-            let loaded = window.read_all(Fields::Positions)?;
-            let validated = validate_replicates(&loaded, false, None)?;
-            let mut replicates = Vec::with_capacity(loaded.len());
-            for (path, data) in &loaded {
-                let result = compute_silicon(
-                    data,
-                    &target_species,
-                    cutoff,
-                    per_site && !window.omit_curves,
-                )?;
-                let scalars = silicon_scalars(&result.frames);
-                let curve = (!window.omit_curves).then(|| {
-                    if per_site {
-                        result
-                            .sites
-                            .iter()
-                            .map(|r| serde_json::to_value(r).expect("serializable row"))
-                            .collect()
-                    } else {
-                        result
-                            .frames
-                            .iter()
-                            .map(|r| serde_json::to_value(r).expect("serializable row"))
-                            .collect()
-                    }
-                });
-                replicates.push(ReplicateOutput {
-                    path: path.display().to_string(),
-                    frames: data.frames.len(),
-                    scalars,
-                    curve,
-                });
-            }
+            let (validated, replicates) =
+                window.analyze_each(Fields::Positions, false, None, |path, data, _| {
+                    let result = compute_silicon(
+                        data,
+                        &target_species,
+                        cutoff,
+                        per_site && !window.omit_curves,
+                    )?;
+                    let scalars = silicon_scalars(&result.frames);
+                    let curve = (!window.omit_curves).then(|| {
+                        if per_site {
+                            result
+                                .sites
+                                .iter()
+                                .map(|r| serde_json::to_value(r).expect("serializable row"))
+                                .collect()
+                        } else {
+                            result
+                                .frames
+                                .iter()
+                                .map(|r| serde_json::to_value(r).expect("serializable row"))
+                                .collect()
+                        }
+                    });
+                    Ok(ReplicateOutput {
+                        path: path.display().to_string(),
+                        frames: data.frames.len(),
+                        scalars,
+                        curve,
+                    })
+                })?;
             write_output(window.out.as_deref(), |out| {
                 write_json_summary(
                     out,

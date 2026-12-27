@@ -1,11 +1,11 @@
 //! Extended XYZ header parsing: key/value tokenization, `Properties` descriptor validation,
 //! frame count parsing, and species metadata accumulation.
 
-use std::collections::HashMap;
 use std::io::BufRead;
 
+use super::metadata::SpeciesMetadataAcc;
 use anyhow::{bail, ensure, Context, Result};
-use hive_core::{MAX_PARTICLE_COUNT, MAX_SPECIES_COUNT};
+use hive_core::MAX_PARTICLE_COUNT;
 
 use super::lattice::parse_orthorhombic_lattice;
 use super::{shown, MAX_EXTXYZ_COLUMNS};
@@ -206,104 +206,6 @@ fn parse_pbc(raw: &str) -> Option<[bool; 3]> {
     tokens.next().is_none().then_some(flags)
 }
 
-fn parse_species_metadata(
-    raw: &str,
-    field: &str,
-    line_no: usize,
-    by_name: &mut HashMap<String, f32>,
-    positional: &mut Vec<f32>,
-) -> Result<()> {
-    let mut parsed_positional = Vec::new();
-    for tok in raw.split_whitespace() {
-        if let Some((name, val_str)) = tok.rsplit_once(':') {
-            if !name.is_empty() {
-                if let Ok(v) = val_str.parse::<f32>() {
-                    if v.is_finite() && v > 0.0 {
-                        if !by_name.contains_key(name) && by_name.len() >= MAX_SPECIES_COUNT {
-                            bail!(
-                                "line {line_no}: {field} species count exceeds the maximum allowed ({MAX_SPECIES_COUNT})"
-                            );
-                        }
-                        by_name.insert(name.to_string(), v);
-                    }
-                }
-            }
-        } else if let Ok(v) = tok.parse::<f32>() {
-            if v.is_finite() && v > 0.0 {
-                if parsed_positional.len() >= MAX_SPECIES_COUNT {
-                    bail!(
-                        "line {line_no}: {field} positional species count exceeds the maximum allowed ({MAX_SPECIES_COUNT})"
-                    );
-                }
-                parsed_positional.push(v);
-            }
-        }
-    }
-    if positional.is_empty() && !parsed_positional.is_empty() {
-        *positional = parsed_positional;
-    }
-    Ok(())
-}
-
-#[derive(Clone, Default)]
-pub(super) struct SpeciesMetadataAcc {
-    pub(super) species_map: HashMap<String, u32>,
-    pub(super) species_names: Vec<String>,
-    pub(super) masses_by_name: HashMap<String, f32>,
-    pub(super) radii_by_name: HashMap<String, f32>,
-    pub(super) positional_masses: Vec<f32>,
-    pub(super) positional_radii: Vec<f32>,
-}
-
-impl SpeciesMetadataAcc {
-    pub(super) fn intern_species(&mut self, sp_name: &str, line_no: usize) -> Result<u32> {
-        if let Some(&existing) = self.species_map.get(sp_name) {
-            Ok(existing)
-        } else {
-            if self.species_names.len() >= MAX_SPECIES_COUNT {
-                bail!(
-                    "line {line_no}: distinct species count exceeds the maximum allowed ({MAX_SPECIES_COUNT})"
-                );
-            }
-            let new_id = self.species_names.len() as u32;
-            self.species_names.push(sp_name.to_string());
-            self.species_map.insert(sp_name.to_string(), new_id);
-            Ok(new_id)
-        }
-    }
-
-    pub(super) fn record_row_metadata(
-        &mut self,
-        sp_name: Option<&str>,
-        row_mass: Option<f32>,
-        row_radius: Option<f32>,
-        line_no: usize,
-    ) -> Result<()> {
-        let key = sp_name.unwrap_or("A");
-        if let Some(m) = row_mass {
-            if !self.masses_by_name.contains_key(key) {
-                if self.masses_by_name.len() >= MAX_SPECIES_COUNT {
-                    bail!(
-                        "line {line_no}: species mass metadata exceeds the maximum allowed ({MAX_SPECIES_COUNT})"
-                    );
-                }
-                self.masses_by_name.insert(key.to_string(), m);
-            }
-        }
-        if let Some(r) = row_radius {
-            if !self.radii_by_name.contains_key(key) {
-                if self.radii_by_name.len() >= MAX_SPECIES_COUNT {
-                    bail!(
-                        "line {line_no}: species radius metadata exceeds the maximum allowed ({MAX_SPECIES_COUNT})"
-                    );
-                }
-                self.radii_by_name.insert(key.to_string(), r);
-            }
-        }
-        Ok(())
-    }
-}
-
 pub(super) struct ParsedHeader {
     pub(super) kvs: Vec<(String, String)>,
     pub(super) lattice: Option<[f32; 3]>,
@@ -377,6 +279,7 @@ pub(super) fn parse_frame_header(
     line_no: usize,
     species_meta: &mut SpeciesMetadataAcc,
 ) -> Result<ParsedHeader> {
+    species_meta.frame = frame_no;
     let kvs = parse_extxyz_header_kv(header_line);
     let mut raw_lattice: Option<&str> = None;
     let mut pbc_flags: Option<[bool; 3]> = None;
@@ -418,24 +321,12 @@ pub(super) fn parse_frame_header(
             "properties" => {
                 props = Some(parse_properties_spec(v)?);
             }
-            "speciesmasses" => {
-                parse_species_metadata(
-                    v,
-                    "SpeciesMasses",
-                    line_no,
-                    &mut species_meta.masses_by_name,
-                    &mut species_meta.positional_masses,
-                )?;
-            }
-            "speciesradii" => {
-                parse_species_metadata(
-                    v,
-                    "SpeciesRadii",
-                    line_no,
-                    &mut species_meta.radii_by_name,
-                    &mut species_meta.positional_radii,
-                )?;
-            }
+            "speciesmasses" => species_meta
+                .masses
+                .header(v, "SpeciesMasses", frame_no, line_no)?,
+            "speciesradii" => species_meta
+                .radii
+                .header(v, "SpeciesRadii", frame_no, line_no)?,
             _ => {}
         }
     }

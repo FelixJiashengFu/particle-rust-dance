@@ -2,7 +2,7 @@ mod engine;
 mod pack;
 mod snapshot;
 
-pub use snapshot::dense_id_order;
+pub use snapshot::{dense_id_order, dense_id_permutation};
 
 use std::sync::Arc;
 

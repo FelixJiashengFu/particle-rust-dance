@@ -2,7 +2,7 @@
 use std::io::Write;
 
 use anyhow::{ensure, Result};
-use hive_analytics::replicates::{plateau_window_info, validate_replicates};
+use hive_analytics::replicates::plateau_window_info;
 use hive_analytics::trajectory::{Fields, Trajectory};
 use hive_analytics::transport::{
     charge_transport as compute_transport, transport_scalars, ChargeTransportRow as TransportRow,
@@ -86,26 +86,24 @@ pub(super) fn run(
             })?;
         }
         OutputFormat::Json => {
-            let loaded = window.read_all(Fields::Unwrapped)?;
-            let validated = validate_replicates(&loaded, true, max_lag)?;
+            let (validated, replicates) =
+                window.analyze_each(Fields::Unwrapped, true, max_lag, |path, data, _| {
+                    let rows = compute_transport(data, &charge, kbt, max_lag)?;
+                    let scalars = transport_scalars(&rows);
+                    let curve = (!window.omit_curves).then(|| {
+                        rows.iter()
+                            .map(|r| serde_json::to_value(r).expect("serializable row"))
+                            .collect()
+                    });
+                    Ok(ReplicateOutput {
+                        path: path.display().to_string(),
+                        frames: data.frames.len(),
+                        scalars,
+                        curve,
+                    })
+                })?;
             let (resolved_max_lag, dt) = validated.lag_grid.expect("lag grid validated");
             let pw = plateau_window_info(resolved_max_lag, dt);
-            let mut replicates = Vec::with_capacity(loaded.len());
-            for (path, data) in &loaded {
-                let rows = compute_transport(data, &charge, kbt, max_lag)?;
-                let scalars = transport_scalars(&rows);
-                let curve = (!window.omit_curves).then(|| {
-                    rows.iter()
-                        .map(|r| serde_json::to_value(r).expect("serializable row"))
-                        .collect()
-                });
-                replicates.push(ReplicateOutput {
-                    path: path.display().to_string(),
-                    frames: data.frames.len(),
-                    scalars,
-                    curve,
-                });
-            }
             write_output(window.out.as_deref(), |out| {
                 write_json_summary(
                     out,

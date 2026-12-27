@@ -291,34 +291,21 @@ fn filter_step_window(
     start_step: Option<u64>,
     stop_step: Option<u64>,
 ) -> Result<Vec<ExtendedXyzFrame>> {
-    if let (Some(start), Some(stop)) = (start_step, stop_step) {
-        ensure!(
-            stop >= start,
-            "Invalid step window: stop step ({stop}) must be >= start step ({start})"
-        );
-    }
+    let steps = crate::export::StepWindow::new(start_step, stop_step)?;
     ensure!(!parsed_frames.is_empty(), "Trajectory contains no frames");
-
-    let (mut min_step, mut max_step) = (u64::MAX, 0u64);
-    for frame in &parsed_frames {
-        min_step = min_step.min(frame.snapshot.step);
-        max_step = max_step.max(frame.snapshot.step);
+    if start_step.is_none() && stop_step.is_none() {
+        return Ok(parsed_frames);
     }
-
-    let retained: Vec<ExtendedXyzFrame> = parsed_frames
-        .into_iter()
-        .filter(|frame| {
-            start_step.is_none_or(|start| frame.snapshot.step >= start)
-                && stop_step.is_none_or(|stop| frame.snapshot.step <= stop)
-        })
-        .collect();
-
+    let (mut min_step, mut max_step) = (u64::MAX, 0u64);
+    let mut retained = parsed_frames;
+    retained.retain(|frame| {
+        let step = frame.snapshot.step;
+        min_step = min_step.min(step);
+        max_step = max_step.max(step);
+        steps.contains(step)
+    });
     if retained.is_empty() {
-        let start_label = start_step.map_or_else(|| "*".to_string(), |s| s.to_string());
-        let stop_label = stop_step.map_or_else(|| "*".to_string(), |s| s.to_string());
-        bail!(
-            "No trajectory frames fall within step window [{start_label}..={stop_label}] (available steps: {min_step}..={max_step})"
-        );
+        return Err(steps.empty(min_step, max_step));
     }
     Ok(retained)
 }

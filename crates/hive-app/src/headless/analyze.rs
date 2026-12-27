@@ -6,7 +6,7 @@ use crate::export_helpers::{
 };
 use anyhow::Result;
 use hive_analytics::{
-    compute_thermo, hydrate_trajectory, read_extended_xyz_frames, AnalyticsExportConfig,
+    compute_thermo, hydrate_trajectory, read_extended_xyz_window, AnalyticsExportConfig,
     HydratedTrajectory, OrderCutoffCache, OrderHydrationPolicy, RunProvenance,
     TrajectoryHydrationOptions, DEFAULT_MAX_HEAVY_PARTICLES,
 };
@@ -44,7 +44,16 @@ pub(crate) fn hydrate_analysis_trajectory(args: &AnalyzeArgs) -> Result<Hydrated
             pre_overrides = Some(ov);
         }
     }
-    let mut parsed_frames = read_extended_xyz_frames(&args.trajectory)?;
+    let max_frame_index = match args.frame {
+        FrameSelector::Index(idx) => Some(idx),
+        FrameSelector::Last => None,
+    };
+    let mut parsed_frames = read_extended_xyz_window(
+        &args.trajectory,
+        args.start_step,
+        args.stop_step,
+        max_frame_index,
+    )?;
     // Filtered order columns are useful for replay, but they do not describe
     // default all-particle order. Legacy unmarked XYZ frames remain reusable.
     for frame in &mut parsed_frames {
@@ -62,10 +71,6 @@ pub(crate) fn hydrate_analysis_trajectory(args: &AnalyzeArgs) -> Result<Hydrated
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("trajectory.xyz");
-    let max_frame_index = match args.frame {
-        FrameSelector::Index(idx) => Some(idx),
-        FrameSelector::Last => None,
-    };
     let need_bundle = ExportTargets::from_analyze_args(args).needs_bundle();
     let order_policy = if need_bundle && !recompute_order(args) {
         let max_heavy_particles = args
@@ -83,9 +88,6 @@ pub(crate) fn hydrate_analysis_trajectory(args: &AnalyzeArgs) -> Result<Hydrated
         &TrajectoryHydrationOptions {
             name: Some(fallback_name),
             config: loaded_cfg.as_ref().map(|c| &c.config),
-            start_step: args.start_step,
-            stop_step: args.stop_step,
-            max_frame_index,
             // Analyze exports mixing for the target frame only.
             mixing_history_capacity: Some(0),
             order_policy,
@@ -133,6 +135,7 @@ fn build_analyze_export_config(
 
 /// Executes the `analyze` subcommand over a saved Extended XYZ trajectory (`.xyz` or `.xyz.gz`).
 pub fn cmd_analyze(args: AnalyzeArgs) -> Result<()> {
+    super::outputs::check_analyze_outputs(&args)?;
     let mut analysis = hydrate_analysis_trajectory(&args)?;
     let hydrated = &mut analysis.hydrated;
     let frame_idx = analysis.frame_idx;

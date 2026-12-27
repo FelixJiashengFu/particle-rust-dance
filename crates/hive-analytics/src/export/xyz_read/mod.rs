@@ -1,8 +1,14 @@
 mod budget;
 mod header;
 mod lattice;
+mod metadata;
 mod reconcile;
 mod rows;
+mod selection;
+
+pub use selection::read_extended_xyz_window;
+use selection::Selection;
+pub(crate) use selection::StepWindow;
 
 #[cfg(test)]
 mod tests;
@@ -16,13 +22,14 @@ use hive_core::{BoundaryMode, ParticleSnapshot};
 use crate::order::OrderMetrics;
 
 pub use budget::estimate_extended_xyz_frame_bytes;
-pub(crate) use budget::trajectory_reader;
+pub(crate) use budget::{trajectory_reader, window_reader, SelectedBytes};
 pub(crate) use header::parse_extxyz_header_kv;
 pub(crate) use lattice::parse_orthorhombic_lattice;
 
-use budget::{LineLimit, ParsedBudget};
-use header::{parse_frame_header, read_next_particle_count, SpeciesMetadataAcc};
-use reconcile::{backfill_species_metadata, reconcile_order_metrics, resolve_box_size};
+use budget::ParsedBudget;
+use header::{parse_frame_header, read_next_particle_count};
+use metadata::SpeciesMetadataAcc;
+use reconcile::{reconcile_order_metrics, resolve_box_size};
 use rows::read_frame_particle_rows;
 
 /// Maximum number of frames `read_extended_xyz_frames_from_reader` will load from a trajectory.
@@ -220,7 +227,11 @@ struct FrameReader<'a, R> {
 
 impl<R: BufRead> FrameReader<'_, R> {
     /// Reads the frame number `index`, or nothing at the end of the data.
-    fn next_frame(&mut self, index: usize) -> Result<Option<ExtendedXyzFrame>> {
+    fn next_frame(
+        &mut self,
+        index: usize,
+        selection: Selection,
+    ) -> Result<Option<ExtendedXyzFrame>> {
         self.in_frame = false;
         let Some(n_particles) =
             read_next_particle_count(&mut self.reader, &mut self.line, &mut self.line_no)?
@@ -228,7 +239,11 @@ impl<R: BufRead> FrameReader<'_, R> {
             return Ok(None);
         };
         self.in_frame = true;
-        self.check_limits(n_particles)?;
+        let count_line = self.line_no;
+        let count_bytes = self.line.len();
+        if !matches!(selection, Selection::Window { .. }) {
+            self.check_limits(n_particles, count_line)?;
+        }
 
         let frame_no = index + 1;
         self.line.clear();
@@ -239,8 +254,18 @@ impl<R: BufRead> FrameReader<'_, R> {
         }
         self.line_no += 1;
         let header_line_no = self.line_no;
-        let header_line = self.line.trim().to_string();
-        let header = parse_frame_header(&header_line, frame_no, header_line_no, &mut self.species)?;
+        let header = parse_frame_header(
+            self.line.trim(),
+            frame_no,
+            header_line_no,
+            &mut self.species,
+        )?;
+        let step = header.step_val.unwrap_or(index as u64);
+        self.budget.keep = selection.keeps(step, self.budget.kept_frames);
+        if self.budget.keep && matches!(selection, Selection::Window { .. }) {
+            self.check_limits(n_particles, count_line)?;
+            self.budget.count_text(count_bytes + self.line.len())?;
+        }
         let cols = read_frame_particle_rows(
             &mut self.reader,
             &mut self.line,
@@ -257,8 +282,7 @@ impl<R: BufRead> FrameReader<'_, R> {
         Ok(Some(frame))
     }
 
-    fn check_limits(&mut self, n_particles: usize) -> Result<()> {
-        let line_no = self.line_no;
+    fn check_limits(&mut self, n_particles: usize, line_no: usize) -> Result<()> {
         if self.budget.kept_frames >= self.limits.frames {
             bail!(
                 "line {line_no}: trajectory frame count exceeds the maximum allowed ({})",
@@ -315,9 +339,23 @@ fn parse_frames<R: BufRead>(
     only: Option<Option<usize>>,
     name: &str,
 ) -> Result<(usize, Vec<ExtendedXyzFrame>)> {
+    let selection = only.map_or(Selection::All, Selection::Single);
+    parse_selected(reader, limits, selection, name)
+}
+
+fn parse_selected<R: BufRead>(
+    reader: R,
+    limits: &Limits,
+    selection: Selection,
+    name: &str,
+) -> Result<(usize, Vec<ExtendedXyzFrame>)> {
     let mut frames: Vec<ExtendedXyzFrame> = Vec::new();
     let mut count = 0usize;
-    let wanted = only.flatten();
+    let (mut min_step, mut max_step) = (u64::MAX, 0);
+    let wanted = match selection {
+        Selection::Single(index) => index,
+        _ => None,
+    };
     let mut reader = FrameReader {
         reader,
         limits,
@@ -326,26 +364,36 @@ fn parse_frames<R: BufRead>(
         in_frame: false,
         total_particles: 0,
         species: SpeciesMetadataAcc::default(),
-        budget: ParsedBudget::new(limits.bytes),
+        budget: ParsedBudget::new(limits.bytes, matches!(selection, Selection::Window { .. })),
         prev_time: None,
     };
 
     while wanted.is_none_or(|index| count <= index) {
-        if only.is_some() {
+        if matches!(selection, Selection::Single(_)) {
             reader.release();
         }
         let species = reader.species.clone();
-        match reader.next_frame(count) {
+        let budget = reader.budget;
+        match reader.next_frame(count, selection) {
             Ok(None) => break,
-            Ok(Some(frame)) => {
-                if only.is_some() {
+            Ok(Some(mut frame)) => {
+                if matches!(selection, Selection::Single(_)) {
                     frames.clear();
                 }
-                frames.push(frame);
+                min_step = min_step.min(frame.snapshot.step);
+                max_step = max_step.max(frame.snapshot.step);
+                reader.species.capture(&mut frame.snapshot);
+                if reader.budget.keep {
+                    frames.push(frame);
+                }
                 count += 1;
             }
             // A frame that was asked for by its index has to be complete itself.
             Err(err) if count == 0 || wanted.is_some() || !reader.ended_inside_frame(&err) => {
+                if matches!(selection, Selection::Window { .. }) {
+                    return Err(err)
+                        .with_context(|| format!("failed to parse Extended XYZ file {name}"));
+                }
                 return Err(err);
             }
             Err(err) => {
@@ -354,17 +402,23 @@ fn parse_frames<R: BufRead>(
                 );
                 // Without a part of a species name from the end of the data.
                 reader.species = species;
+                reader.budget = budget;
                 break;
             }
         }
     }
 
     if frames.is_empty() {
+        if let Selection::Window { steps, .. } = selection {
+            if count != 0 {
+                return Err(steps.empty(min_step, max_step));
+            }
+        }
         bail!("Extended XYZ file contains no frames");
     }
 
     reader.budget.check(&reader.species.species_names)?;
-    backfill_species_metadata(&mut frames, reader.species);
+    reader.species.finish(&mut frames);
     Ok((count, frames))
 }
 
@@ -411,8 +465,7 @@ pub fn read_extended_xyz_frame(
     path: &Path,
     index: Option<usize>,
 ) -> Result<(usize, ExtendedXyzFrame)> {
-    let (reader, _) = trajectory_reader(path, u64::MAX)?;
-    let reader = LineLimit::new(reader);
+    let reader = window_reader(path)?;
     let limits = Limits {
         frames: MAX_TRAJECTORY_FRAMES,
         particles: MAX_TRAJECTORY_TOTAL_PARTICLES,

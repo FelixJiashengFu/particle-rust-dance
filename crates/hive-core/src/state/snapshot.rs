@@ -8,9 +8,15 @@ use crate::{AuxParticleGpu, ParticleGpu, SimulationConfig, SpeciesGpu};
 /// Imported frames may have sparse or repeated IDs. The caller supplies its own tie-breaking
 /// order in that case. Memory use depends on the particle count, never on the largest ID.
 pub fn dense_id_order(particles: &[ParticleGpu]) -> Option<Vec<usize>> {
-    let mut order = vec![usize::MAX; particles.len()];
-    for (i, p) in particles.iter().enumerate() {
-        let source = order.get_mut(p.orig_id() as usize)?;
+    dense_id_permutation(particles.iter().map(ParticleGpu::orig_id))
+}
+
+/// Inverse permutation of a dense ID column, shared by checkpoints and trajectory writers.
+/// Missing, repeated or out-of-range IDs require the caller's fallback ordering.
+pub fn dense_id_permutation(ids: impl ExactSizeIterator<Item = u32>) -> Option<Vec<usize>> {
+    let mut order = vec![usize::MAX; ids.len()];
+    for (i, id) in ids.enumerate() {
+        let source = order.get_mut(id as usize)?;
         if *source != usize::MAX {
             return None;
         }

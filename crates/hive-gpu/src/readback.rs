@@ -19,6 +19,19 @@ pub(crate) use sync_staging::{
     map_buffer_read_after, map_buffer_read_sync, SyncSnapshotReadbackRequest, SyncSnapshotStaging,
 };
 
+/// Test-only synchronization for one batch of staging copies. A busy software
+/// adapter can finish the copy after a short host-side polling deadline. Wait
+/// for wgpu to service its callbacks, with a finite timeout for a stuck device.
+#[cfg(test)]
+pub(crate) fn wait_for_readback_callbacks(device: &wgpu::Device) {
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(60)),
+        })
+        .expect("GPU readback submission and mapping callbacks must finish");
+}
+
 /// Like [`wgpu::Device::poll`], but the loss of the device is an error.
 pub(crate) fn poll_device(device: &wgpu::Device, poll: wgpu::PollType) -> anyhow::Result<()> {
     without_panic(|| device.poll(poll)).map(|_| ())

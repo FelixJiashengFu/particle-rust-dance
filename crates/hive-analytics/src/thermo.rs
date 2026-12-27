@@ -2,6 +2,7 @@ use hive_core::{GpuStatsOut, Minimization, ParticleSnapshot, SimulationConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::health::{FrameHealth, HealthLog};
+use crate::recent::Recent;
 use crate::spatial::effective_box_volume;
 
 const DEFAULT_HISTORY_CAPACITY: usize = 2048;
@@ -51,7 +52,7 @@ impl ThermoPoint {
 /// Bounded buffer of thermodynamic time-series samples.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThermoHistory {
-    points: Vec<ThermoPoint>,
+    points: Recent<ThermoPoint>,
     capacity: usize,
     /// Written by runs that check their frames, empty otherwise.
     #[serde(default, skip_serializing_if = "HealthLog::is_empty")]
@@ -72,7 +73,7 @@ impl ThermoHistory {
     pub fn new(capacity: usize) -> Self {
         let cap = capacity.max(1);
         Self {
-            points: Vec::with_capacity(cap.min(4096)),
+            points: Recent::new(Vec::with_capacity(cap.min(4096))),
             capacity: cap,
             health: HealthLog::default(),
             minimization: None,
@@ -94,21 +95,27 @@ impl ThermoHistory {
     }
 
     pub fn push(&mut self, point: ThermoPoint) {
+        if !point.time.is_finite() {
+            return;
+        }
         if let Some(last) = self.points.last() {
             if point.step < last.step || point.time < last.time {
                 // Step or time moved backward: a reset or a new preset.
-                self.points.clear();
+                self.clear();
             } else if point.step <= last.step && point.time <= last.time {
                 return;
             }
         }
-        self.push_bounded(point);
+        self.points.push_bounded(point, self.capacity);
     }
 
     /// Appends `point` only when it advances monotonically past the latest sample.
     /// Out-of-order or duplicate samples are ignored instead of clearing history;
     /// callers must use [`Self::clear`] for explicit resets.
     pub fn push_monotonic(&mut self, point: ThermoPoint) -> bool {
+        if !point.time.is_finite() {
+            return false;
+        }
         if let Some(last) = self.points.last() {
             if point.step < last.step
                 || point.time < last.time
@@ -117,16 +124,8 @@ impl ThermoHistory {
                 return false;
             }
         }
-        self.push_bounded(point);
+        self.points.push_bounded(point, self.capacity);
         true
-    }
-
-    fn push_bounded(&mut self, point: ThermoPoint) {
-        self.points.push(point);
-        if self.points.len() > self.capacity {
-            let excess = self.points.len() - self.capacity;
-            self.points.drain(0..excess);
-        }
     }
 
     pub fn clear(&mut self) {
@@ -137,7 +136,7 @@ impl ThermoHistory {
 
     /// Removes all thermodynamic samples strictly after `max_step` (used when branching from a historical frame).
     pub fn truncate_after_step(&mut self, max_step: u64) {
-        self.points.retain(|p| p.step <= max_step);
+        self.points.compact().retain(|p| p.step <= max_step);
         self.health.truncate_after_step(max_step);
     }
 
@@ -187,7 +186,7 @@ impl ThermoHistory {
         self.capacity = capacity.max(1);
         if self.points.len() > self.capacity {
             let excess = self.points.len() - self.capacity;
-            self.points.drain(0..excess);
+            self.points.compact().drain(0..excess);
         }
     }
 }
