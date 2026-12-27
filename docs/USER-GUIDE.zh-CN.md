@@ -1,4 +1,4 @@
-# Particle/Dance v0.19.0 完整使用指南
+# Particle/Dance v0.20.0 完整使用指南
 
 [科研流程、独立复算与 AI 工具](RESEARCH.md)
 
@@ -1141,12 +1141,15 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 
 - `simulation` 设置 `count`、`dT`、`size`、`threeDimensions`、`passesPerFrame`、边界、积分器、恒温目标及力与速度上限。`initialCell` 可指定周期晶格。
 - `particles` 定义物种名称、颜色、半径、质量、电荷、分布及可选的自发转化 `convertTo`。
-- `interactions` 定义二体势与外力。二体势支持 Lennard-Jones 及其移力形式、Morse、简化 Tersoff、Yukawa／Coulomb、WCA、Buckingham、Harmonic、Mie 和 Gaussian。Stillinger–Weber 加入三体角作用。外力包括重力、电场、磁场、旋涡与谐振子阱。
+- `interactions` 定义二体势与外力。二体势支持 Lennard-Jones 及其移力形式、Morse、简化 Tersoff、Yukawa／Coulomb、WCA、Buckingham、Harmonic、Mie 和 Gaussian。Stillinger–Weber 加入三体角作用，`suttonChen` 描述面心立方金属。外力包括重力、电场、磁场、旋涡与谐振子阱。
+- `electrostatics` 用 Ewald 求和加入带电物种之间的长程作用，也可选截断近似。
 - `annealing` 定义分阶段退火，字段有 `duration_steps`、`start_target_v2`、`end_target_v2` 和 `strength`。
 - `reactions` 指定反应物、产物、截断距离、概率和能垒。
 - `bond_rules` 指定显示的物种对、截断距离及圆柱样式、颜色和半径。
 
-边界选择 `periodic`、`softWall`、`reflect`。积分器为 `velocityVerlet`、`langevin`、`minimize`。恒温器为 `none`、`berendsen`、`langevin`、`noseHoover`。控压器为 `none`、`cellRescale`，相关参数有 `targetPressure`、`barostatTau`、`compressibility` 和 `barostatEvery`。Minimize 用于能量弛豫，不能把最小化步数当作热运动时间解释扩散。
+边界选择 `periodic`、`softWall`、`reflect`。积分器为 `velocityVerlet`、`langevin`、`minimize`、`fire`。恒温器为 `none`、`berendsen`、`langevin`、`noseHoover`、`velocityRescale`。控压器为 `none`、`cellRescale`，相关参数有 `targetPressure`、`barostatTau`、`compressibility` 和 `barostatEvery`。Minimize 与 `fire` 用于能量弛豫，不能把最小化步数当作热运动时间解释扩散。
+
+对具有有限截断的液体和固体，可把 `simulation.neighborSkin` 设为截断半径的十分之一到五分之一。引擎会复用邻居表，大体系明显加快。[邻居表、静电、控温、FIRE 与金属](ENGINE-METHODS.md)
 
 命令行数值覆盖使用规范的点分参数路径。
 

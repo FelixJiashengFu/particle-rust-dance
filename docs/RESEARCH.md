@@ -1,5 +1,7 @@
 # 可复现的粒子模拟 · Reproducible particle simulations
 
+[引擎新方法 · Newer engine methods](ENGINE-METHODS.md) · v0.20.0 · neighbor lists, electrostatics, canonical temperature control, FIRE and metals
+
 [受力与轨迹核对 · Engine checks](ENGINE-CHECKS.md) · v0.19.0 · forces, pressure, trajectory limits and benchmarks
 
 [大规模实验 · Large studies](STUDIES.md) · v0.18.2 · resume, parts, precision
