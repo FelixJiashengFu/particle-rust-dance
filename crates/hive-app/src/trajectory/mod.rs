@@ -20,7 +20,9 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
-use hive_analytics::replicates::{aggregate_scalars, PlateauWindow, ValidatedReplicates};
+use hive_analytics::replicates::{
+    aggregate_scalars, PlateauWindow, ReplicateValidator, ValidatedReplicates,
+};
 use hive_analytics::trajectory::{Fields, Trajectory};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -76,11 +78,24 @@ impl Default for Window {
 }
 
 impl Window {
+    fn check_output(&self) -> Result<()> {
+        if let Some(out) = self.out.as_deref() {
+            let inputs: Vec<_> = self
+                .trajectories
+                .iter()
+                .map(|path| ("TRAJECTORY", path.as_path()))
+                .collect();
+            crate::export_helpers::paths::ensure_distinct_paths(&[("--out", out)], &inputs)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn read_single(&self, fields: Fields) -> Result<Trajectory> {
         ensure!(
             self.trajectories.len() == 1,
             "CSV output requires a single trajectory file; pass --format json for multiple replicates"
         );
+        self.check_output()?;
         Trajectory::read(
             &self.trajectories[0],
             fields,
@@ -89,18 +104,29 @@ impl Window {
         )
     }
 
-    pub(super) fn read_all(&self, fields: Fields) -> Result<Vec<(PathBuf, Trajectory)>> {
+    /// Release the coordinates of one run before reading the next. Only the requested
+    /// output and the first run's small compatibility record survive each iteration.
+    fn analyze_each<T>(
+        &self,
+        fields: Fields,
+        require_lag_grid: bool,
+        max_lag: Option<usize>,
+        mut analyze: impl FnMut(&Path, &Trajectory, &ValidatedReplicates) -> Result<T>,
+    ) -> Result<(ValidatedReplicates, Vec<T>)> {
         ensure!(
             !self.trajectories.is_empty(),
             "provide at least one trajectory path"
         );
-        let mut loaded = Vec::with_capacity(self.trajectories.len());
+        self.check_output()?;
+        let mut validator = ReplicateValidator::new(require_lag_grid, max_lag);
+        let mut results = Vec::with_capacity(self.trajectories.len());
         for path in &self.trajectories {
             let traj = Trajectory::read(path, fields, self.start_step, self.stop_step)
                 .with_context(|| format!("failed to read trajectory {}", path.display()))?;
-            loaded.push((path.clone(), traj));
+            let validated = validator.observe(path, &traj)?;
+            results.push(analyze(path, &traj, validated)?);
         }
-        Ok(loaded)
+        Ok((validator.finish()?, results))
     }
 }
 
@@ -177,11 +203,11 @@ pub enum Analysis {
 
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct ReplicateOutput {
-    pub(super) path: String,
-    pub(super) frames: usize,
-    pub(super) scalars: BTreeMap<String, Option<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) curve: Option<Vec<Value>>,
+    pub(super) frames: usize,
+    pub(super) path: String,
+    pub(super) scalars: BTreeMap<String, Option<f64>>,
 }
 
 pub(super) struct JsonSummaryMeta<'a> {
@@ -300,13 +326,23 @@ pub(super) fn write_json_summary(
             .expect("provenance is object")
             .insert("plateau_window".into(), serde_json::to_value(pw)?);
     }
-    let payload = json!({
-        "analysis": meta.analysis,
-        "provenance": provenance,
-        "summary": summary,
-        "replicates": replicates,
-    });
-    writeln!(out, "{}", serde_json::to_string_pretty(&payload)?)?;
+    // Stream the retained curves to the buffered writer without duplicating the full
+    // value tree and its rendered JSON. Keep the historical field order.
+    #[derive(Serialize)]
+    struct Summary<'a> {
+        analysis: &'a str,
+        provenance: Value,
+        replicates: Vec<ReplicateOutput>,
+        summary: Value,
+    }
+    let payload = Summary {
+        analysis: meta.analysis,
+        provenance,
+        replicates,
+        summary: serde_json::to_value(summary)?,
+    };
+    serde_json::to_writer_pretty(&mut *out, &payload)?;
+    writeln!(out)?;
     Ok(())
 }
 

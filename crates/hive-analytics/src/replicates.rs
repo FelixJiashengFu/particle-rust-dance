@@ -1,5 +1,5 @@
 //! Multi-replicate trajectory validation, plateau windowing, and scalar aggregation.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::Path;
 
@@ -36,58 +36,118 @@ pub struct ValidatedReplicates {
     pub lag_grid: Option<(usize, f64)>,
 }
 
-fn species_set(traj: &Trajectory) -> BTreeSet<String> {
-    traj.identities.iter().map(|(_, s)| s.clone()).collect()
+/// Reference measurements for validating one replicate at a time. No particle
+/// coordinates or trajectory frames survive a call to [`Self::observe`].
+pub struct ReplicateValidator {
+    require_lag_grid: bool,
+    max_lag: Option<usize>,
+    reference: Option<ValidatedReplicates>,
+    counts: Vec<usize>,
+    cell: glam::DVec3,
 }
 
-/// Validates that all replicate trajectories share the same spatial dimensions, species set,
-/// and (when `require_lag_grid` is true) uniform lag grid within `2e-8 + 1e-5 * ref_dt`.
+impl ReplicateValidator {
+    pub fn new(require_lag_grid: bool, max_lag: Option<usize>) -> Self {
+        Self {
+            require_lag_grid,
+            max_lag,
+            reference: None,
+            counts: Vec::new(),
+            cell: glam::DVec3::ZERO,
+        }
+    }
+
+    /// Check dimensions, active box edges, population of each species and optional lag grid.
+    /// Particle IDs and row order need not agree across independent runs.
+    pub fn observe(&mut self, path: &Path, traj: &Trajectory) -> Result<&ValidatedReplicates> {
+        let display_path = path.display();
+        let mut composition = BTreeMap::new();
+        for (_, name) in &traj.identities {
+            *composition.entry(name.as_str()).or_insert(0usize) += 1;
+        }
+        match &self.reference {
+            None => {
+                let lag_grid = self
+                    .require_lag_grid
+                    .then(|| traj.lag_grid(self.max_lag))
+                    .transpose()?;
+                self.counts = composition.values().copied().collect();
+                self.cell = traj.cell;
+                self.reference = Some(ValidatedReplicates {
+                    dimensions: traj.dimensions,
+                    species: composition.keys().map(|name| (*name).to_owned()).collect(),
+                    lag_grid,
+                });
+            }
+            Some(reference) => {
+                let ref_dim = reference.dimensions;
+                ensure!(
+                    traj.dimensions == ref_dim,
+                    "dimension mismatch in {display_path}: expected {ref_dim}, found {}",
+                    traj.dimensions
+                );
+                ensure!(
+                    composition
+                        .keys()
+                        .copied()
+                        .eq(reference.species.iter().map(String::as_str)),
+                    "species set mismatch in {display_path}: expected {:?}, found {:?}",
+                    reference.species,
+                    composition.keys()
+                );
+                ensure!(
+                    composition.values().eq(&self.counts),
+                    "composition mismatch in {display_path}: expected {:?} counts {:?}, found {:?}",
+                    reference.species,
+                    self.counts,
+                    composition
+                );
+                ensure!(
+                    self.cell
+                        .to_array()
+                        .iter()
+                        .zip(traj.cell.to_array())
+                        .take(ref_dim)
+                        .all(|(&a, b)| a == b),
+                    "cell mismatch in {display_path}: expected {:?}, found {:?}",
+                    self.cell,
+                    traj.cell
+                );
+                if let Some((ref_max, ref_dt)) = reference.lag_grid {
+                    let (m, dt) = traj
+                        .lag_grid(self.max_lag)
+                        .with_context(|| format!("invalid lag grid in {display_path}"))?;
+                    ensure!(
+                        m == ref_max && (dt - ref_dt).abs() <= 2e-8 + 1e-5 * ref_dt,
+                        "lag grid mismatch in {display_path}: expected (max_lag={ref_max}, dt={ref_dt}), found (max_lag={m}, dt={dt})"
+                    );
+                }
+            }
+        }
+        Ok(self
+            .reference
+            .as_ref()
+            .expect("reference initialized above"))
+    }
+
+    pub fn finish(self) -> Result<ValidatedReplicates> {
+        self.reference
+            .context("at least one trajectory is required")
+    }
+}
+
+/// Validates dimensions, fixed cell, species counts and, when requested, a
+/// common lag grid within `2e-8 + 1e-5 * ref_dt`.
 pub fn validate_replicates<P: AsRef<Path>>(
     replicates: &[(P, Trajectory)],
     require_lag_grid: bool,
     max_lag: Option<usize>,
 ) -> Result<ValidatedReplicates> {
-    let (_, first) = replicates
-        .first()
-        .context("at least one trajectory is required")?;
-    let ref_dim = first.dimensions;
-    let ref_species = species_set(first);
-    let ref_grid = if require_lag_grid {
-        Some(first.lag_grid(max_lag)?)
-    } else {
-        None
-    };
-
-    for (path, traj) in &replicates[1..] {
-        let display_path = path.as_ref().display();
-        ensure!(
-            traj.dimensions == ref_dim,
-            "dimension mismatch in {display_path}: expected {ref_dim}, found {}",
-            traj.dimensions
-        );
-        let sp = species_set(traj);
-        ensure!(
-            sp == ref_species,
-            "species set mismatch in {display_path}: expected {:?}, found {:?}",
-            ref_species,
-            sp
-        );
-        if let Some((ref_max, ref_dt)) = ref_grid {
-            let (m, dt) = traj
-                .lag_grid(max_lag)
-                .with_context(|| format!("invalid lag grid in {display_path}"))?;
-            ensure!(
-                m == ref_max && (dt - ref_dt).abs() <= 2e-8 + 1e-5 * ref_dt,
-                "lag grid mismatch in {display_path}: expected (max_lag={ref_max}, dt={ref_dt}), found (max_lag={m}, dt={dt})"
-            );
-        }
+    let mut validator = ReplicateValidator::new(require_lag_grid, max_lag);
+    for (path, traj) in replicates {
+        validator.observe(path.as_ref(), traj)?;
     }
-
-    Ok(ValidatedReplicates {
-        dimensions: ref_dim,
-        species: ref_species.into_iter().collect(),
-        lag_grid: ref_grid,
-    })
+    validator.finish()
 }
 
 /// Default plateau fit window: upper half of the positive lag grid (`len / 2 .. len`).
@@ -281,5 +341,41 @@ mod tests {
         assert_eq!(c.mean, None);
         assert_eq!(c.sd, None);
         assert_eq!(c.sem, None);
+    }
+}
+
+#[cfg(test)]
+mod composition_tests {
+    use super::*;
+    use glam::DVec3;
+
+    fn replica(species: &[&str], width: f64) -> Trajectory {
+        Trajectory {
+            dimensions: 2,
+            cell: DVec3::new(width, 10., 1.),
+            identities: species
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (i as u64, s.to_string()))
+                .collect(),
+            frames: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn same_names_do_not_make_different_mixtures_or_cells_replicates() {
+        for (other, message) in [
+            (replica(&["A", "B", "B"], 10.), "composition mismatch"),
+            (replica(&["A", "A", "B"], 12.), "cell mismatch"),
+        ] {
+            let inputs = [
+                ("first.xyz", replica(&["A", "A", "B"], 10.)),
+                ("other.xyz", other),
+            ];
+            let err = validate_replicates(&inputs, false, None)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(message) && err.contains("other.xyz"), "{err}");
+        }
     }
 }

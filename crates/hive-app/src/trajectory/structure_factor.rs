@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 use anyhow::{ensure, Result};
-use hive_analytics::replicates::validate_replicates;
 use hive_analytics::scattering::{direct_structure_factor, primary_peak_shell, Mode, Shell};
 use hive_analytics::trajectory::{Fields, Trajectory};
 use serde_json::json;
@@ -191,20 +190,18 @@ pub(super) fn run(
             })?;
         }
         OutputFormat::Json => {
-            let loaded = window.read_all(Fields::Positions)?;
-            let validated = validate_replicates(&loaded, false, None)?;
-            let mut replicates = Vec::with_capacity(loaded.len());
-            for (path, data) in &loaded {
-                replicates.push(compute_replicate_output(
-                    path,
-                    data,
-                    target_species.as_deref(),
-                    k_max,
-                    bins,
-                    per_mode,
-                    window.omit_curves,
-                )?);
-            }
+            let (validated, replicates) =
+                window.analyze_each(Fields::Positions, false, None, |path, data, _| {
+                    compute_replicate_output(
+                        path,
+                        data,
+                        target_species.as_deref(),
+                        k_max,
+                        bins,
+                        per_mode,
+                        window.omit_curves,
+                    )
+                })?;
             write_output(window.out.as_deref(), |out| {
                 write_json_summary(
                     out,

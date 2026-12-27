@@ -5,7 +5,6 @@ use anyhow::{ensure, Result};
 use hive_analytics::contacts::{
     contact_scalars, contact_survival as compute_contacts, ContactSurvivalRow as ContactRow,
 };
-use hive_analytics::replicates::validate_replicates;
 use hive_analytics::trajectory::{Fields, Trajectory};
 use serde_json::json;
 
@@ -86,25 +85,28 @@ pub(super) fn run(
             })?;
         }
         OutputFormat::Json => {
-            let loaded = window.read_all(Fields::Positions)?;
-            let validated = validate_replicates(&loaded, true, max_lag)?;
+            let (validated, replicates) = window.analyze_each(
+                Fields::Positions,
+                true,
+                max_lag,
+                |path, data, reference| {
+                    let rows = compute_contacts(data, &tracer, &site, cutoff, max_lag)?;
+                    let scalars =
+                        contact_scalars(&rows, reference.lag_grid.expect("lag grid validated").1);
+                    let curve = (!window.omit_curves).then(|| {
+                        rows.iter()
+                            .map(|r| serde_json::to_value(r).expect("serializable row"))
+                            .collect()
+                    });
+                    Ok(ReplicateOutput {
+                        path: path.display().to_string(),
+                        frames: data.frames.len(),
+                        scalars,
+                        curve,
+                    })
+                },
+            )?;
             let (resolved_max_lag, dt) = validated.lag_grid.expect("lag grid validated");
-            let mut replicates = Vec::with_capacity(loaded.len());
-            for (path, data) in &loaded {
-                let rows = compute_contacts(data, &tracer, &site, cutoff, max_lag)?;
-                let scalars = contact_scalars(&rows, dt);
-                let curve = (!window.omit_curves).then(|| {
-                    rows.iter()
-                        .map(|r| serde_json::to_value(r).expect("serializable row"))
-                        .collect()
-                });
-                replicates.push(ReplicateOutput {
-                    path: path.display().to_string(),
-                    frames: data.frames.len(),
-                    scalars,
-                    curve,
-                });
-            }
             write_output(window.out.as_deref(), |out| {
                 write_json_summary(
                     out,
