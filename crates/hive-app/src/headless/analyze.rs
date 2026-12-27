@@ -135,6 +135,7 @@ fn build_analyze_export_config(
 
 /// Executes the `analyze` subcommand over a saved Extended XYZ trajectory (`.xyz` or `.xyz.gz`).
 pub fn cmd_analyze(args: AnalyzeArgs) -> Result<()> {
+    super::outputs::check_analyze_outputs(&args)?;
     let mut analysis = hydrate_analysis_trajectory(&args)?;
     let hydrated = &mut analysis.hydrated;
     let frame_idx = analysis.frame_idx;

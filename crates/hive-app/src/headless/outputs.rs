@@ -57,25 +57,16 @@ pub(super) fn check_outputs(args: &RunArgs, continues: bool) -> Result<()> {
     if !continues && !args.restart.overwrite {
         refuse_replacing(args)?;
     }
-    let files = [
-        ("--out-xyz", &args.out_xyz),
-        ("--out-csv", &args.out_csv),
-        ("--out-json", &args.out_json),
-        ("--out-speeds", &args.out_speeds),
-        ("--out-rdf", &args.out_rdf),
-        ("--out-msd", &args.out_msd),
-        ("--out-clusters", &args.out_clusters),
-        ("--out-sq", &args.out_sq),
-        ("--out-density", &args.out_density),
-        ("--out-materials", &args.out_materials),
-        ("--out-mixing", &args.out_mixing),
-        ("--render-png", &args.render_png),
-        ("--checkpoint", &args.restart.checkpoint),
-    ];
-    let files: Vec<_> = files
+    let mut files = crate::export_helpers::ExportTargets::from_run_args(args).named_files();
+    files.extend(
+        [
+            ("--out-xyz", &args.out_xyz),
+            ("--render-png", &args.render_png),
+            ("--checkpoint", &args.restart.checkpoint),
+        ]
         .into_iter()
-        .filter_map(|(flag, path)| path.as_deref().map(|path| (flag, path)))
-        .collect();
+        .filter_map(|(flag, path)| Some((flag, path.as_deref()?))),
+    );
     check_destinations(args, &files)?;
     let mut failures = Failures::default();
     let mut check = |flag: &str, path: &Path, result: Result<()>| {
@@ -88,6 +79,32 @@ pub(super) fn check_outputs(args: &RunArgs, continues: bool) -> Result<()> {
         check("--out-dir", dir, check_directory(dir));
     }
     failures.into_result()
+}
+
+pub(super) fn check_analyze_outputs(args: &crate::cli::AnalyzeArgs) -> Result<()> {
+    let targets = crate::export_helpers::ExportTargets::from_analyze_args(args);
+    let outputs = targets.named_files();
+    let mut inputs = vec![("TRAJECTORY_XYZ", args.trajectory.as_path())];
+    if let Some(path) = args.config.as_deref() {
+        inputs.push(("--config", path));
+    }
+    if let Some(dir) = targets.out_dir {
+        inputs.push(("--out-dir", dir));
+        crate::export_helpers::paths::check_bundle(dir, &outputs, &inputs)?;
+    }
+    ensure_distinct_paths(&outputs, &inputs)
+}
+
+pub(super) fn check_render_output(args: &crate::cli::RenderArgs) -> Result<()> {
+    let inputs: Vec<_> = [
+        ("CONFIG_YML", &args.source.config),
+        ("--config", &args.config_file),
+        ("--from-xyz", &args.from_xyz),
+    ]
+    .into_iter()
+    .filter_map(|(flag, path)| Some((flag, path.as_deref()?)))
+    .collect();
+    ensure_distinct_paths(&[("--out", &args.out)], &inputs)
 }
 
 /// A checkpoint, its working files and the trajectory must survive the final exports.

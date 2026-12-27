@@ -79,6 +79,7 @@ pub(crate) fn render_backend_to_png(
 
 /// Executes the `render` subcommand producing a high-resolution offscreen PNG.
 pub fn cmd_render(args: RenderArgs) -> Result<()> {
+    super::outputs::check_render_output(&args)?;
     if let Some(theme_id) = args.theme.as_deref() {
         let _ = resolve_theme_backdrop(theme_id, args.height)?;
     }
