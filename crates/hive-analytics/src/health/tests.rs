@@ -103,6 +103,37 @@ interactions:
     assert_eq!((capped(0.0), capped(0.8)), (0, 1));
 }
 
+/// Fields and walls push as hard as they like below `maxForce`. The cap of a list is for pairs.
+#[test]
+fn a_field_beyond_the_cap_of_a_list_is_no_sign_of_trouble() {
+    let capped = |field: &str, force: f32| {
+        let yaml = format!(
+            "simulation: {{ count: 8, minGridSize: 2.5, neighborSkin: 0.3 }}
+particles:
+  A: {{ mass: 1.0, charge: 1.0 }}
+interactions:
+  {field}
+  lennardJones:
+    A-A: {{ sigma: 1.0, epsilon: 1.0e-6, shiftedForceCutoff: 2.5 }}"
+        );
+        let config = hive_core::parse_yaml_config(&yaml).unwrap();
+        let mut snap = frame(8, 0);
+        snap.velocities.fill([0.0, 3.0, 0.0]);
+        snap.forces.fill([0.0, force, 0.0]);
+        (
+            FrameHealth::of(&snap, &config).capped,
+            list_force_cap(&config),
+        )
+    };
+    let gravity = "gravity: { force: -10 }";
+    // The cap of one potential is 2^18 times 24 epsilon / sigma.
+    let (count, cap) = capped(gravity, -10.0);
+    assert!(count == 0 && (cap.unwrap() - 6.291_456).abs() < 1e-5);
+    assert_eq!(capped(gravity, -16.3).0, 8);
+    assert_eq!(capped("magneticField: { bz: 4 }", 12.0).0, 0);
+    assert_eq!(capped("magneticField: { bz: 0 }", 12.0).0, 8);
+}
+
 /// Frames of 100 particles, ten steps apart, with so many of them at the velocity cap.
 fn log(capped: &[usize]) -> HealthLog {
     let mut log = HealthLog::default();
@@ -285,7 +316,7 @@ fn warnings_name_the_cap_and_the_target() {
     assert_eq!(warnings.len(), 2);
     assert!(
         warnings[0].starts_with(
-            "the run is unstable: on average 25.00 % of the particles are held at maxVelocity or maxForce (first at step 900)"
+            "the run is unstable: on average 25.00 % of the particles are held at maxVelocity or at the force limit (first at step 900)"
         ),
         "{}",
         warnings[0]

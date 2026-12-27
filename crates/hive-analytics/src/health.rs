@@ -2,7 +2,7 @@
 //! temperature that misses the thermostat target.
 
 use hive_core::dynamics::thermostatted_share;
-use hive_core::neighbor_range::force_limit;
+use hive_core::neighbor_range::{force_limits, list_force_cap};
 use hive_core::{IntegratorMode, ParticleSnapshot, SimulationConfig, ThermostatMode};
 use serde::{Deserialize, Serialize};
 
@@ -34,21 +34,21 @@ impl FrameHealth {
         let square = |v: &[f32; 3]| v.iter().map(|&c| f64::from(c).powi(2)).sum::<f64>();
         let cap = |limit: f32| (AT_CAP * f64::from(limit)).powi(2);
         let max_speed = cap(config.simulation.max_velocity);
-        let max_force = cap(force_limit(config));
+        let max_forces = force_limits(config, snapshot);
         let mut frame = Self {
             step: snapshot.step,
             particles: snapshot.len() as u32,
             capped: 0,
             non_finite: 0,
         };
-        for i in 0..snapshot.len() {
+        for (i, max_force) in max_forces.into_iter().enumerate() {
             let position = snapshot.positions.get(i).map_or(0.0, square);
             let speed = snapshot.velocities.get(i).map_or(0.0, square);
             let force = snapshot.forces.get(i).map_or(0.0, square);
             let energy = snapshot.potential_energies.get(i).copied().unwrap_or(0.0);
             if !(position + speed + force + f64::from(energy)).is_finite() {
                 frame.non_finite += 1;
-            } else if speed >= max_speed || force >= max_force {
+            } else if speed >= max_speed || force >= cap(max_force) {
                 frame.capped += 1;
             }
         }
@@ -111,7 +111,7 @@ impl HealthLog {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Instability {
     pub checked: u64,
-    /// Particles held at `maxVelocity` or `maxForce`.
+    /// Particles held at `maxVelocity` or at the force limit.
     pub capped: u64,
     /// Particles with a position, velocity, force or energy that is not finite.
     pub non_finite: u64,
@@ -165,12 +165,18 @@ pub fn health_warnings(
         }
         if found.capped > 0 {
             signs.push(format!(
-                "on average {:.2} % of the particles are held at maxVelocity or maxForce",
+                "on average {:.2} % of the particles are held at maxVelocity or at the force limit",
                 share(found.capped)
             ));
         }
+        let advice = match list_force_cap(config) {
+            Some(cap) => format!(
+                "reduce dT or start from a relaxed state. With neighborSkin the force of one potential is capped at {cap:.3e}, whatever maxForce allows"
+            ),
+            None => "reduce dT, start from a relaxed state or raise the caps".to_string(),
+        };
         warnings.push(format!(
-            "the run is unstable: {} (first at step {}). Its results do not describe the model; reduce dT, start from a relaxed state or raise the caps",
+            "the run is unstable: {} (first at step {}). Its results do not describe the model; {advice}",
             signs.join(" and "),
             found.first_step
         ));

@@ -3,10 +3,6 @@
 
 // #include "common/sim_types.wgsl"
 // #include "common/fire_work.wgsl"
-
-// The lowest unit is 2^-84. Squares of forces and speeds become tiny near the end of a search, and
-// the sign of the power decides about every step.
-const DIGITS: u32 = 6u;
 // #include "common/exact_totals.wgsl"
 
 struct PartialWork {
@@ -44,9 +40,7 @@ fn add_partial_work(@builtin(local_invocation_index) lane: u32) {
     let groups = (uniforms.counts.x + GROUP - 1u) / GROUP;
     var sum = Totals();
     for (var i = lane; i < groups; i += LANES) {
-        for (var d = 0u; d < DIGITS; d += 1u) {
-            sum.digits[d] += partial_work[i].totals.digits[d];
-        }
+        sum = plus(sum, partial_work[i].totals);
         atomicMax(&group_largest, partial_work[i].largest);
     }
     add_to_group(settled(sum));

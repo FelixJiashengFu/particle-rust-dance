@@ -79,6 +79,12 @@ fn a_drift_can_be_removed_wherever_it_would_stay() {
     };
     assert!(!refused("5", "magneticField: { bz: 2.0 }"));
     assert!(refused("-5", "magneticField: { bz: 2.0 }"));
+    let same = "{ bz: 2.0 }";
+    assert!(!refused(
+        "5",
+        &format!("magneticField: {{ A: {same}, B: {same}, C: {same} }}")
+    ));
+    assert!(refused("5", &format!("magneticField: {{ A: {same} }}")));
     assert!(refused("5", "gravity: { force: -1 }"));
 }
 

@@ -14,7 +14,7 @@ use model::Model;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-use crate::neighbor_range::force_limit;
+use crate::neighbor_range::force_limits;
 use crate::potentials::PairCutoff;
 use crate::{ForceKind, GpuStatsOut, ParticleSnapshot, PressureTensor, SimulationConfig};
 
@@ -186,18 +186,21 @@ impl Settings {
 
 /// The final norm can be just below the cap after rounding. Proximity alone
 /// cannot establish which intermediate pair or kick was clipped.
-fn near_limit(values: &[[f32; 3]], limit: f32) -> usize {
-    let threshold = f64::from(limit) * (1.0 - 1e-5);
-    values
-        .iter()
-        .filter(|v| v.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>() >= threshold * threshold)
-        .count()
+fn near_limit(values: &[[f32; 3]], limits: impl IntoIterator<Item = f32>) -> usize {
+    let near = |(v, limit): &(&[f32; 3], f32)| {
+        let threshold = f64::from(*limit) * (1.0 - 1e-5);
+        v.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>() >= threshold * threshold
+    };
+    values.iter().zip(limits).filter(near).count()
 }
 
 fn cap_counts(cfg: &SimulationConfig, frame: &ParticleSnapshot) -> (usize, usize) {
     (
-        near_limit(&frame.forces, force_limit(cfg)),
-        near_limit(&frame.velocities, cfg.simulation.max_velocity.max(1e-3)),
+        near_limit(&frame.forces, force_limits(cfg, frame)),
+        near_limit(
+            &frame.velocities,
+            std::iter::repeat(cfg.simulation.max_velocity.max(1e-3)),
+        ),
     )
 }
 

@@ -348,7 +348,7 @@ Q = \max\left(d N \max(T_*, 0.05)\cdot 10,\, 1\right), \qquad \dot{\xi} = \frac{
 
   - **Langevin**: Applies the OU velocity update at the end of each Verlet step.
   - **`velocityRescale`**: Stochastic rescaling by Bussi, Donadio and Parrinello with the relaxation time `thermostatTau`. It gives the kinetic energy its canonical distribution, also in mixtures of different masses. [Details](ENGINE-METHODS.md#velocity-rescale)
-- **`removeDrift: n`** removes the motion of the center of mass every $n$ steps under `VelocityVerlet` in a periodic box without external forces. A magnetic field is allowed if all particles have the same ratio of charge to mass.
+- **`removeDrift: n`** removes the motion of the center of mass every $n$ steps under `VelocityVerlet` in a periodic box without external forces. A magnetic field on all species is allowed if they have the same ratio of charge to mass.
 - **`neighborSkin`** stores the pairs within the cutoff plus this length and reuses them until a particle has moved by half of it. Without reactions the trajectory is the same for any positive value. [Details](ENGINE-METHODS.md#neighbor-list)
 - **Constant pressure** (`barostat: cellRescale`): Every `barostatEvery` steps a stochastic cell rescaling proposal ([Bernetti and Bussi, 2020](https://doi.org/10.1063/5.0020514)) for $\sqrt V$ is accepted or refused with a Metropolis–Hastings test, so the volume distribution is that of the isothermal–isobaric ensemble for any move size. Needs periodic boundaries, an active thermostat and finite cutoffs. [Derivation](THEORY.md#constant-pressure--恒压) · [Guide](FLUIDS.md)
 

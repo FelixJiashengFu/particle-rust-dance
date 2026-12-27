@@ -20,11 +20,11 @@
       "de": "Einzelner Startwert (R̂ erfordert mindestens 2 Startwerte)"
     },
     "unstable_run": {
-      "en": "Unstable: particles held at maxVelocity or maxForce",
-      "zh": "不稳定：有粒子处于 maxVelocity 或 maxForce 上限",
-      "uk": "Нестабільно: частинки на межі maxVelocity або maxForce",
-      "fr": "Instable : particules bloquées à maxVelocity ou maxForce",
-      "de": "Instabil: Teilchen an der Grenze maxVelocity oder maxForce"
+      "en": "Unstable: particles held at maxVelocity or at the force limit",
+      "zh": "不稳定：有粒子处于 maxVelocity 或力的上限",
+      "uk": "Нестабільно: частинки на межі maxVelocity або на межі сили",
+      "fr": "Instable : particules bloquées à maxVelocity ou à la limite de force",
+      "de": "Instabil: Teilchen an der Grenze maxVelocity oder an der Kraftgrenze"
     },
     "temperature_off_target": {
       "en": "Mean temperature misses the thermostat target",

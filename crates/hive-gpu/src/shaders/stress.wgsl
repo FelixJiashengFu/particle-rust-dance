@@ -63,7 +63,7 @@ fn particle_stress(id: u32) -> SymmetricTensor {
     let boundary = uniforms.counts.w;
     let num_species = max(uniforms.counts.y, 1u);
     let grid_cells = max(uniforms.grid_cells.xyz, vec3<u32>(1u));
-    let max_force = max(uniforms.step_params.z, 1e-3);
+    let max_force = uniforms.step_params.z;
 
     let p = particles[id];
     let pos = p.pos_radius.xyz;

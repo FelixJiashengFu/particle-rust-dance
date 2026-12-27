@@ -213,16 +213,43 @@ struct ExactWaves {
 var<workgroup> shared_waves: array<ExactWaves, THREADS>;
 var<workgroup> shared_squares: array<vec2<i32>, THREADS>;
 
-// Moves what the lower digit holds beyond half a unit to the upper one. The value of a sum alone
-// decides the digits then.
+// What the lower digit holds beyond half a unit, in units of the upper one
+fn excess(low: vec4<i32>) -> vec4<i32> {
+    return (low + vec4<i32>(2097152)) >> vec4<u32>(DIGIT_BITS);
+}
+
+// Moves the excess of the lower digits to the upper ones. The value of a sum alone decides the
+// digits then. The parts are written out here and in `joined`, because the shader compiler of
+// Direct3D refuses a running index into a local array inside a loop of unknown length.
 fn settled(sums: ExactWaves) -> ExactWaves {
-    var out = sums;
-    for (var i = 0u; i < 4u; i += 1u) {
-        let carry = (out.low[i] + vec4<i32>(2097152)) >> vec4<u32>(DIGIT_BITS);
-        out.low[i] -= carry << vec4<u32>(DIGIT_BITS);
-        out.high[i] += carry;
-    }
-    return out;
+    let c0 = excess(sums.low[0]);
+    let c1 = excess(sums.low[1]);
+    let c2 = excess(sums.low[2]);
+    let c3 = excess(sums.low[3]);
+    let bits = vec4<u32>(DIGIT_BITS);
+    return ExactWaves(
+        array<vec4<i32>, 4>(
+            sums.high[0] + c0, sums.high[1] + c1, sums.high[2] + c2, sums.high[3] + c3),
+        array<vec4<i32>, 4>(
+            sums.low[0] - (c0 << bits),
+            sums.low[1] - (c1 << bits),
+            sums.low[2] - (c2 << bits),
+            sums.low[3] - (c3 << bits),
+        ),
+    );
+}
+
+fn joined(a: ExactWaves, b: ExactWaves) -> ExactWaves {
+    return ExactWaves(
+        array<vec4<i32>, 4>(
+            a.high[0] + b.high[0],
+            a.high[1] + b.high[1],
+            a.high[2] + b.high[2],
+            a.high[3] + b.high[3],
+        ),
+        array<vec4<i32>, 4>(
+            a.low[0] + b.low[0], a.low[1] + b.low[1], a.low[2] + b.low[2], a.low[3] + b.low[3]),
+    );
 }
 
 // A power of two above the charges of all species, or zero without any.
@@ -298,10 +325,7 @@ fn kspace_exact_structure(
     workgroupBarrier();
     for (var half = THREADS / 2u; half > 0u; half = half >> 1u) {
         if (lid < half) {
-            for (var i = 0u; i < 4u; i += 1u) {
-                shared_waves[lid].high[i] += shared_waves[lid + half].high[i];
-                shared_waves[lid].low[i] += shared_waves[lid + half].low[i];
-            }
+            shared_waves[lid] = joined(shared_waves[lid], shared_waves[lid + half]);
             shared_squares[lid] += shared_squares[lid + half];
         }
         workgroupBarrier();
@@ -309,12 +333,14 @@ fn kspace_exact_structure(
     if (lid == 0u) {
         let sums = settled(shared_waves[0]);
         let unit = scale / DIGIT;
-        var re = array<vec4<f32>, 2>();
-        var im = array<vec4<f32>, 2>();
-        for (var half = 0u; half < 2u; half += 1u) {
-            re[half] = wave_value(sums.high[half], sums.low[half], unit);
-            im[half] = wave_value(sums.high[half + 2u], sums.low[half + 2u], unit);
-        }
+        let re = array<vec4<f32>, 2>(
+            wave_value(sums.high[0], sums.low[0], unit),
+            wave_value(sums.high[1], sums.low[1], unit),
+        );
+        let im = array<vec4<f32>, 2>(
+            wave_value(sums.high[2], sums.low[2], unit),
+            wave_value(sums.high[3], sums.low[3], unit),
+        );
         var squares = shared_squares[0];
         let carry = squares.y >> DIGIT_BITS;
         squares += vec2<i32>(carry, -(carry << DIGIT_BITS));

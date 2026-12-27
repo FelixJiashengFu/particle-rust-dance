@@ -179,4 +179,98 @@ mod tests {
         assert_eq!(std::mem::size_of::<SimUniformsGpu>(), 176);
         assert_eq!(std::mem::size_of::<PadSimUniform>(), 256);
     }
+
+    /// The compilers behind Metal, Vulkan and Direct3D accept different programs, and a pipeline
+    /// that is refused ends the application. Some drivers finish their work only when it is used,
+    /// so every pipeline also runs once with all switches on, on buffers full of zeros.
+    #[test]
+    fn every_compute_pipeline_works_on_this_platform() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = crate::engine::request_headless_adapter(&instance) else {
+            return;
+        };
+        let request = adapter.request_device(&wgpu::DeviceDescriptor::default());
+        let (device, queue) = pollster::block_on(request).expect("device");
+        // Everything that a constant can switch on
+        let switches = [
+            ("PAIR_PRECISION", 31.0),
+            ("ONE_SPECIES", 1.0),
+            ("FINE_SCALARS", 1.0),
+            ("EXTENDED_DRIFT", 1.0),
+        ];
+        let mut refused = Vec::new();
+        for stage in ALL_COMPUTE_STAGE_DESCRIPTORS {
+            let source = crate::shaders::ALL
+                .iter()
+                .find(|(name, _)| *name == stage.shader_name)
+                .map(|(_, source)| *source)
+                .expect("shader");
+            let (module, group_layout, layout) = stage.create_shader_and_layout(&device, source);
+            let buffers: Vec<_> = stage
+                .bindings
+                .iter()
+                .map(|slot| {
+                    device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some(slot.name),
+                        size: 1 << 16,
+                        usage: match slot.kind {
+                            BindingKind::Uniform { .. } => wgpu::BufferUsages::UNIFORM,
+                            BindingKind::Storage { .. } => wgpu::BufferUsages::STORAGE,
+                        },
+                        mapped_at_creation: false,
+                    })
+                })
+                .collect();
+            let resources: Vec<_> = buffers.iter().map(|b| b.as_entire_binding()).collect();
+            let offsets: Vec<u32> = stage
+                .bindings
+                .iter()
+                .filter(|slot| matches!(slot.kind, BindingKind::Uniform { dynamic: true, .. }))
+                .map(|_| 0)
+                .collect();
+            let on: Vec<_> = switches
+                .into_iter()
+                .filter(|(name, _)| source.contains(&format!("override {name}:")))
+                .collect();
+            for entry in stage.entry_points {
+                for constants in [&[][..], &on] {
+                    eprintln!("{} {entry} {constants:?}", stage.name);
+                    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                    let pipeline =
+                        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                            label: Some(entry),
+                            layout: Some(&layout),
+                            module: &module,
+                            entry_point: Some(entry),
+                            compilation_options: wgpu::PipelineCompilationOptions {
+                                constants,
+                                ..Default::default()
+                            },
+                            cache: None,
+                        });
+                    let group = stage.create_bind_group(&device, &group_layout, &resources);
+                    let mut encoder = device.create_command_encoder(&Default::default());
+                    {
+                        let mut pass = encoder.begin_compute_pass(&Default::default());
+                        pass.set_pipeline(&pipeline);
+                        pass.set_bind_group(0, &group, &offsets);
+                        pass.dispatch_workgroups(1, 1, 1);
+                    }
+                    let commands = encoder.finish();
+                    if let Some(error) = pollster::block_on(scope.pop()) {
+                        refused.push(format!("{} {entry} {constants:?}: {error}", stage.name));
+                    } else if constants.len() == on.len() {
+                        queue.submit(Some(commands));
+                        device
+                            .poll(wgpu::PollType::wait_indefinitely())
+                            .expect("finished");
+                    }
+                    if on.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+        assert!(refused.is_empty(), "{}", refused.join("\n\n"));
+    }
 }

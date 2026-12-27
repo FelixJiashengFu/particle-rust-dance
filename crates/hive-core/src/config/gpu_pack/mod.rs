@@ -73,7 +73,7 @@ impl SimulationConfig {
             step_params: [
                 self.simulation.dt,
                 self.simulation.max_velocity,
-                self.simulation.max_force,
+                self.simulation.max_force.max(1e-3),
                 self.simulation.langevin_gamma,
             ],
             thermo_params: [

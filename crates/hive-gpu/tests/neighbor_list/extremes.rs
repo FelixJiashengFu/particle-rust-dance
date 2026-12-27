@@ -51,8 +51,11 @@ fn the_pressure_tensor_caps_forces_like_the_list() {
     let mut frame = start.readback_snapshot().expect("frame");
     frame.positions[0] = [3.0, 3.0, 3.0];
     frame.positions[1] = [3.1, 3.0, 3.0];
-    for max_force in [100.0, 1e12] {
-        let cfg = with_skin(&config(LJ, |c| c.simulation.max_force = max_force), 0.3);
+    // The weakest potential would vanish next to the kinetic part.
+    frame.velocities.fill([0.0; 3]);
+    for (epsilon, max_force) in [(1.0, 100.0), (1.0, 1e12), (1e-12, 1e5)] {
+        let text = LJ.replace("epsilon: 1.0", &format!("epsilon: {epsilon:?}"));
+        let cfg = with_skin(&config(&text, |c| c.simulation.max_force = max_force), 0.3);
         let mut gpu = GpuSimulation::new_headless_from_snapshot(&cfg, &frame).expect("engine");
         gpu.restart_from_snapshot(&cfg, &frame, 5).expect("restart");
         let cpu = CpuSimulation::from_snapshot(&cfg, &frame, 5).expect("engine");
@@ -63,7 +66,7 @@ fn the_pressure_tensor_caps_forces_like_the_list() {
         let ratio = found.0[0] / expected.0[0];
         assert!(
             (ratio - 1.0).abs() < 1e-4,
-            "{max_force}: {found:?} {expected:?}"
+            "{epsilon} {max_force}: {found:?} {expected:?}"
         );
     }
 }

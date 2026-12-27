@@ -1,6 +1,11 @@
 // Sums of four values over all particles that do not depend on the storage order. Every value is
 // taken apart into signed digits of 22 bits, and the digits are added up as integers, first in
-// workgroups of 256 particles. The including shader declares how many DIGITS there are.
+// workgroups of 256 particles.
+
+// The lowest unit is 2^-84. Kinetic energies are tiny at the start of heating from rest and in
+// models with small units, and the thermostat divides by them. Squares of forces and speeds become
+// tiny near the end of an energy minimization, and the sign of the power decides about every step.
+const DIGITS: u32 = 6u;
 
 struct Totals {
     // Most significant digit first
@@ -23,6 +28,19 @@ fn add_to_group(totals: Totals) {
             atomicAdd(&group_digits[4u * d + k], totals.digits[d][k]);
         }
     }
+}
+
+// The digits are written out, because the shader compiler of Direct3D refuses a running index into
+// a local array inside a loop of unknown length.
+fn plus(a: Totals, b: Totals) -> Totals {
+    return Totals(array<vec4<i32>, DIGITS>(
+        a.digits[0] + b.digits[0],
+        a.digits[1] + b.digits[1],
+        a.digits[2] + b.digits[2],
+        a.digits[3] + b.digits[3],
+        a.digits[4] + b.digits[4],
+        a.digits[5] + b.digits[5],
+    ));
 }
 
 // Moves what a digit holds beyond half a unit of the next one there.

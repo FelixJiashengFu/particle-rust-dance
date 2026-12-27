@@ -53,8 +53,6 @@ fn settle(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 }
 
-var<workgroup> group_longest: atomic<u32>;
-
 fn fill_row(id: u32) {
     let here = sites[id];
     let kind = site_kind(here);
@@ -84,13 +82,13 @@ fn fill_row(id: u32) {
         // The row is of no use. The forces go through the cells around this one instead.
         rows[row + ROW_STRIDE] = grid_cell_id(cell, cells);
     }
-    atomicMax(&group_longest, count);
+    // Few rows are longer than all before them, so that this hardly ever writes. Do not collect the
+    // maximum of the workgroup first: the software renderer of Windows crashed on that barrier.
+    if (count > atomicLoad(&list_state.longest)) { atomicMax(&list_state.longest, count); }
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn fill_rows(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
-    if (list_is_kept()) { return; }
-    if (gid.x < uniforms.counts.x) { fill_row(gid.x); }
-    workgroupBarrier();
-    if (lane == 0u) { atomicMax(&list_state.longest, atomicLoad(&group_longest)); }
+fn fill_rows(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (list_is_kept() || gid.x >= uniforms.counts.x) { return; }
+    fill_row(gid.x);
 }

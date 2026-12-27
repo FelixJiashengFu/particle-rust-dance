@@ -4,9 +4,6 @@
 // #include "common/sim_types.wgsl"
 // #include "common/numeric.wgsl"
 
-// The lowest unit is 2^-84. Kinetic energies are tiny at the start of heating from rest and in
-// models with small units, and the thermostat divides by them.
-const DIGITS: u32 = 6u;
 // #include "common/exact_totals.wgsl"
 
 @group(0) @binding(0) var<uniform> uniforms: SimUniformsGpu;
@@ -52,9 +49,7 @@ fn add_momenta(
 fn add_partials(@builtin(local_invocation_index) lane: u32) {
     let groups = (uniforms.counts.x + GROUP - 1u) / GROUP;
     var sum = Totals();
-    for (var i = lane; i < groups; i += LANES) {
-        for (var d = 0u; d < DIGITS; d += 1u) { sum.digits[d] += partial_totals[i].digits[d]; }
-    }
+    for (var i = lane; i < groups; i += LANES) { sum = plus(sum, partial_totals[i]); }
     add_to_group(settled(sum));
     workgroupBarrier();
     if (lane == 0u) { totals_out = value_of(group_total()); }

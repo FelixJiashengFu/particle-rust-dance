@@ -12,14 +12,14 @@
 //! drawn on the CPU for both engines, which only insert their kinetic energy.
 
 use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{ChiSquared, StandardNormal};
 
-use crate::config::{
-    BoundaryMode, ForceKind, IntegratorMode, SimulationConfig, SpeciesSpec, ThermostatMode,
-};
+use crate::config::{BoundaryMode, ForceKind, IntegratorMode, SimulationConfig, ThermostatMode};
 use crate::fire::FireState;
+use crate::gpu_types::SpeciesGpu;
 
 /// Separates these random numbers from those of the initial state with the same seed.
 const DRAW_SALT: u64 = 0x6373_7672 << 32;
@@ -45,20 +45,22 @@ pub fn conserves_momentum(config: &SimulationConfig) -> bool {
 /// Whether there are no external forces but a magnetic field that turns all particles alike. It
 /// then turns their total momentum too and cannot create any.
 pub(crate) fn fields_only_turn_momentum(config: &SimulationConfig) -> bool {
-    // The field takes neutral particles for particles of unit charge.
-    let turn = |species: &SpeciesSpec| {
-        let charge = species.def.charge;
+    if config.individual.is_empty() {
+        return true;
+    }
+    // A field for one species counts like one for all if the model has no other. The field takes
+    // neutral particles for particles of unit charge.
+    let turn = |species: &SpeciesGpu| {
+        let [_, mass, _, charge] = species.phys;
         let charge = if charge.abs() > 1e-6 { charge } else { 1.0 };
-        charge / species.def.mass
+        Vec3::from_slice(&species.magnetic_vec) * (charge / mass)
     };
-    let alike = config
-        .particles
-        .windows(2)
-        .all(|p| turn(&p[0]) == turn(&p[1]));
+    let species = config.to_gpu_species();
     config
         .individual
         .iter()
-        .all(|rule| alike && rule.kind == ForceKind::MagneticField && rule.target.is_none())
+        .all(|rule| rule.kind == ForceKind::MagneticField)
+        && species.windows(2).all(|p| turn(&p[0]) == turn(&p[1]))
 }
 
 fn reactions_change_masses(config: &SimulationConfig) -> bool {

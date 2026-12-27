@@ -2,12 +2,14 @@
 #![forbid(unsafe_code)]
 
 use crate::barostat::interaction_range;
-use crate::config::SimulationConfig;
+use crate::config::{BoundaryMode, SimulationConfig};
 use crate::gpu_types::{
     PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_COULOMB, PAIR_GAUSSIAN, PAIR_HARMONIC,
     PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_SUTTON_CHEN, PAIR_WCA, PAIR_YUKAWA,
 };
-use crate::potentials::PairCutoff;
+use crate::potentials::{eval_individual_forces, eval_soft_wall_forces, PairCutoff};
+use crate::ParticleSnapshot;
+use glam::Vec3;
 
 /// Largest force of one potential in units of the ordinary forces of the model. The integers that
 /// add up the forces hold a fixed number of digits below their largest term, and more room at the
@@ -85,17 +87,45 @@ fn force_cap(max_force: f32, pair_table: &[PairInteractionGpu]) -> f32 {
     }
 }
 
-/// Force from which a particle can be held at a cap: `maxForce`, or the cap of a single potential
-/// if a neighbor list sets a lower one.
-pub fn force_limit(config: &SimulationConfig) -> f32 {
+/// Largest force of a single potential, if a neighbor list caps it below `maxForce`.
+pub fn list_force_cap(config: &SimulationConfig) -> Option<f32> {
     let max_force = config.simulation.max_force.max(1e-3);
     if !config.simulation.uses_neighbor_list() {
-        return max_force;
+        return None;
     }
     // The engines refuse a configuration without a table.
-    config
-        .try_to_gpu_pair_table()
-        .map_or(max_force, |table| force_cap(max_force, &table))
+    let table = config.try_to_gpu_pair_table().ok()?;
+    Some(force_cap(max_force, &table)).filter(|cap| *cap < max_force)
+}
+
+/// Forces from which the particles of `frame` can be held at a cap: `maxForce`, or the cap of a
+/// neighbor list on top of what walls and fields do to the particle, which only `maxForce` limits.
+pub fn force_limits(config: &SimulationConfig, frame: &ParticleSnapshot) -> Vec<f32> {
+    let s = &config.simulation;
+    let max_force = s.max_force.max(1e-3);
+    let Some(cap) = list_force_cap(config) else {
+        return vec![max_force; frame.len()];
+    };
+    let species = config.to_gpu_species();
+    let outer_force = |i: usize| {
+        let at = |values: &[[f32; 3]]| Vec3::from(values.get(i).copied().unwrap_or_default());
+        let (pos, vel) = (at(&frame.positions), at(&frame.velocities));
+        let mut force = Vec3::ZERO;
+        let kind = frame.types.get(i).copied().unwrap_or(u32::MAX);
+        if let Some(kind) = species.get(kind as usize) {
+            force += eval_individual_forces(kind, pos, vel, frame.is_3d).1;
+            force += kind.rotation_field().map_or(Vec3::ZERO, |b| vel.cross(b));
+        }
+        if frame.boundary == BoundaryMode::SoftWall {
+            let (sigma, epsilon) = (s.wall_sigma, s.wall_epsilon);
+            let (edges, is_3d) = (frame.box_size, frame.is_3d);
+            force += eval_soft_wall_forces(pos, edges, is_3d, sigma, epsilon, max_force).1;
+        }
+        force.length()
+    };
+    (0..frame.len())
+        .map(|i| max_force.min(cap + outer_force(i)))
+        .collect()
 }
 
 impl NeighborRange {

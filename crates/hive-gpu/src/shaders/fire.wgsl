@@ -150,6 +150,19 @@ struct Place {
     unwrapped: vec3<f32>,
 };
 
+// Position, velocity and rounding error along one axis after the boundary has been applied
+fn bounded(x: f32, velocity: f32, error: f32, edge: f32) -> vec3<f32> {
+    let boundary = uniforms.counts.w;
+    if (boundary == 0u && (uniforms.flags.z & 4u) != 0u) {
+        let wrapped = wrap_drift(x, edge, error);
+        return vec3<f32>(wrapped.x, velocity, wrapped.y);
+    }
+    if (boundary == 0u) { return vec3<f32>(grid_wrap_coord(x, edge), velocity, error); }
+    if (boundary == 2u) { return vec3<f32>(reflect_axis(x, velocity, edge), error); }
+    let far = max(edge - SOFT_WALL_CLAMP_EPS, SOFT_WALL_CLAMP_EPS);
+    return vec3<f32>(clamp(x, SOFT_WALL_CLAMP_EPS, far), velocity, error);
+}
+
 // Moves a particle by `shift` and applies the boundary, as `verlet_half.wgsl` does.
 fn place(id: u32, old: vec3<f32>, shift: vec3<f32>, velocity: vec3<f32>) -> Place {
     let is_3d = uniforms.counts.z != 0u;
@@ -157,7 +170,6 @@ fn place(id: u32, old: vec3<f32>, shift: vec3<f32>, velocity: vec3<f32>) -> Plac
     let compensated = (uniforms.flags.z & 4u) != 0u;
     let index = uniforms.counts.x + 2u * id;
     var pos = old + shift;
-    var vel = velocity;
     var unwrapped = aux[id].unwrapped_local.xyz + shift;
     var error = vec3<f32>(0.0);
     var continuous_error = vec3<f32>(0.0);
@@ -172,24 +184,13 @@ fn place(id: u32, old: vec3<f32>, shift: vec3<f32>, velocity: vec3<f32>) -> Plac
     }
     let predicted = pos;
     let edges = max(uniforms.box_size.xyz, vec3<f32>(1e-3));
-    let axes = select(2u, 3u, is_3d);
-    for (var k = 0u; k < axes; k += 1u) {
-        if (boundary == 0u && compensated) {
-            let x = wrap_drift(pos[k], edges[k], error[k]);
-            pos[k] = x.x;
-            error[k] = x.y;
-        } else if (boundary == 0u) {
-            pos[k] = grid_wrap_coord(pos[k], edges[k]);
-        } else if (boundary == 2u) {
-            let turned = reflect_axis(pos[k], vel[k], edges[k]);
-            pos[k] = turned.x;
-            vel[k] = turned.y;
-        } else {
-            let far = max(edges[k] - SOFT_WALL_CLAMP_EPS, SOFT_WALL_CLAMP_EPS);
-            pos[k] = clamp(pos[k], SOFT_WALL_CLAMP_EPS, far);
-        }
-    }
-    if (!is_3d) { pos.z = 0.0; }
+    let x = bounded(pos.x, velocity.x, error.x, edges.x);
+    let y = bounded(pos.y, velocity.y, error.y, edges.y);
+    var z = vec3<f32>(0.0, velocity.z, error.z);
+    if (is_3d) { z = bounded(pos.z, velocity.z, error.z, edges.z); }
+    pos = vec3<f32>(x.x, y.x, z.x);
+    let vel = vec3<f32>(x.y, y.y, z.y);
+    error = vec3<f32>(x.z, y.z, z.z);
     if (boundary != 0u) { unwrapped = pos; }
     if (!is_3d) { unwrapped.z = 0.0; }
     if (compensated) {

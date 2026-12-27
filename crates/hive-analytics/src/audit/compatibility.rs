@@ -282,7 +282,7 @@ pub fn format_reliability_warnings(label: &str, caveats: &CaveatsSummary) -> Vec
     let mut out = Vec::new();
     if caveats.unstable_runs > 0 {
         out.push(format!(
-            "{label}: {}/{total} run(s) are unstable (values that are not finite, or particles held at maxVelocity or maxForce)",
+            "{label}: {}/{total} run(s) are unstable (values that are not finite, or particles held at maxVelocity or at the force limit)",
             caveats.unstable_runs
         ));
     }
