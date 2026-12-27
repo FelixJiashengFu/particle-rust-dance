@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use crate::gpu_types::{AuxParticleGpu, GpuStatsOut, ParticleGpu};
-use crate::state::EngineState;
+use crate::state::{dense_id_order, EngineState};
 
 use super::spatial_grid::storage_key;
 use super::CpuSimulation;
@@ -29,14 +29,21 @@ impl CpuSimulation {
         }
     }
 
-    /// The particles in the order that a saved state has.
-    pub(super) fn ordered_records(&self) -> (Vec<ParticleGpu>, Vec<AuxParticleGpu>) {
+    /// Neighbor-list rebuilds may permute storage between otherwise identical runs.
+    pub(super) fn record_order(&self) -> Vec<usize> {
+        dense_id_order(&self.particles).unwrap_or_else(|| {
+            let mut order: Vec<_> = (0..self.particles.len()).collect();
+            order.sort_by_key(|&i| storage_key(&self.particles[i]));
+            order
+        })
+    }
+
+    fn ordered_records(&self) -> (Vec<ParticleGpu>, Vec<AuxParticleGpu>) {
         if self.neighbors.is_none() {
             return (self.particles.clone(), self.aux.clone());
         }
         let n = self.particles.len();
-        let mut order: Vec<usize> = (0..n).collect();
-        order.sort_by_key(|&i| storage_key(&self.particles[i]));
+        let order = self.record_order();
         let particles = order.iter().map(|&i| self.particles[i]).collect();
         let mut aux: Vec<_> = order.iter().map(|&i| self.aux[i]).collect();
         let residuals = self.aux[n..].as_chunks::<2>().0;

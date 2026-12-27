@@ -53,21 +53,6 @@ impl GpuSimulation {
         })
     }
 
-    fn pack_override_species(&self, effective: &SimulationConfig) -> Vec<SpeciesGpu> {
-        // Uploaded frames can carry their own mass and radius. Preserve each cached
-        // field until an override actually changes that field for this species.
-        let mut species = effective.to_gpu_species();
-        for ((packed, old), new) in species
-            .iter_mut()
-            .zip(&self.effective_config.particles)
-            .zip(&effective.particles)
-        {
-            packed.convert_meta[2] = i32::from(old.def.radius != new.def.radius);
-            packed.convert_meta[3] = i32::from(old.def.mass != new.def.mass);
-        }
-        species
-    }
-
     pub(super) fn upload_config_tables(
         &mut self,
         species: &[SpeciesGpu],
@@ -173,7 +158,9 @@ impl GpuSimulation {
                 OverrideUpdateError::GpuLimitExceeded(format!("{err:#}"))
             })?;
 
-        let species = self.pack_override_species(&prepared.effective);
+        let species = self
+            .effective_config
+            .pack_override_species(&prepared.effective);
         let reactions = prepared.effective.to_gpu_reactions();
 
         // All fallible checks and allocations succeeded; commit atomically.

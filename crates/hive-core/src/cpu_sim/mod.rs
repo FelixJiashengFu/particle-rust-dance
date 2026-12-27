@@ -196,16 +196,6 @@ impl CpuSimulation {
             })?
             .into_inner();
         let refresh_forces = self.effective_config.force_parameters_differ(&effective);
-        let refresh_particle_phys = self.effective_config.particles.len()
-            != effective.particles.len()
-            || self
-                .effective_config
-                .particles
-                .iter()
-                .zip(effective.particles.iter())
-                .any(|(prev, next)| {
-                    prev.def.radius != next.def.radius || prev.def.mass != next.def.mass
-                });
         let mut pair_table = effective
             .try_to_gpu_pair_table()
             .map_err(|err| OverrideUpdateError::InteractionTable(format!("{err:#}")))?;
@@ -230,19 +220,23 @@ impl CpuSimulation {
             }
         }
         self.overrides = overrides.clone();
+        self.species_gpu = self.effective_config.pack_override_species(&effective);
         self.effective_config = effective;
-        self.species_gpu = self.effective_config.to_gpu_species();
         self.pair_table = pair_table;
         self.far_field = far_field;
         self.pair_cache = CpuPairCache::from_pair_table(&self.pair_table, self.species_gpu.len());
         self.sw_triplets = sw_triplets;
         self.reactions_gpu = self.effective_config.to_gpu_reactions();
-        if refresh_particle_phys {
-            let species_gpu = &self.species_gpu;
+        let changed = |sp: &SpeciesGpu| sp.convert_meta[2] != 0 || sp.convert_meta[3] != 0;
+        if self.species_gpu.iter().any(changed) {
             for p in &mut self.particles {
-                if let Some(sp) = species_gpu.get(p.meta[0] as usize) {
-                    p.pos_radius[3] = sp.phys[0];
-                    p.vel_inv_mass[3] = sp.phys[2];
+                if let Some(sp) = self.species_gpu.get(p.type_id() as usize) {
+                    if sp.convert_meta[2] != 0 {
+                        p.pos_radius[3] = sp.phys[0];
+                    }
+                    if sp.convert_meta[3] != 0 {
+                        p.vel_inv_mass[3] = sp.phys[2];
+                    }
                 }
             }
         }

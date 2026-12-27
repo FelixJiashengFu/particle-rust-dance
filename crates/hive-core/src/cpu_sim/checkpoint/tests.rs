@@ -166,3 +166,35 @@ fn damaged_and_foreign_states_are_refused() {
     assert!(error.to_string().contains("215"), "{error:#}");
     assert!(sim.engine_state().to_bytes() == bytes);
 }
+
+#[test]
+fn live_edits_only_replace_the_requested_fields_of_imported_particles() {
+    let cfg = fluid(|_| ());
+    let mut frame = CpuSimulation::new(&cfg, 7).snapshot();
+    frame.species_masses = vec![8., 10.].into();
+    frame.species_radii = vec![1.75, 2.25].into();
+    let mut sim = CpuSimulation::from_snapshot(&cfg, &frame, 7).unwrap();
+    let check = |sim: &CpuSimulation, masses: [f32; 2], radii: [f32; 2]| {
+        let snapshot = sim.snapshot();
+        assert_eq!(snapshot.species_masses.as_ref(), masses);
+        assert_eq!(snapshot.species_radii.as_ref(), radii);
+        let mut ke = 0.0;
+        for p in sim.engine_state().particles {
+            let species = p.type_id() as usize;
+            assert_eq!(p.pos_radius[3], radii[species]);
+            assert_eq!(p.vel_inv_mass[3], 1.0 / masses[species]);
+            let v2: f32 = p.vel_inv_mass[..3].iter().map(|v| v * v).sum();
+            ke += 0.5 * masses[species] * v2;
+        }
+        assert!((sim.stats().sum_ke - ke).abs() < 1e-5 * ke.max(1.));
+    };
+    let mut edit = RuntimeOverrides::default();
+    edit.params.insert("particles.A.mass".into(), 4.);
+    sim.update_overrides(&edit).unwrap();
+    check(&sim, [4., 10.], [1.75, 2.25]);
+    edit.params.insert("particles.B.radius".into(), 3.);
+    sim.update_overrides(&edit).unwrap();
+    check(&sim, [4., 10.], [1.75, 3.]);
+    sim.update_overrides(&RuntimeOverrides::default()).unwrap();
+    check(&sim, [1., 10.], [1.75, cfg.particles[1].def.radius]);
+}
