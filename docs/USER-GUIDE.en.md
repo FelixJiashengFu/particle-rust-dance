@@ -819,6 +819,8 @@ At the end `run` warns if the system exploded or missed the target temperature. 
 
 Simulation time is the accumulated integration timestep, not wall-clock time. XYZ cadence and thermodynamic cadence are independent. `--steps 0` exports the initial state. A single state cannot provide a meaningful diffusion fit or time-series uncertainty.
 
+XYZ exports preserve the stored precision of positions, velocities, forces, times and species properties. Thermodynamics, MSD and order history CSV files also keep enough digits to distinguish close samples. Expect extra digits or scientific notation for some values. Use a checkpoint for exact continuation because XYZ lacks the integrator state.
+
 ### `fluid state` and `fluid viscosity`
 
 Both take a YAML file or `--preset ID` and write a new directory, given by `--out`, with a bilingual report, tables, JSON, the exact configuration, RO-Crate metadata and checksums.
@@ -852,6 +854,8 @@ Use this CPU analysis path to measure a saved trajectory without rerunning dynam
 1. Use the matching `--config PATH` or `--preset ID`. Without either, the reader builds a minimal model from the file. A mismatch in an explicit model can stop the import. Use `--seed` to record the original seed and `--set` to match numeric overrides. These options leave the saved coordinates unchanged.
 2. `--start-step` and `--stop-step` select an inclusive step range. `--frame` counts from zero **after** that filter. Here, saved frames are 100 steps apart. Index 3 selects step 500. Static measurements refer to step 500 and the retained histories cover steps 200–500. Use `--frame last` for the full retained range.
 3. Select the same numeric CSV, JSON or directory targets as `run`. Check `summary.json` for the effective settings, history length and caveats. XYZ omits the interaction virial, so imported pressure is kinetic only.
+
+For a long file, specify a step range or a numeric frame index. The reader still checks every row and collects species names across the file, but keeps particle arrays only for selected frames. The limits of 50,000 frames, four million particle records and 256 MiB each for decoded text and estimated memory apply to the retained window. Keep the input trajectory and configuration separate from output files, including the files inside a bundle.
 
 ### Shared measurement controls
 
@@ -967,7 +971,7 @@ Before starting a long run, check one asymmetric frame. Both examples use reduce
 
 Supply a YAML file or `--preset ID`. The optional `--start-frame` selects a zero-based index or `last` in the file given with `--start-from`. Forces are evaluated afresh. By default the check compares eight particles spaced across the sorted original IDs. Select particular atoms with `--ids 2,4`. The JSON path must be new.
 
-The reference differentiates double-precision energy at two step sizes. It uses the configured coefficients and all minimum-image pairs. The default outer `--displacement` is 0.0001. The allowed error is `--atol` plus `--rtol` times the absolute reference, by default 0.0001 and 0.0005. Up to 1,024 particles, it also checks total potential, virial and pressure against box strains. Use `--bulk` for these costly checks on larger frames. A stable discrepancy is reported as `Mismatch`. An uncertain derivative or only near-zero forces gives `Inconclusive`. With `--strict` both return a nonzero exit status after saving the report.
+The reference differentiates double-precision energy at two step sizes. It uses the configured coefficients and all minimum-image pairs. The default outer `--displacement` is 0.0001. The allowed error is `--atol` plus `--rtol` times the absolute reference, by default 0.0001 and 0.0005. Up to 1,024 particles, it also checks total potential, virial and pressure against box strains. For larger frames, add `--bulk` to run these checks. A stable discrepancy is reported as `Mismatch`. An uncertain derivative or only near-zero forces gives `Inconclusive`. With `--strict` both return a nonzero exit status after saving the report.
 
 Inspect force caps, near contacts, abrupt cutoffs and missing long-range neighbors first. The reference omits clipping and does not use the engine grid. Remove magnetic fields and vortices for this test. Passing one frame does not validate the physical parameters or long-time dynamics.
 
@@ -1001,6 +1005,8 @@ For magnetic dynamics use `simulation.magneticRotation: true` to integrate the f
 
 Render with the GPU. To run a simulation first, supply a positional YAML file, `--config PATH` or `--preset ID`. To render a saved trajectory directly, use `--from-xyz`. Both workflows require `--out PATH`.
 
+With `--from-xyz`, a numeric `--frame` stops the scan at that frame. The default `last` reads to the last complete frame. Both modes keep at most two frames in memory. Use a separate path for the image.
+
 | Option | Default / choices |
 | --- | --- |
 | `--steps N`, `--seed N` | `500`, `42`. |
@@ -1030,6 +1036,8 @@ Render with the GPU. To run a simulation first, supply a positional YAML file, `
 ### `trajectory` analyses
 
 Use periodic HIVE Extended XYZ files with particle IDs, species, times and box geometry. Gzip is supported. Use the same composition, box and sampling grid for replicas. `--start-step` and `--stop-step` include both endpoints. Lagged analyses need equally spaced observations. If a run ended between regular saves, set `--stop-step` to the last regular step.
+
+For a JSON summary, the CLI analyzes one replica at a time. It rejects different particle counts per species or different active box lengths before writing the result. Lagged analyses also check the maximum lag and time spacing. Use `--omit-curves` to keep only scalar results and their summary.
 
 | Analysis | Required information and interpretation |
 | --- | --- |
