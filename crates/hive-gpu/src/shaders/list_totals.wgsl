@@ -4,7 +4,8 @@
 // #include "common/sim_types.wgsl"
 // #include "common/numeric.wgsl"
 
-// The lowest unit is 2^-40, which covers any energy that single precision resolves next to one.
+// The lowest unit is 2^-84. Kinetic energies are tiny at the start of heating from rest and in
+// models with small units, and the thermostat divides by them.
 const DIGITS: u32 = 6u;
 // #include "common/exact_totals.wgsl"
 

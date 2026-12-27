@@ -55,26 +55,31 @@ pub(crate) fn start_frame(
 }
 
 /// `velocityRescale` counts on a total momentum of zero. A frame can bring another one, which the
-/// thermostat takes for heat, and the particles then stay colder than the target.
+/// thermostat takes for heat, and the particles then stay colder than the target. Rescaling keeps
+/// the share of the drift in the kinetic energy, so it is compared with the heat in the frame and
+/// not with the target.
 pub(super) fn drift_warning(snapshot: &ParticleSnapshot, cfg: &SimulationConfig) -> Option<String> {
     let s = &cfg.simulation;
     if thermostatted_share(cfg, snapshot.len()) >= 1.0 || s.remove_drift > 0 {
         return None;
     }
+    // The engines ignore velocities along z in two dimensions.
+    let dimensions = if s.three_dimensions { 3 } else { 2 };
     let mut momentum = [0.0f64; 3];
-    let mut mass = 0.0;
+    let (mut mass, mut kinetic) = (0.0, 0.0);
     for (velocity, &kind) in snapshot.velocities.iter().zip(&snapshot.types) {
         let m = f64::from(cfg.particles.get(kind as usize)?.def.mass);
-        for (p, v) in momentum.iter_mut().zip(velocity) {
-            *p += m * f64::from(*v);
+        for (p, &v) in momentum.iter_mut().zip(velocity).take(dimensions) {
+            let v = f64::from(v);
+            *p += m * v;
+            kinetic += 0.5 * m * v * v;
         }
         mass += m;
     }
     let energy = 0.5 * momentum.iter().map(|p| p * p).sum::<f64>() / mass;
-    // Thermal motion of the centre of mass has kT/2 per dimension.
-    let dimensions = if s.three_dimensions { 3.0 } else { 2.0 };
-    let kt = f64::from(s.target_velocity) / dimensions;
-    (energy > 5.0 * dimensions * kt).then(|| {
+    // Thermal motion gives the centre of mass as much energy as every other particle.
+    let thermal = (kinetic - energy) / snapshot.len().saturating_sub(1).max(1) as f64;
+    (energy > 10.0 * thermal).then(|| {
         format!(
             "the start frame drifts as a whole, with a kinetic energy of {energy:.4}. `velocityRescale` counts it as heat, so that the particles stay colder than the target. Set `simulation.removeDrift` to remove the drift."
         )

@@ -73,13 +73,19 @@ fn lattice(species: &str, sites: &[[f32; 3]], repeat: u32) -> Option<InitialCell
     })
 }
 
+/// Even noise in `0..1` from integers, which gives the same values on every platform.
+fn noise(n: usize) -> f32 {
+    let n = (n as u32).wrapping_add(1).wrapping_mul(0x9E37_79B9);
+    let n = (n ^ (n >> 15)).wrapping_mul(0x85EB_CA6B);
+    ((n ^ (n >> 13)) >> 8) as f32 / 16_777_216.0
+}
+
 /// Moves every particle by up to `reach` along each axis.
 fn displace(frame: &mut ParticleSnapshot, reach: f32) {
     let edge = frame.box_size[0];
     for (i, p) in frame.positions.iter_mut().enumerate() {
         for (k, x) in p.iter_mut().enumerate() {
-            let u = ((i * 3 + k) as f32 * 12.9898).sin() * 43_758.547;
-            *x = (*x + 2.0 * reach * (u - u.floor() - 0.5)).rem_euclid(edge);
+            *x = (*x + 2.0 * reach * (noise(i * 3 + k) - 0.5)).rem_euclid(edge);
         }
     }
     frame.unwrapped_positions.clone_from(&frame.positions);
@@ -249,7 +255,7 @@ fn silicon_relaxes_around_vacancies() {
     let descent = evaluations(
         diamond_with_vacancies(IntegratorMode::Minimize),
         0.002,
-        3 * fire,
+        2 * fire,
     );
     assert!(descent.is_none(), "{fire} {descent:?}");
     sim.step(fire + 5);

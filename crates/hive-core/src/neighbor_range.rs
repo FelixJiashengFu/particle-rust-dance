@@ -54,9 +54,11 @@ fn ordinary_force(entry: &PairInteractionGpu) -> f64 {
         (PAIR_COULOMB, charges / cutoff.powi(2)),
         (PAIR_HARMONIC, spring * cutoff),
         (PAIR_GAUSSIAN, height / width),
+        // Half way to a long cutoff the exponential can be far below the forces between neighbors.
+        // The lower bound keeps the cap at `A * B` or above, which the exponential never exceeds.
         (
             PAIR_BUCKINGHAM,
-            (buck_a * buck_b * (-buck_b * middle).exp()).abs()
+            (buck_a * buck_b).abs() * (-buck_b * middle).exp().max(1.0 / FORCE_RANGE)
                 + (6.0 * buck_c / middle.powi(7)).abs(),
         ),
         // The neighbors of an fcc crystal are at a/sqrt(2).
@@ -81,6 +83,19 @@ fn force_cap(max_force: f32, pair_table: &[PairInteractionGpu]) -> f32 {
     } else {
         max_force
     }
+}
+
+/// Force from which a particle can be held at a cap: `maxForce`, or the cap of a single potential
+/// if a neighbor list sets a lower one.
+pub fn force_limit(config: &SimulationConfig) -> f32 {
+    let max_force = config.simulation.max_force.max(1e-3);
+    if !config.simulation.uses_neighbor_list() {
+        return max_force;
+    }
+    // The engines refuse a configuration without a table.
+    config
+        .try_to_gpu_pair_table()
+        .map_or(max_force, |table| force_cap(max_force, &table))
 }
 
 impl NeighborRange {

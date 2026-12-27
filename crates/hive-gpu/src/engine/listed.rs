@@ -61,6 +61,11 @@ impl NeighborList {
         self.plan.fine_scalars
     }
 
+    /// Largest force of a single potential.
+    pub(super) fn force_cap(&self) -> f32 {
+        self.plan.force_cap()
+    }
+
     /// Total momentum and mass of the particles.
     pub(super) fn momentum(&self) -> &wgpu::Buffer {
         &self.storage.momentum

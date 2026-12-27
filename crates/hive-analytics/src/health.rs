@@ -2,12 +2,13 @@
 //! temperature that misses the thermostat target.
 
 use hive_core::dynamics::thermostatted_share;
+use hive_core::neighbor_range::force_limit;
 use hive_core::{IntegratorMode, ParticleSnapshot, SimulationConfig, ThermostatMode};
 use serde::{Deserialize, Serialize};
 
 use crate::thermo::{ThermoHistory, ThermoPoint};
 
-/// Share of `maxVelocity` or `maxForce` from which a particle counts as held at the cap.
+/// Share of `maxVelocity` or of the force limit from which a particle counts as held at the cap.
 const AT_CAP: f64 = 0.999;
 /// A run is unstable when, on average, one particle in this many sits at a cap.
 const UNSTABLE_ONE_IN: u64 = 100;
@@ -33,7 +34,7 @@ impl FrameHealth {
         let square = |v: &[f32; 3]| v.iter().map(|&c| f64::from(c).powi(2)).sum::<f64>();
         let cap = |limit: f32| (AT_CAP * f64::from(limit)).powi(2);
         let max_speed = cap(config.simulation.max_velocity);
-        let max_force = cap(config.simulation.max_force);
+        let max_force = cap(force_limit(config));
         let mut frame = Self {
             step: snapshot.step,
             particles: snapshot.len() as u32,

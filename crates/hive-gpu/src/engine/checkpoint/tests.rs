@@ -1,5 +1,6 @@
 use hive_core::{
-    parse_yaml_config, BarostatMode, EngineState, IntegratorMode, SimulationConfig, ThermostatMode,
+    parse_yaml_config, BarostatMode, EngineState, IntegratorMode, RuntimeOverrides,
+    SimulationConfig, ThermostatMode,
 };
 
 use super::super::GpuSimulation;
@@ -140,4 +141,44 @@ fn a_restored_run_keeps_the_thermostat_and_the_box() {
     assert_eq!(whole.barostat_counts(), continued.barostat_counts());
     let edge = |sim: &GpuSimulation| sim.config().simulation.size.width;
     assert!((edge(&whole) / edge(&continued) - 1.0).abs() < 1e-4);
+}
+
+/// While an override keeps the thermostat off, a restored run has no use for the stage that books
+/// its heat. The books must be there all the same when the override ends.
+#[test]
+fn the_books_outlive_a_pause_of_the_thermostat() {
+    for neighbor_skin in [0.0, 0.3] {
+        let cfg = fluid(|cfg| {
+            cfg.simulation.thermostat = ThermostatMode::VelocityRescale;
+            cfg.simulation.neighbor_skin = neighbor_skin;
+        });
+        let mut pause = RuntimeOverrides::default();
+        pause.sim.thermostat = Some(ThermostatMode::None);
+
+        let Ok(mut whole) = GpuSimulation::new_headless(&cfg, 5) else {
+            return;
+        };
+        whole.step(50);
+        whole.update_overrides(&pause).expect("pause");
+        whole.step(5);
+        let saved = whole.engine_state().expect("state");
+        assert_ne!(saved.dynamics.exchange.thermostat.value(), 0.0);
+
+        let mut continued = GpuSimulation::new_headless(&cfg, 5).expect("second engine");
+        continued.update_overrides(&pause).expect("pause");
+        continued.restore_engine_state(&saved).expect("restore");
+        let bytes = |sim: &GpuSimulation| sim.engine_state().expect("state").to_bytes();
+        assert!(
+            bytes(&continued) == saved.to_bytes(),
+            "skin {neighbor_skin}"
+        );
+        for sim in [&mut whole, &mut continued] {
+            sim.step(5);
+            sim.update_overrides(&RuntimeOverrides::default())
+                .expect("resume");
+            sim.step(20);
+        }
+        assert!(bytes(&continued) == bytes(&whole), "skin {neighbor_skin}");
+        assert!(continued.conserved_energy().expect("energy").is_some());
+    }
 }

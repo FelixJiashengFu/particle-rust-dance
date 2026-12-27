@@ -348,8 +348,8 @@ Q = \max\left(d N \max(T_*, 0.05)\cdot 10,\, 1\right), \qquad \dot{\xi} = \frac{
 
   - **Langevin**：在 Verlet 步末施加 OU 速度控温更新。
   - **`velocityRescale`**：Bussi、Donadio 与 Parrinello 的随机速度缩放，弛豫时间为 `thermostatTau`。动能服从正则分布，质量不同的混合体系也成立。[说明](ENGINE-METHODS.md#velocity-rescale)
-- **`removeDrift: n`** 每 $n$ 步去除质心运动，适用于周期盒中不受外力的 `VelocityVerlet` 运行。
-- **`neighborSkin`** 保存截断加上这段长度以内的粒子对，直到某个粒子移动超过它的一半才重建。取任意正值时轨迹相同。[说明](ENGINE-METHODS.md#neighbor-list)
+- **`removeDrift: n`** 每 $n$ 步去除质心运动，适用于周期盒中不受外力的 `VelocityVerlet` 运行。若所有粒子的荷质比相同，也允许使用磁场。
+- **`neighborSkin`** 保存截断加上这段长度以内的粒子对，直到某个粒子移动超过它的一半才重建。没有化学反应时，取任意正值轨迹都相同。[说明](ENGINE-METHODS.md#neighbor-list)
 - **恒压**（`barostat: cellRescale`）：每隔 `barostatEvery` 步，对 $\sqrt V$ 作随机盒缩放提议（[Bernetti 与 Bussi，2020](https://doi.org/10.1063/5.0020514)），再由 Metropolis–Hastings 判据决定是否接受，因此无论移动幅度大小，体积分布都是等温等压系综的分布。要求周期边界、有效的控温器和有限截断。[推导](THEORY.md#constant-pressure--恒压) · [指南](FLUIDS.md)
 
 粒子对反应的能垒与相对运动动能比较。令约化质量 $\mu=(1/m_i+1/m_j)^{-1}$，则 $K_{\rm rel}=\mu\lVert\mathbf v_i-\mathbf v_j\rVert^2/2$。回归测试令质量分别为 2 和 8 的粒子在反应范围内以相对速率 2 运动。能垒为 2 时能反应，能垒为 4 时物种保持原样，与 $K_{\rm rel}=3.2$ 一致。[CPU 回归测试](../crates/hive-core/tests/physics_and_yaml/reactions_and_thermostat.rs)

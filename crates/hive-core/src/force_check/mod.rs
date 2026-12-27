@@ -14,6 +14,7 @@ use model::Model;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
+use crate::neighbor_range::force_limit;
 use crate::potentials::PairCutoff;
 use crate::{ForceKind, GpuStatsOut, ParticleSnapshot, PressureTensor, SimulationConfig};
 
@@ -195,7 +196,7 @@ fn near_limit(values: &[[f32; 3]], limit: f32) -> usize {
 
 fn cap_counts(cfg: &SimulationConfig, frame: &ParticleSnapshot) -> (usize, usize) {
     (
-        near_limit(&frame.forces, cfg.simulation.max_force.max(1e-3)),
+        near_limit(&frame.forces, force_limit(cfg)),
         near_limit(&frame.velocities, cfg.simulation.max_velocity.max(1e-3)),
     )
 }
@@ -232,7 +233,7 @@ pub fn check(
     let (near_force_cap, near_velocity_cap) = cap_counts(cfg, frame);
     if near_force_cap > 0 || near_velocity_cap > 0 {
         notes.push(format!(
-            "{near_force_cap} particles at or near maxForce and {near_velocity_cap} at or near maxVelocity. Check the initial spacing and time step. The reference does not clip forces."
+            "{near_force_cap} particles at or near the force limit and {near_velocity_cap} at or near maxVelocity. Check the initial spacing and time step. The reference does not clip forces."
         ));
     }
     let coulomb = model.coulomb.as_ref();

@@ -25,7 +25,7 @@ const GROWN_ROW: u32 = 255;
 pub(crate) struct ListParamsGpu {
     /// `[neighbors that fit in a row, first slope in the seeds, 0, 0]`
     pub shape: [u32; 4],
-    /// `[skin, longest cutoff, largest force of one potential, 0]`
+    /// `[skin, longest cutoff, largest force of one potential, largest force of a particle]`
     pub reach: [f32; 4],
     /// `[units per force, force per unit, units per energy, energy per unit]`
     pub units: [f32; 4],
@@ -148,6 +148,7 @@ pub(crate) struct ListPlan {
     units: [f32; 4],
     /// Whether passes before the force pass leave something for it, see `common/list_types.wgsl`.
     seeded: bool,
+    max_force: f32,
     /// Whether energies and virials need the third digit of `common/exact_sums.wgsl`.
     pub(crate) fine_scalars: bool,
 }
@@ -166,6 +167,7 @@ impl ListPlan {
             units,
             fine_scalars: step > COARSEST_STEP * typical_energy(table, range.force_cap),
             seeded: config.has_sutton_chen() || config.electrostatics.is_some(),
+            max_force: config.simulation.max_force,
             range,
         }
     }
@@ -190,7 +192,12 @@ impl ListPlan {
     pub(crate) fn params(&self) -> ListParamsGpu {
         ListParamsGpu {
             shape: [self.rows.capacity, self.first_slope() as u32, 0, 0],
-            reach: [self.range.skin, self.range.range, self.range.force_cap, 0.0],
+            reach: [
+                self.range.skin,
+                self.range.range,
+                self.range.force_cap,
+                self.max_force,
+            ],
             units: self.units,
         }
     }
@@ -200,6 +207,10 @@ impl ListPlan {
         self.rows == other.rows
             && self.reach_sq().len() == other.reach_sq().len()
             && self.seeded == other.seeded
+    }
+
+    pub(crate) fn force_cap(&self) -> f32 {
+        self.range.force_cap
     }
 
     fn first_slope(&self) -> usize {

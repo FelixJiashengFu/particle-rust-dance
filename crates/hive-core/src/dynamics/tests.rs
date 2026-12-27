@@ -1,5 +1,5 @@
 use super::*;
-use crate::yaml_compat::parse_yaml_config;
+use crate::yaml_compat::{parse_yaml_config, validate_config, ValidationLevel};
 
 const PAIR: &str = r"
 simulation:
@@ -58,6 +58,66 @@ fn a_magnetic_field_turns_the_momentum_of_equal_particles_and_creates_none() {
     assert_eq!(dof("1", "5", magnetic), 27.0);
     assert_eq!(dof("1", "-5", magnetic), 30.0);
     assert_eq!(dof("1", "5", "electricField: { ex: 1.0 }"), 30.0);
+}
+
+/// The warning about a start frame that drifts recommends `removeDrift` for all of these.
+#[test]
+fn a_drift_can_be_removed_wherever_it_would_stay() {
+    let refused = |charge: &str, field: &str| {
+        let yaml = PAIR
+            .replace("count: 10", "count: 10\n  removeDrift: 5")
+            .replace("A: { mass: 1.0,", "A: { mass: 1.0, charge: 1,")
+            .replace(
+                "B: { mass: 5.0,",
+                &format!("B: {{ mass: 5.0, charge: {charge},"),
+            )
+            .replace("interactions:", &format!("interactions:\n  {field}"));
+        let messages = validate_config(&parse_yaml_config(&yaml).expect("yaml"));
+        messages
+            .iter()
+            .any(|m| m.level == ValidationLevel::Error && m.message.contains("removeDrift"))
+    };
+    assert!(!refused("5", "magneticField: { bz: 2.0 }"));
+    assert!(refused("-5", "magneticField: { bz: 2.0 }"));
+    assert!(refused("5", "gravity: { force: -1 }"));
+}
+
+#[test]
+fn the_drift_is_removed_in_a_magnetic_field_and_does_not_return() {
+    let yaml = PAIR
+        .replace("count: 10", "count: 10\n  removeDrift: 5")
+        .replace("velocityRescale", "none")
+        .replace("A: { mass: 1.0,", "A: { mass: 1.0, charge: 1,")
+        .replace("B: { mass: 5.0,", "B: { mass: 5.0, charge: 5,")
+        .replace(
+            "interactions:",
+            "interactions:\n  magneticField: { bz: 2.0 }",
+        );
+    let cfg = parse_yaml_config(&yaml).expect("yaml");
+    let mut frame = crate::CpuSimulation::new(&cfg, 1).snapshot();
+    for v in &mut frame.velocities {
+        v[0] += 0.5;
+    }
+    let mut sim = crate::CpuSimulation::from_snapshot(&cfg, &frame, 1).expect("frame");
+    let drift = |sim: &crate::CpuSimulation| {
+        let frame = sim.snapshot();
+        let mut sum = [0.0f64; 3];
+        for (v, &kind) in frame.velocities.iter().zip(&frame.types) {
+            let mass = f64::from(cfg.particles[kind as usize].def.mass);
+            for (sum, v) in sum.iter_mut().zip(v) {
+                *sum += mass * f64::from(*v) / 30.0;
+            }
+        }
+        sum.iter().map(|x| x * x).sum::<f64>().sqrt()
+    };
+    sim.step(4);
+    assert!(drift(&sim) > 0.4);
+    // The next half kick still has the magnetic force on the drift, so the first removal leaves
+    // `dT` times the drift for the second one.
+    for (steps, left) in [(1, 1e-5), (4, 2e-3), (1, 1e-5), (4, 1e-5)] {
+        sim.step(steps);
+        assert!(drift(&sim) < left, "{}", drift(&sim));
+    }
 }
 
 #[test]

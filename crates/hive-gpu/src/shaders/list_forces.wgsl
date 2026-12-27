@@ -124,7 +124,7 @@ fn listed_forces(@builtin(global_invocation_id) gid: vec3<u32>) {
     let is_3d = uniforms.counts.z != 0u;
     let boundary = uniforms.counts.w;
     let num_species = max(uniforms.counts.y, 1u);
-    let max_f = max(uniforms.step_params.z, 1e-3);
+    let max_f = max(params.reach.w, 1e-3);
     let pos_i = p.pos_radius.xyz;
     let vel_i = p.vel_inv_mass.xyz;
     let type_i = p.p_meta.x;

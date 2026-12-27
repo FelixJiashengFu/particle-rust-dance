@@ -47,14 +47,9 @@ impl GpuSimulation {
     pub(super) fn prepare_dynamics(&mut self) {
         let config = &self.effective_config;
         if rescales(config) || config.simulation.remove_drift > 0 {
-            let (device, buffers) = (&self.device, &self.buffers);
-            let momentum = self.list.as_ref().map(|list| list.momentum());
-            match &mut self.dynamics.rescale {
-                Some(stage) => stage.rebind(device, buffers, momentum),
-                none => *none = Some(RescaleStage::new(device, buffers, momentum)),
-            }
+            self.prepare_rescaling();
         }
-        if searches(config) {
+        if searches(&self.effective_config) {
             self.pipelines
                 .force_variants
                 .prepare_forces_only(&self.device);
@@ -62,6 +57,16 @@ impl GpuSimulation {
                 Some(stage) => stage.rebind(&self.device, &self.buffers),
                 none => *none = Some(FireStage::new(&self.device, &self.buffers)),
             }
+        }
+    }
+
+    /// Builds the stage that rescales velocities, removes drift and books the energy of both.
+    fn prepare_rescaling(&mut self) {
+        let (device, buffers) = (&self.device, &self.buffers);
+        let momentum = self.list.as_ref().map(|list| list.momentum());
+        match &mut self.dynamics.rescale {
+            Some(stage) => stage.rebind(device, buffers, momentum),
+            none => *none = Some(RescaleStage::new(device, buffers, momentum)),
         }
     }
 
@@ -228,8 +233,12 @@ impl GpuSimulation {
     pub(super) fn restore_dynamics(&mut self, state: &DynamicsState) {
         self.prepare_dynamics();
         self.dynamics.volume_moves = state.exchange.volume_moves;
+        let (heat, drift) = (state.exchange.thermostat, state.exchange.drift_removal);
+        if [heat, drift] != [SplitSum::default(); 2] {
+            // An override may have switched the thermostat off, but its books stay open.
+            self.prepare_rescaling();
+        }
         if let Some(stage) = &self.dynamics.rescale {
-            let (heat, drift) = (state.exchange.thermostat, state.exchange.drift_removal);
             let saved = ExchangeStateGpu {
                 booked: [heat.high, heat.low, drift.high, drift.low].map(|x| x as f32),
                 ..Default::default()

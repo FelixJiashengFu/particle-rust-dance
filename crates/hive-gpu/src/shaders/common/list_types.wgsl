@@ -4,7 +4,7 @@
 struct ListParams {
     // [neighbors that fit in a row, first slope in `seeds`, 0, 0]
     shape: vec4<u32>,
-    // [skin, longest cutoff, largest force of one potential, 0]
+    // [skin, longest cutoff, largest force of one potential, largest force of a particle]
     reach: vec4<f32>,
     // [units per force, force per unit, units per energy, energy per unit], powers of two
     units: vec4<f32>,

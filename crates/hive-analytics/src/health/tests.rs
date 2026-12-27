@@ -84,6 +84,25 @@ fn particles_at_a_cap_or_not_finite_are_counted_once() {
     assert_eq!(found, expected);
 }
 
+/// A neighbor list caps the force of one potential below a `maxForce` far beyond ordinary forces.
+#[test]
+fn the_cap_of_a_neighbor_list_counts_too() {
+    let capped = |skin: f32| {
+        let yaml = format!(
+            "simulation: {{ count: 8, minGridSize: 8.5, neighborSkin: {skin} }}
+particles:
+  Ar: {{ mass: 0.004141 }}
+interactions:
+  lennardJones:
+    Ar-Ar: {{ sigma: 3.4, epsilon: 0.0104, shiftedForceCutoff: 8.5 }}"
+        );
+        let mut snap = frame(8, 0);
+        snap.forces[0] = [19_244.0, 0.0, 0.0];
+        FrameHealth::of(&snap, &hive_core::parse_yaml_config(&yaml).unwrap()).capped
+    };
+    assert_eq!((capped(0.0), capped(0.8)), (0, 1));
+}
+
 /// Frames of 100 particles, ten steps apart, with so many of them at the velocity cap.
 fn log(capped: &[usize]) -> HealthLog {
     let mut log = HealthLog::default();

@@ -214,8 +214,11 @@ fn crystal(edit: impl FnOnce(&mut SimulationConfig)) -> (SimulationConfig, Parti
     let mut frame = CpuSimulation::new(&cfg, 1).snapshot();
     for (i, p) in frame.positions.iter_mut().enumerate() {
         for (k, x) in p.iter_mut().enumerate() {
-            let u = ((i * 3 + k) as f32 * 12.9898).sin() * 43_758.547;
-            *x = (*x + 0.16 * (u - u.floor() - 0.5)).rem_euclid(7.75);
+            // Integers give the same noise on every platform.
+            let n = ((i * 3 + k) as u32 + 1).wrapping_mul(0x9E37_79B9);
+            let n = (n ^ (n >> 15)).wrapping_mul(0x85EB_CA6B);
+            let u = ((n ^ (n >> 13)) >> 8) as f32 / 16_777_216.0;
+            *x = (*x + 0.16 * (u - 0.5)).rem_euclid(7.75);
         }
     }
     frame.unwrapped_positions.clone_from(&frame.positions);

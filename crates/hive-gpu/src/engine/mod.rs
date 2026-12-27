@@ -408,6 +408,11 @@ impl GpuSimulation {
         u.thermo_params[0] = target_v2;
         u.thermo_params[1] = target_strength;
         u.dynamics[..3].copy_from_slice(&self.rescale_draw(step_idx, target_v2));
+        if let Some(list) = &self.list {
+            // The pressure tensor visits the pairs again and caps them as the list does, which has
+            // `maxForce` in its own parameters.
+            u.step_params[2] = list.force_cap();
+        }
         u.flags[0] = self.brush.mode.as_u32();
         u.brush_pos = [
             self.brush.position[0],

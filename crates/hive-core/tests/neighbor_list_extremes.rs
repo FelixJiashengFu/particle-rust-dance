@@ -72,6 +72,27 @@ fn forces_keep_their_digits_in_any_units() {
     }
 }
 
+/// Half way to the cutoff the repulsion of a Born-Mayer pair can be gone, and the forces between
+/// neighbors are still those of the model.
+#[test]
+fn a_repulsion_much_shorter_than_its_cutoff_is_not_capped() {
+    let (rules, _) = LJ.split_once("interactions:").expect("rules");
+    let pair = "A: 442413.4, B: 13.0, C: 0.0, r_min: 0.2, switchOn: 4.2, switchOff: 4.5";
+    let text = format!("{rules}interactions: {{ buckingham: {{ Ar-Ar: {{ {pair} }} }} }}");
+    let mut cfg = parse_yaml_config(&text).expect("rules");
+    let s = &mut cfg.simulation;
+    s.count = 512;
+    s.size = [10.0; 3].into();
+    s.min_grid_size = 4.5;
+    s.dt = 0.002;
+    let state = start(&cfg);
+    for max_force in [1e5, 1e12] {
+        cfg.simulation.max_force = max_force;
+        let error = force_error(&cfg, &state);
+        assert!(error < 3e-6, "{max_force}: {error}");
+    }
+}
+
 /// Overlapping particles push each other apart with equal strength, whatever `maxForce` allows.
 #[test]
 fn overlapping_particles_keep_the_momentum() {

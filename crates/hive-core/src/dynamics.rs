@@ -44,7 +44,7 @@ pub fn conserves_momentum(config: &SimulationConfig) -> bool {
 
 /// Whether there are no external forces but a magnetic field that turns all particles alike. It
 /// then turns their total momentum too and cannot create any.
-fn fields_only_turn_momentum(config: &SimulationConfig) -> bool {
+pub(crate) fn fields_only_turn_momentum(config: &SimulationConfig) -> bool {
     // The field takes neutral particles for particles of unit charge.
     let turn = |species: &SpeciesSpec| {
         let charge = species.def.charge;

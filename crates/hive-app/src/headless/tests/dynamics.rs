@@ -115,9 +115,10 @@ fn the_summary_tells_how_a_minimization_ended() {
 #[test]
 fn a_frame_that_drifts_as_a_whole_is_reported() {
     let cfg = |yaml: &str| hive_core::parse_yaml_config(yaml).unwrap();
-    let mut frame = hive_core::CpuSimulation::new(&cfg(FLUID), 3).snapshot();
+    let still = hive_core::CpuSimulation::new(&cfg(FLUID), 3).snapshot();
     let warning = |frame: &_, yaml: &str| drift_warning(frame, &cfg(yaml));
-    assert_eq!(warning(&frame, FLUID), None);
+    assert_eq!(warning(&still, FLUID), None);
+    let mut frame = still.clone();
     for velocity in &mut frame.velocities {
         velocity[0] += 1.0;
     }
@@ -133,4 +134,27 @@ fn a_frame_that_drifts_as_a_whole_is_reported() {
         "thermostat: Berendsen",
     );
     assert_eq!(warning(&frame, &other), None);
+    // An annealing schedule replaces the target, which can then have any value.
+    for target in ["0.0", "300.0"] {
+        let yaml = FLUID.replace("targetVelocity: 3.0", &format!("targetVelocity: {target}"));
+        assert_eq!(warning(&still, &yaml), None);
+        assert!(warning(&frame, &yaml).is_some());
+    }
+}
+
+#[test]
+fn a_velocity_out_of_the_plane_is_no_drift() {
+    let flat = FLUID
+        .replace("threeDimensions: true", "threeDimensions: false")
+        .replace("count: 125", "count: 25");
+    let cfg = hive_core::parse_yaml_config(&flat).unwrap();
+    let mut frame = hive_core::CpuSimulation::new(&cfg, 3).snapshot();
+    for velocity in &mut frame.velocities {
+        velocity[2] = 5.0;
+    }
+    assert_eq!(drift_warning(&frame, &cfg), None);
+    for velocity in &mut frame.velocities {
+        velocity[1] += 5.0;
+    }
+    assert!(drift_warning(&frame, &cfg).is_some());
 }

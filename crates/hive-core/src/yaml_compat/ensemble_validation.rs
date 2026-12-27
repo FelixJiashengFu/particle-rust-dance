@@ -3,6 +3,7 @@
 use super::{ValidationLevel, ValidationMessage};
 use crate::barostat::interaction_range;
 use crate::config::{BoundaryMode, ForceKind, IntegratorMode, SimulationConfig, ThermostatMode};
+use crate::dynamics::fields_only_turn_momentum;
 use crate::potentials::PairCutoff;
 
 pub(super) fn validate(cfg: &SimulationConfig, msgs: &mut Vec<ValidationMessage>) {
@@ -56,10 +57,10 @@ fn check_drift_removal(cfg: &SimulationConfig, emit: &mut impl FnMut(ValidationL
             "`simulation.removeDrift` needs `integrator: velocityVerlet` without the Langevin thermostat. Random kicks move the centre of mass on purpose, and it carries thermal energy.",
         );
     }
-    if s.boundary != BoundaryMode::Periodic || !cfg.individual.is_empty() {
+    if s.boundary != BoundaryMode::Periodic || !fields_only_turn_momentum(cfg) {
         emit(
             ValidationLevel::Error,
-            "`simulation.removeDrift` needs a periodic box without external forces. Walls and fields change the total momentum as part of the motion.",
+            "`simulation.removeDrift` needs a periodic box without external forces. Walls and fields change the total momentum as part of the motion. Only a `magneticField` that turns all particles alike is allowed.",
         );
     }
 }

@@ -30,13 +30,13 @@ simulation:
 
 Pair forces are rounded to integers before they are added, so the result does not depend on the order of the sum (the idea is described by [Le Grand et al., 2013](https://doi.org/10.1016/j.cpc.2012.09.022)). On one engine, any positive `neighborSkin`, number of threads, batch length or restart from a checkpoint gives the same bits. With reactions this holds only for equal values of `neighborSkin`. Runs with and without a list round differently in the last digit, so long trajectories separate. The pressure tensor recorded on the GPU is still added in single precision. Its last digits can depend on `neighborSkin`, without any effect on the trajectory.
 
-要求每种相互作用都有有限截断，且 `minGridSize` 不小于最长截断。`suttonChen` 与静电可以使用邻居表，Stillinger–Weber 和 Tersoff 会被拒绝。整数单位由 `maxForce` 决定。若 `maxForce` 远大于模型中的常见力，单个势的力会在约 $2.6\times10^5$ 倍常见力处限幅，`validate` 会报告这个数值。只有重叠的粒子会达到它。
+要求每种相互作用都有有限截断，且 `minGridSize` 不小于最长截断。`suttonChen` 与静电可以使用邻居表，Stillinger–Weber 和 Tersoff 会被拒绝。整数单位由 `maxForce` 决定。若 `maxForce` 远大于模型中的常见力，单个势的力会在约 $2.6\times10^5$ 倍常见力处限幅，`validate` 会报告这个数值。只有重叠的粒子会达到它。对 Yukawa 势和很陡的指数排斥，参数本身不能给出常见力的大小，限幅值可能过高。此时请把 `maxForce` 保持在默认的 $10^5$ 附近，取 $10^9$ 或更大会损失有效数字，可用 `check-forces` 检查。
 
-Every interaction needs a finite cutoff, and `minGridSize` must be at least the longest one. Lists work with `suttonChen` and electrostatics. Stillinger–Weber and Tersoff potentials are refused. The integer unit follows from `maxForce`. If `maxForce` is far above the ordinary forces of the model, the force of a single potential is capped at about $2.6\times10^5$ times such a force, and `validate` reports the value. Only overlapping particles reach it.
+Every interaction needs a finite cutoff, and `minGridSize` must be at least the longest one. Lists work with `suttonChen` and electrostatics. Stillinger–Weber and Tersoff potentials are refused. The integer unit follows from `maxForce`. If `maxForce` is far above the ordinary forces of the model, the force of a single potential is capped at about $2.6\times10^5$ times such a force, and `validate` reports the value. Only overlapping particles reach it. For Yukawa pairs and very steep exponential repulsion the parameters do not tell how large ordinary forces are, and the cap can be far too high. Keep `maxForce` near its default of $10^5$ there. Values of $10^9$ and more cost digits, which `check-forces` shows.
 
-下表为 Apple M2 上每步的毫秒数，体系为截断 2.5 的 Lennard-Jones 流体，三个程序交替运行，取五轮中最快的一次。测量时机器上还有其他程序在运行。CPU 上不用邻居表的求力代码也比 v0.19.0 快，结果逐位不变。
+下表为 Apple M2 上每步的毫秒数，体系为截断 2.5 的 Lennard-Jones 流体，三种情形交替运行，取五轮中最快的一次。密度为 0.8，温度为 1，用朗之万动力学，步长 0.004，从晶格出发并预热 40 步。`neighborSkin` 在三维中 GPU 取 0.4、CPU 取 0.3，二维中取 0.5。测量时机器上还有其他程序在运行。CPU 上不用邻居表的求力代码也比 v0.19.0 快，结果逐位不变。
 
-The table gives milliseconds per step on an Apple M2 for a Lennard-Jones fluid with a cutoff of 2.5. The three programs ran in turn, and the fastest of five rounds is shown. Other programs were running at the time. On the CPU the force code without a list is also faster than in v0.19.0, with the same bits.
+The table gives milliseconds per step on an Apple M2 for a Lennard-Jones fluid with a cutoff of 2.5. The three variants ran in turn, and the fastest of five rounds is shown. The density is 0.8 and the temperature 1, with Langevin dynamics, a time step of 0.004 and 40 warm-up steps from a lattice. `neighborSkin` was 0.4 on the GPU and 0.3 on the CPU in 3D, and 0.5 in 2D. Other programs were running at the time. On the CPU the force code without a list is also faster than in v0.19.0, with the same bits.
 
 | 体系 / System | 引擎 / Engine | v0.19.0 | 无邻居表 / No list | 邻居表 / List | 加速 / Speedup |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -84,15 +84,15 @@ electrostatics:
 **Ewald** sums over all periodic images. The wave vectors and $\alpha$ follow from `tolerance` through the error estimates of [Kolafa and Perram (1992)](https://doi.org/10.1080/08927029208049126). A uniform background cancels any net charge.
 
 ```math
-E=k_e\sum_{i<j,\,r<r_c}q_iq_j\frac{\operatorname{erfc}(\alpha r)}{r}
+E=k_e\sum_{i<j,\,r<r_c}q_iq_j\frac{\mathrm{erfc}(\alpha r)}{r}
 +\frac{k_e}{2V}\sum_{\mathbf k\ne0}\frac{4\pi}{k^2}e^{-k^2/4\alpha^2}\,|\rho(\mathbf k)|^2
 -\frac{\pi k_e}{2V\alpha^2}Q^2-k_e s\sum_iq_i^2,
 \qquad \rho(\mathbf k)=\sum_iq_ie^{i\mathbf k\cdot\mathbf r_i}.
 ```
 
-$s$ 在波矢取全时为 $\alpha/\sqrt\pi$，引擎按实际使用的波矢修正它。二维时倒空间权重为 $`(2\pi/k)\operatorname{erfc}(k/2\alpha)`$，$V$ 为面积。
+$s$ 在波矢取全时为 $\alpha/\sqrt\pi$，引擎按实际使用的波矢修正它。二维时倒空间权重为 $`(2\pi/k)\mathrm{erfc}(k/2\alpha)`$，$V$ 为面积，背景项变为 $`-\sqrt\pi\,k_eQ^2/(\alpha V)`$。
 
-$s$ is $\alpha/\sqrt\pi$ for a complete set of wave vectors, and the engine corrects it for the set in use. In 2D the weight in reciprocal space is $`(2\pi/k)\operatorname{erfc}(k/2\alpha)`$ and $V$ is the area.
+$s$ is $\alpha/\sqrt\pi$ for a complete set of wave vectors, and the engine corrects it for the set in use. In 2D the weight in reciprocal space is $`(2\pi/k)\mathrm{erfc}(k/2\alpha)`$, $V$ is the area, and the background term becomes $`-\sqrt\pi\,k_eQ^2/(\alpha V)`$.
 
 **`reactionField`** 与 **`dampedShiftedForce`** 只计算截断内的粒子对，更快，但属于近似。在一个热扰动的岩盐晶体中，截断为 4.9 倍最近邻距离时，力的相对误差为 6% 至 7%。不要用它们测量离子体系的压强。
 
@@ -101,16 +101,25 @@ $s$ is $\alpha/\sqrt\pi$ for a complete set of wave vectors, and the engine corr
 ```math
 u_{\rm RF}=k_eq_iq_j\left[\frac1r+k_{\rm rf}r^2-\frac1{r_c}-k_{\rm rf}r_c^2\right],\quad
 k_{\rm rf}=\frac{\varepsilon-1}{(2\varepsilon+1)r_c^3};\qquad
-u_{\rm DSF}=k_eq_iq_j\left[\varphi(r)-\varphi(r_c)-\varphi'(r_c)(r-r_c)\right],\quad \varphi=\frac{\operatorname{erfc}(\alpha r)}{r}.
+u_{\rm DSF}=k_eq_iq_j\left[\varphi(r)-\varphi(r_c)-\varphi'(r_c)(r-r_c)\right],\quad \varphi=\frac{\mathrm{erfc}(\alpha r)}{r}.
+```
+
+程序给出的势能还包含每个离子的常数项，它不产生力，也不影响压强：
+
+The reported energy also contains a constant for every ion, which has no effect on forces or pressure:
+
+```math
+u_{{\rm RF},i}=-\frac{k_eq_i^2}2\left[\frac1{r_c}+k_{\rm rf}r_c^2\right],\qquad
+u_{{\rm DSF},i}=-k_eq_i^2\left[\frac{\varphi(r_c)-r_c\varphi'(r_c)}2+\frac\alpha{\sqrt\pi}\right].
 ```
 
 Ewald 是直接求和，运算量正比于粒子数乘波矢数。在 Apple M2 上，CPU 约 5,000 个离子、GPU 约 20,000 个离子以内较实用。没有网格方法（PME）。截断可取约 $0.9N^{1/6}$ 倍离子间距。启用邻居表时可以更长，几千个离子取 5 到 6 倍间距。GPU 使用单精度坐标，长盒子中 `tolerance` 低于约 1e-5 时请用 CPU。异号离子需要排斥核，例如 `wca`。
 
 The Ewald sum is a direct one, with a cost proportional to the number of particles times the number of wave vectors. On an Apple M2 it is practical for up to about 5,000 ions on the CPU and about 20,000 on the GPU. There is no mesh method (PME). A cutoff of about $0.9N^{1/6}$ ion spacings is a good choice. With a neighbor list it can be longer, 5 to 6 spacings for a few thousand ions. The GPU stores coordinates in single precision, so use the CPU for a `tolerance` below about 1e-5 in long boxes. Ions of opposite charge need a repulsive core, for instance `wca`.
 
-恒压运行沿用开始时选定的波矢。盒子增大过多而误差超出要求时，程序会警告一次。
+恒压运行沿用开始时选定的波矢，为盒边增长约 5% 留有余量。盒子再增大，误差就会超过 `tolerance`，达到其四倍以上时程序警告一次。运行途中才打开的控压器没有这份余量，重新开始运行后才有。设定了 `kmax` 时没有余量，也不警告。
 
-A constant-pressure run keeps the wave vectors chosen at its start. If the box grows so far that the error exceeds the request, the program warns once.
+A constant-pressure run keeps the wave vectors chosen at its start, with room for box edges that grow by about 5%. In a larger box the error exceeds `tolerance`, and the program warns once when it is more than four times as large. A barostat that is switched on during a run gets this room only when the run is started again. With `kmax` there is neither room nor a warning.
 
 <a id="velocity-rescale"></a>
 
@@ -161,9 +170,9 @@ simulation:
   forceTolerance: 0.001
 ```
 
-在含空位的硅中，相同 `dT` 下把最大受力降到 0.001，`fire` 需要 112 次求力，`minimize` 需要 600 次。容差宽松时两者相近。搜索中所有粒子质量按 1 处理，过程中的速度和温度没有物理意义。它不能与恒压、反应、`convertTo` 或逐步施加的磁场合用。
+在含空位的 213 原子硅中，`dT` 取 0.005，从八组随机位移出发，把最大受力降到 0.001，`fire` 需要 98 到 126 次求力，`minimize` 需要 319 到 378 次。容差宽松时两者相近。搜索中所有粒子质量按 1 处理，过程中的速度和温度没有物理意义。它不能与恒压、反应、`convertTo` 或磁场合用。
 
-For silicon with vacancies and the same `dT`, `fire` needed 112 force evaluations to reach a largest force of 0.001, and `minimize` needed 600. With a loose tolerance the two are similar. The search treats all masses as 1, and velocities and temperatures have no physical meaning while it runs. It cannot be combined with a barostat, reactions, `convertTo` or a magnetic field that acts through the kicks.
+In silicon with vacancies (213 atoms, `dT` 0.005) and from eight sets of random displacements, `fire` needed 98 to 126 force evaluations to reach a largest force of 0.001, and `minimize` needed 319 to 378. With a loose tolerance the two are similar. The search treats all masses as 1, and velocities and temperatures have no physical meaning while it runs. It cannot be combined with a barostat, reactions, `convertTo` or a magnetic field.
 
 <a id="metals"></a>
 
@@ -191,9 +200,9 @@ $S$ is the [smooth cutoff](THEORY.md#switching) function, and `switchOn` and `sw
 | Pt | 0.019833 | 3.92 | 10 | 8 | 34.408 |
 | Au | 0.012793 | 4.08 | 10 | 8 | 34.408 |
 
-参数取自 [Çağin 等（1997）](https://arxiv.org/abs/cond-mat/9709114)的表 1。示例使用 eV、Å 和 ps，质量单位为 9648.533 u，300 K 对应 $T_*=0.025852$。所有示例都把截断窗口设在 $2.1a$ 到 $2.4a$，此时铜的结合能约低 0.9%。比较能量时请保持窗口一致。该模型按 0 K 数据拟合，会高估热膨胀，也没有角度项。
+参数取自 [Çağin 等（1997）](https://arxiv.org/abs/cond-mat/9709114)的表 1。示例使用 eV、Å 和 ps，质量单位为 9648.533 u，300 K 对应 $T_*=0.025852$。`copper.yml` 与 `copper-nickel.yml` 的截断窗口为 $2.1a$ 到 $2.4a$，此时铜的结合能约低 0.9%。`copper-melting.yml` 的窗口较短，为 $1.7a$ 到 $1.94a$，约低 1.9%。比较能量时请保持窗口一致。该模型按 0 K 数据拟合，会高估热膨胀，也没有角度项。
 
-The parameters are those of table 1 in [Çağin et al. (1997)](https://arxiv.org/abs/cond-mat/9709114). The examples use eV, Å and ps with masses in units of 9648.533 u, and 300 K corresponds to $T_*=0.025852$. Their window from $2.1a$ to $2.4a$ lowers the cohesive energy of copper by about 0.9%, so keep one window when comparing energies. The model was fitted to data at 0 K, overestimates the thermal expansion and has no angular terms.
+The parameters are those of table 1 in [Çağin et al. (1997)](https://arxiv.org/abs/cond-mat/9709114). The examples use eV, Å and ps with masses in units of 9648.533 u, and 300 K corresponds to $T_*=0.025852$. `copper.yml` and `copper-nickel.yml` use a window from $2.1a$ to $2.4a$, which lowers the cohesive energy of copper by about 0.9%. `copper-melting.yml` has a shorter one from $1.7a$ to $1.94a$, which lowers it by about 1.9%. Keep one window when comparing energies. The model was fitted to data at 0 K, overestimates the thermal expansion and has no angular terms.
 
 ## 检查方法 / How to check
 

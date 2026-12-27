@@ -1,6 +1,6 @@
 //! Models that ask much of the integer sums behind the neighbor list.
 
-use hive_core::{ThermostatMode, ValidatedConfig};
+use hive_core::{CpuSimulation, ThermostatMode, ValidatedConfig};
 use hive_gpu::GpuSimulation;
 
 use crate::{config, constant_energy, engine, with_skin, LJ};
@@ -16,7 +16,9 @@ fn forces_keep_their_digits_in_any_units() {
         let cfg = config(&text, |c| c.simulation.max_force = max_force);
         let found = |skin| {
             let cfg = ValidatedConfig::try_new(with_skin(&cfg, skin)).expect("valid");
-            let sim = GpuSimulation::new_headless_from_snapshot(&cfg, &frame).expect("engine");
+            // The frame carries the forces of its own model until they are evaluated again.
+            let mut sim = GpuSimulation::new_headless_from_snapshot(&cfg, &frame).expect("engine");
+            sim.restart_from_snapshot(&cfg, &frame, 5).expect("restart");
             let seen = sim.readback_snapshot().expect("frame");
             let mut all: Vec<_> = (0..seen.len())
                 .map(|i| {
@@ -29,12 +31,40 @@ fn forces_keep_their_digits_in_any_units() {
         };
         let (cells, list) = (found(0.0), found(0.3));
         let largest = |k: usize| cells.iter().map(|(_, v)| v[k].abs()).fold(0.0, f32::max);
+        let of_frame = frame.forces.iter().map(|f| f[0].abs()).fold(0.0, f32::max);
+        let scale = largest(0) / (epsilon * of_frame);
+        assert!((scale - 1.0).abs() < 1e-3, "{epsilon} {max_force}: {scale}");
         for k in 0..4 {
             let pairs = cells.iter().zip(&list);
             let error = pairs.map(|((_, a), (_, b))| (a[k] - b[k]).abs());
             let error = error.fold(0.0, f32::max) / largest(k);
             assert!(error < 5e-6, "{epsilon} {max_force}, column {k}: {error}");
         }
+    }
+}
+
+/// The pressure tensor visits the pairs on its own and has to cap their forces like the list.
+#[test]
+fn the_pressure_tensor_caps_forces_like_the_list() {
+    let mut start = engine(&config(LJ, |_| ()));
+    start.step(40);
+    let mut frame = start.readback_snapshot().expect("frame");
+    frame.positions[0] = [3.0, 3.0, 3.0];
+    frame.positions[1] = [3.1, 3.0, 3.0];
+    for max_force in [100.0, 1e12] {
+        let cfg = with_skin(&config(LJ, |c| c.simulation.max_force = max_force), 0.3);
+        let mut gpu = GpuSimulation::new_headless_from_snapshot(&cfg, &frame).expect("engine");
+        gpu.restart_from_snapshot(&cfg, &frame, 5).expect("restart");
+        let cpu = CpuSimulation::from_snapshot(&cfg, &frame, 5).expect("engine");
+        let (found, expected) = (
+            gpu.pressure_tensor().expect("tensor"),
+            cpu.pressure_tensor(),
+        );
+        let ratio = found.0[0] / expected.0[0];
+        assert!(
+            (ratio - 1.0).abs() < 1e-4,
+            "{max_force}: {found:?} {expected:?}"
+        );
     }
 }
 

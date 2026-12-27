@@ -9,7 +9,9 @@ use hive_core::{
 const SALT: &str = include_str!("../../../../tools/examples/molten-salt.yml");
 
 fn with(edits: &[(&str, &str)]) -> SimulationConfig {
-    let text = edits.iter().fold(SALT.to_string(), |text, (from, to)| {
+    // Git may check the example out with the line ends of Windows.
+    let salt = SALT.replace("\r\n", "\n");
+    let text = edits.iter().fold(salt, |text, (from, to)| {
         assert!(text.contains(from), "{from}");
         text.replace(from, to)
     });

@@ -279,3 +279,40 @@ fn diagnostics_use_the_supplied_forces_and_deterministic_particle_ids() {
     assert_eq!(report.atoms[0].force[1].outcome, Outcome::Mismatch);
     assert!((report.max_force_error - 0.2).abs() < 1e-5);
 }
+
+/// A neighbor list caps the force of one potential below a `maxForce` far beyond ordinary forces.
+#[test]
+fn overlapping_particles_are_near_the_force_limit_with_and_without_a_neighbor_list() {
+    for (skin, limit) in [(0.0, 1e5), (0.8, 262_144.0 * 24.0 * 0.0104 / 3.4)] {
+        let text = format!(
+            "simulation:
+  count: 2
+  threeDimensions: true
+  boundary: periodic
+  size: {{ width: 18, height: 18, depth: 18 }}
+  minGridSize: 8.5
+  neighborSkin: {skin}
+  maxForce: 100000
+particles:
+  Ar: {{ mass: 0.004141, radius: 1.7, distribution: 1 }}
+interactions:
+  lennardJones:
+    Ar-Ar: {{ sigma: 3.4, epsilon: 0.0104, shiftedForceCutoff: 8.5 }}"
+        );
+        let cfg = parse_yaml_config(&text).unwrap();
+        ensure_valid_config(&cfg).unwrap();
+        let particle = |id: u32, x: f32| ParticleGpu {
+            pos_radius: [x, 3.0, 3.0, 1.7],
+            vel_inv_mass: [0.0, 0.0, 0.0, 1.0 / 0.004141],
+            meta: [0, id, u32::MAX, 0],
+            ..Default::default()
+        };
+        let particles = vec![particle(0, 3.0), particle(1, 3.2)];
+        let sim = CpuSimulation::from_particles(&cfg, particles, vec![Default::default(); 2], 42);
+        let frame = sim.snapshot();
+        let force = f64::from(frame.forces[0][0].abs());
+        assert!((force / limit - 1.0).abs() < 1e-5, "{skin}: {force}");
+        let monitor = TrajectoryMonitor::new(sim.config(), &frame, None).unwrap();
+        assert_eq!(monitor.peak_near_force_cap, 2, "{skin}");
+    }
+}
