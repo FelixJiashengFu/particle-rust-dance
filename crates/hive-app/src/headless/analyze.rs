@@ -7,8 +7,8 @@ use crate::export_helpers::{
 use anyhow::Result;
 use hive_analytics::{
     compute_thermo, hydrate_trajectory, read_extended_xyz_frames, AnalyticsExportConfig,
-    HydratedTrajectory, OrderHydrationPolicy, RunProvenance, TrajectoryHydrationOptions,
-    DEFAULT_MAX_HEAVY_PARTICLES,
+    HydratedTrajectory, OrderCutoffCache, OrderHydrationPolicy, RunProvenance,
+    TrajectoryHydrationOptions, DEFAULT_MAX_HEAVY_PARTICLES,
 };
 use hive_core::{ensure_valid_config, RuntimeOverrides, SimulationConfig};
 
@@ -18,6 +18,11 @@ pub(crate) struct HydratedAnalysis {
     pub(crate) preset_id: Option<String>,
     pub(crate) config_path: Option<String>,
     pub(crate) overrides: RuntimeOverrides,
+}
+
+// XYZ order columns have no record of the species or neighbor threshold used to derive them.
+fn recompute_order(args: &AnalyzeArgs) -> bool {
+    args.analytics.order_species.is_some() || args.analytics.order_min_neighbors.is_some()
 }
 
 pub(crate) fn hydrate_analysis_trajectory(args: &AnalyzeArgs) -> Result<HydratedAnalysis> {
@@ -39,7 +44,19 @@ pub(crate) fn hydrate_analysis_trajectory(args: &AnalyzeArgs) -> Result<Hydrated
             pre_overrides = Some(ov);
         }
     }
-    let parsed_frames = read_extended_xyz_frames(&args.trajectory)?;
+    let mut parsed_frames = read_extended_xyz_frames(&args.trajectory)?;
+    // Filtered order columns are useful for replay, but they do not describe
+    // default all-particle order. Legacy unmarked XYZ frames remain reusable.
+    for frame in &mut parsed_frames {
+        if frame
+            .order
+            .as_ref()
+            .is_some_and(|order| order.custom_selection)
+        {
+            frame.order = None;
+            frame.order_complete = false;
+        }
+    }
     let fallback_name = args
         .trajectory
         .file_name()
@@ -50,7 +67,7 @@ pub(crate) fn hydrate_analysis_trajectory(args: &AnalyzeArgs) -> Result<Hydrated
         FrameSelector::Last => None,
     };
     let need_bundle = ExportTargets::from_analyze_args(args).needs_bundle();
-    let order_policy = if need_bundle {
+    let order_policy = if need_bundle && !recompute_order(args) {
         let max_heavy_particles = args
             .analytics
             .max_heavy_particles
@@ -69,6 +86,8 @@ pub(crate) fn hydrate_analysis_trajectory(args: &AnalyzeArgs) -> Result<Hydrated
             start_step: args.start_step,
             stop_step: args.stop_step,
             max_frame_index,
+            // Analyze exports mixing for the target frame only.
+            mixing_history_capacity: Some(0),
             order_policy,
             ..Default::default()
         },
@@ -114,8 +133,8 @@ fn build_analyze_export_config(
 
 /// Executes the `analyze` subcommand over a saved Extended XYZ trajectory (`.xyz` or `.xyz.gz`).
 pub fn cmd_analyze(args: AnalyzeArgs) -> Result<()> {
-    let analysis = hydrate_analysis_trajectory(&args)?;
-    let hydrated = &analysis.hydrated;
+    let mut analysis = hydrate_analysis_trajectory(&args)?;
+    let hydrated = &mut analysis.hydrated;
     let frame_idx = analysis.frame_idx;
     let cfg = &hydrated.config;
     let target_snap = &hydrated.frames[frame_idx];
@@ -144,12 +163,29 @@ pub fn cmd_analyze(args: AnalyzeArgs) -> Result<()> {
     });
     provenance.kinetic_only_pressure_through_step = hydrated.kinetic_only_pressure_through_step;
 
+    let targets = ExportTargets::from_analyze_args(&args);
+    if recompute_order(&args) && targets.needs_bundle() {
+        let params = &export_cfg.params;
+        let options = super::frame_analysis::order_options(params);
+        let mut cache = OrderCutoffCache::new();
+        for snap in &hydrated.frames {
+            cache.record_sample_with_options(
+                &mut hydrated.order_history,
+                snap,
+                params.max_heavy_particles,
+                &options,
+            );
+        }
+    }
+
     let precomputed = PrecomputedExportObservables {
-        order: target_order_complete.then_some(target_order).flatten(),
+        order: (target_order_complete && !recompute_order(&args))
+            .then_some(target_order)
+            .flatten(),
         ..Default::default()
     };
 
-    ExportTargets::from_analyze_args(&args).write_all(ExportFanoutInput {
+    targets.write_all(ExportFanoutInput {
         config: cfg,
         snapshot: target_snap,
         thermo_history: &hydrated.thermo_history,

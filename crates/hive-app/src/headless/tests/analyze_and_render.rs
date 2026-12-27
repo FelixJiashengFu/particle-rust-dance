@@ -511,7 +511,7 @@ interactions:
         &mut sim_scalar,
         &single_cfg,
         &HeadlessDriverOptions {
-            xyz_clusters: None,
+            analysis: Default::default(),
             steps: 20,
             thermo_every: Some(5),
             order_every: None,
@@ -537,7 +537,7 @@ interactions:
         &mut sim_full,
         &single_cfg,
         &HeadlessDriverOptions {
-            xyz_clusters: None,
+            analysis: Default::default(),
             steps: 20,
             thermo_every: Some(5),
             order_every: None,
@@ -616,7 +616,7 @@ interactions:
         &mut sim_multi,
         &multi_cfg,
         &HeadlessDriverOptions {
-            xyz_clusters: None,
+            analysis: Default::default(),
             steps: 20,
             thermo_every: Some(5),
             order_every: None,
@@ -647,7 +647,7 @@ interactions:
         &mut sim_xyz,
         &single_cfg,
         &HeadlessDriverOptions {
-            xyz_clusters: None,
+            analysis: Default::default(),
             steps: 25,
             thermo_every: None,
             order_every: None,

@@ -289,6 +289,9 @@ fn write_frame_header<W: Write>(w: &mut W, ctx: &RowWriteCtx<'_>, lattice: [f32;
         write!(w, " SpeciesRadii=\"{}\"", species_radii_tokens.join(" "))?;
     }
     if let Some(ord) = ctx.order {
+        if ord.custom_selection {
+            write!(w, " OrderCustomSelection=T")?;
+        }
         for (key, value) in order_header_scalars(ord) {
             write!(w, " {key}={value}")?;
         }

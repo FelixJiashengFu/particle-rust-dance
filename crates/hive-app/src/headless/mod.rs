@@ -5,6 +5,7 @@ mod check_forces;
 mod checkpoint;
 mod driver;
 mod export;
+mod frame_analysis;
 mod json_report;
 mod outputs;
 mod progress;
@@ -24,6 +25,7 @@ pub use self::check_forces::cmd_check_forces;
 pub(crate) use self::driver::{
     drive_headless_simulation, HeadlessDriverOptions, HeadlessDriverOutput,
 };
+pub(crate) use self::frame_analysis::FrameAnalysis;
 pub(crate) use self::outputs::Failures;
 pub use self::render::cmd_render;
 pub use self::run::cmd_run;

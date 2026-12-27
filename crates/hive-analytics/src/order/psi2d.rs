@@ -161,6 +161,7 @@ pub(super) fn compute_2d_order_metrics(
     cutoff: f32,
     cutoff_sq: f64,
     min_neighbors: usize,
+    custom_selection: bool,
 ) -> OrderMetrics {
     let n = snapshot.len();
     let mut per_psi4 = vec![0.0f32; n];
@@ -200,6 +201,7 @@ pub(super) fn compute_2d_order_metrics(
     }
 
     OrderMetrics {
+        custom_selection,
         psi4_global: (sum_re4.hypot(sum_im4) / denom) as f32,
         psi6_global: (sum_re6.hypot(sum_im6) / denom) as f32,
         q4_global: 0.0,

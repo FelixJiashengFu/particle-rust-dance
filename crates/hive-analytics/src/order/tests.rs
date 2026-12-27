@@ -315,3 +315,38 @@ fn a_restored_cutoff_cache_continues_with_the_cached_cutoff() {
     assert_eq!(record(&mut restored, 5..12), rest);
     assert_ne!(record(&mut OrderCutoffCache::new(), 5..12), rest);
 }
+
+#[test]
+fn filtered_order_samples_match_the_full_calculation_in_two_and_three_dimensions() {
+    for is_3d in [false, true] {
+        let mut snap = make_snap(
+            vec![[1., 1., 0.], [2., 1., 0.], [1., 2., 0.], [2., 2., 0.]],
+            is_3d,
+            BoundaryMode::Periodic,
+            [10.; 3],
+        );
+        snap.types = vec![0, 0, 1, 1];
+        for cutoff in [None, Some(1.25)] {
+            for min_neighbors in [1, 2] {
+                let options = OrderOptions {
+                    cutoff,
+                    species_filter: Some(vec![0]),
+                    min_neighbors,
+                };
+                let expected = compute_order_metrics_with_options(&snap, &options);
+                let global = if is_3d {
+                    expected.q6_global
+                } else {
+                    expected.psi6_global
+                };
+                let mut history = Vec::new();
+                let mut cache = OrderCutoffCache::new();
+                cache.record_sample_with_options(&mut history, &snap, 4, &options);
+                assert_eq!(history.len(), 1);
+                assert!((history[0][1] - f64::from(global)).abs() < 1e-6);
+                assert_eq!(global > 0.9, min_neighbors == 1);
+                assert_eq!(cache.cutoff_refreshes(), usize::from(cutoff.is_none()));
+            }
+        }
+    }
+}

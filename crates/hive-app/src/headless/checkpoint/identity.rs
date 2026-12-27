@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 
 use anyhow::{ensure, Result};
-use hive_analytics::ClusterOptions;
 use hive_core::{RuntimeOverrides, SimulationConfig};
 use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::export_helpers::APP_VERSION;
+use crate::headless::FrameAnalysis;
 
 /// Most differences that one message lists.
 const MAX_LISTED: usize = 8;
@@ -34,7 +34,8 @@ pub(in crate::headless) struct Sampling<'a> {
     pub order_every: Option<u64>,
     pub xyz_every: Option<u64>,
     pub max_heavy_particles: usize,
-    pub xyz_clusters: Option<&'a ClusterOptions>,
+    #[serde(flatten)]
+    pub analysis: &'a FrameAnalysis,
 }
 
 impl RunIdentity<'_> {

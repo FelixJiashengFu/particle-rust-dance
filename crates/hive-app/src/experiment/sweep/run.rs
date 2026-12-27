@@ -148,11 +148,10 @@ pub(in crate::experiment) fn execute_sweep_job(
         .is_some()
         .then(|| ctx.xyz_every.filter(|&k| k > 0))
         .flatten();
-    let cluster_opts = ClusterOptions {
-        species_filter: export_cfg.params.dbscan_species_filter.clone(),
-        radius: export_cfg.params.dbscan_radius,
-        min_points: export_cfg.params.dbscan_min_points,
-    };
+    // Summary-only sweeps retain the final order metric. An explicit
+    // sampling stride still requests the entire series and its statistics.
+    let record_order_history =
+        job.bundle_dir.is_some() || export_cfg.include_curves || ctx.analysis.order_every.is_some();
     let run = drive_headless_simulation(
         &mut sim,
         &cfg,
@@ -162,15 +161,16 @@ pub(in crate::experiment) fn execute_sweep_job(
             order_every: ctx.analysis.order_every,
             need_thermo: true,
             need_msd: true,
-            // Summary-only sweeps retain the final order metric. An explicit
-            // sampling stride still requests the entire series and its statistics.
-            record_order_history: job.bundle_dir.is_some()
-                || export_cfg.include_curves
-                || ctx.analysis.order_every.is_some(),
+            record_order_history,
             max_heavy_particles: export_cfg.params.max_heavy_particles,
             out_xyz: job.xyz_path.as_deref(),
             xyz_stride,
-            xyz_clusters: ctx.xyz_include_analytics.then_some(&cluster_opts),
+            analysis: crate::headless::FrameAnalysis::new(
+                &cfg,
+                &export_cfg.params,
+                record_order_history,
+                ctx.xyz_include_analytics,
+            ),
         },
     )?;
 

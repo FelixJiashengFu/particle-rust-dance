@@ -15,7 +15,7 @@ use hive_analytics::{
     ensemble_stats, format_csv_field, format_reliability_warnings, summarize_caveats,
     to_finite_json_value, write_finite_json_pretty, AnalyticsExportBundle, AnalyticsExportConfig,
     AnalyticsExportInput, AnalyticsExportPipeline, CachedObservables, CaveatsSummary,
-    ClusterOptions, ExportCaveats, MaterialsOptions, RunProvenance, ANALYTICS_SCHEMA_VERSION,
+    ExportCaveats, MaterialsOptions, RunProvenance, ANALYTICS_SCHEMA_VERSION,
 };
 use hive_core::{ensure_valid_config, RuntimeOverrides, SimulationConfig};
 use hive_gpu::GpuSimulation;

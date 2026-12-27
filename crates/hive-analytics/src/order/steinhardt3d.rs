@@ -297,6 +297,7 @@ pub(super) fn compute_3d_order_metrics(
     cutoff: f32,
     cutoff_sq: f64,
     min_neighbors: usize,
+    custom_selection: bool,
 ) -> OrderMetrics {
     let n = snapshot.len();
     let mut per_q4 = vec![0.0f32; n];
@@ -346,6 +347,7 @@ pub(super) fn compute_3d_order_metrics(
         steinhardt_norm(&STEINHARDT_WEIGHTS_L6, &global_c6, &global_s6, inv_denom2) as f32;
 
     OrderMetrics {
+        custom_selection,
         psi4_global: 0.0,
         psi6_global: 0.0,
         q4_global,
