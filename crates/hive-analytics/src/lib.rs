@@ -23,6 +23,7 @@ pub mod pair_structure;
 pub mod paired_report;
 pub mod pipeline;
 pub mod rdf;
+mod recent;
 pub mod replicates;
 pub mod scattering;
 pub mod silicon;

@@ -224,3 +224,43 @@ particles:
     assert_eq!(sanitized.pressure, 0.0);
     assert_eq!(sanitized.per_species_msqv, vec![0.0]);
 }
+
+#[test]
+fn rolling_samples_stay_contiguous_and_only_live_values_are_serialized() {
+    for cap in [1, 3, 17, 512] {
+        let mut history = ThermoHistory::new(cap);
+        for step in 0..(5 * cap + 2) as u64 {
+            history.push(point_at(step, step as f64, 1.));
+            let first = (step + 1).saturating_sub(cap as u64);
+            assert!(history.points().iter().map(|p| p.step).eq(first..=step));
+        }
+        let json = serde_json::to_value(&history).unwrap();
+        assert_eq!(json["points"].as_array().unwrap().len(), cap);
+        assert_eq!(json["points"][0]["step"], history.points()[0].step);
+        let restored: ThermoHistory = serde_json::from_value(json).unwrap();
+        assert_eq!(restored, history);
+        let latest = history.latest().unwrap().step;
+        history.set_capacity(7);
+        history.truncate_after_step(latest - 1);
+        assert_eq!(history.len(), cap.min(7) - 1);
+        history.push(point_at(1, 1., 1.));
+        assert_eq!(history.points(), [point_at(1, 1., 1.)]);
+    }
+}
+
+#[test]
+fn invalid_times_and_old_health_records_cannot_poison_a_new_run() {
+    let mut history = ThermoHistory::new(8);
+    history.push(point_at(5, 5., 1.));
+    assert!(!history.push_monotonic(point_at(6, f64::NAN, 1.)));
+    history.push(point_at(6, f64::INFINITY, 1.));
+    assert_eq!(history.latest().unwrap().step, 5);
+    history.restore_health(vec![crate::FrameHealth {
+        step: 5,
+        particles: 20,
+        capped: 20,
+        non_finite: 0,
+    }]);
+    history.push(point_at(0, 0., 1.));
+    assert!(history.health().is_empty());
+}
