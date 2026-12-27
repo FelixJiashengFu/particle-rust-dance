@@ -3,9 +3,39 @@
 
 use std::collections::HashMap;
 
+use anyhow::{bail, ensure, Result};
 use hive_core::{BoundaryMode, ParticleSnapshot};
 
 use crate::export::ExtendedXyzFrame;
+
+/// MSD and unwrapping use particle IDs as persistent keys. HIVE writes the IDs
+/// in ascending order, so only a reordered frame needs a scratch vector.
+pub(super) fn validate_particle_ids(frames: &[ExtendedXyzFrame]) -> Result<()> {
+    let mut sorted = Vec::new();
+    for frame in frames {
+        let snapshot = &frame.snapshot;
+        let ids = &snapshot.orig_ids;
+        ensure!(
+            ids.is_empty() || ids.len() == snapshot.len(),
+            "incomplete particle IDs at step {}",
+            snapshot.step
+        );
+        if ids.is_sorted_by(|a, b| a < b) {
+            continue;
+        }
+        sorted.clear();
+        sorted.extend_from_slice(ids);
+        sorted.sort_unstable();
+        if let Some(pair) = sorted.windows(2).find(|pair| pair[0] == pair[1]) {
+            bail!(
+                "duplicate particle ID {} at step {}",
+                pair[0],
+                snapshot.step
+            );
+        }
+    }
+    Ok(())
+}
 
 /// Reconstructs continuous unwrapped coordinates for `BoundaryMode::Periodic` frames that lack
 /// explicit `unwrapped_pos` columns by tracking each particle by `orig_id` across consecutive
@@ -13,7 +43,12 @@ use crate::export::ExtendedXyzFrame;
 ///
 /// Returns `true` when at least one frame's unwrapped coordinates were reconstructed.
 pub(super) fn reconstruct_periodic_unwrapped_positions(frames: &mut [ExtendedXyzFrame]) -> bool {
-    if frames.len() < 2 {
+    let needs_unwrapping = |frame: &ExtendedXyzFrame| {
+        frame.snapshot.boundary == BoundaryMode::Periodic && !frame.has_unwrapped_positions
+    };
+    // An explicit trajectory already contains every displacement. Avoid
+    // inserting every particle in every frame into a map we would never read.
+    if !frames.iter().skip(1).any(needs_unwrapping) {
         return false;
     }
 
@@ -21,11 +56,10 @@ pub(super) fn reconstruct_periodic_unwrapped_positions(frames: &mut [ExtendedXyz
         HashMap::with_capacity(frames[0].snapshot.positions.len());
     seed_or_update_tracked(&frames[0].snapshot, &mut tracked);
 
-    let mut reconstructed = false;
     for frame in &mut frames[1..] {
+        let reconstruct = needs_unwrapping(frame);
         let snapshot = &mut frame.snapshot;
-        if snapshot.boundary == BoundaryMode::Periodic && !frame.has_unwrapped_positions {
-            reconstructed = true;
+        if reconstruct {
             let periodic_axes = if snapshot.is_3d { 3 } else { 2 };
             let box_size = snapshot.box_size;
             let mut next_unwrapped = Vec::with_capacity(snapshot.positions.len());
@@ -68,7 +102,7 @@ pub(super) fn reconstruct_periodic_unwrapped_positions(frames: &mut [ExtendedXyz
         }
     }
 
-    reconstructed
+    true
 }
 
 fn seed_or_update_tracked(
@@ -104,6 +138,33 @@ mod tests {
 
     use crate::export::read_extended_xyz_frames_from_reader;
     use crate::hydrate::{hydrate_trajectory, OrderHydrationPolicy, TrajectoryHydrationOptions};
+
+    #[test]
+    fn hydration_requires_unique_particle_ids_only_in_the_retained_frames() {
+        let frame = |step, id| {
+            format!(
+                "3\nProperties=pos:R:3:orig_id:I:1 Step={step}\n0 0 0 10\n1 0 0 2\n2 0 0 {id}\n"
+            )
+        };
+        let data = frame(0, 10) + &frame(1, u32::MAX) + &frame(2, u32::MAX);
+        // Raw reads support files from tools where id is not a persistent key.
+        let frames = read_extended_xyz_frames_from_reader(Cursor::new(data)).unwrap();
+        assert_eq!(frames[0].snapshot.orig_ids, [10, 2, 10]);
+        let err = hydrate_trajectory(frames.clone(), &TrajectoryHydrationOptions::default())
+            .expect_err("duplicate identities would corrupt the displacement origin");
+        assert!(
+            err.to_string().contains("duplicate particle ID 10"),
+            "{err:#}"
+        );
+
+        let options = TrajectoryHydrationOptions {
+            start_step: Some(1),
+            ..Default::default()
+        };
+        let hydrated = hydrate_trajectory(frames, &options).unwrap();
+        assert_eq!(hydrated.frames[1].orig_ids, [10, 2, u32::MAX]);
+        assert_eq!(hydrated.msd_tracker.latest().unwrap().msd, 0.0);
+    }
 
     #[test]
     fn hydrating_extxyz_without_time_preserves_msd_order_and_mixing_histories() {

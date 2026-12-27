@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::io::BufRead;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use hive_core::{MAX_PARTICLE_COUNT, MAX_SPECIES_COUNT};
 
 use super::lattice::parse_orthorhombic_lattice;
@@ -39,49 +39,28 @@ pub(super) struct PropSpec {
 /// Tokenizes an Extended XYZ comment/header line into `(key, value)` pairs, handling quoted values.
 pub(crate) fn parse_extxyz_header_kv(line: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    let bytes = line.as_bytes();
-    let len = bytes.len();
-    let mut i = 0;
-    while i < len {
-        while i < len && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if i >= len {
-            break;
-        }
-        let key_start = i;
-        while i < len && bytes[i] != b'=' && !bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        let key = line[key_start..i].to_string();
-        if i >= len || bytes[i] != b'=' {
+    let mut rest = line.trim_ascii_start();
+    while !rest.is_empty() {
+        let end = rest
+            .find(|c: char| c == '=' || c.is_ascii_whitespace())
+            .unwrap_or(rest.len());
+        let key = &rest[..end];
+        rest = rest[end..].trim_ascii_start();
+        let Some(after_eq) = rest.strip_prefix('=') else {
             continue;
-        }
-        i += 1; // skip '='
-        if i >= len {
-            out.push((key, String::new()));
-            break;
-        }
-        let val = if bytes[i] == b'"' || bytes[i] == b'\'' {
-            let quote = bytes[i];
-            i += 1;
-            let val_start = i;
-            while i < len && bytes[i] != quote {
-                i += 1;
-            }
-            let v = line[val_start..i].to_string();
-            if i < len && bytes[i] == quote {
-                i += 1;
-            }
-            v
-        } else {
-            let val_start = i;
-            while i < len && !bytes[i].is_ascii_whitespace() {
-                i += 1;
-            }
-            line[val_start..i].to_string()
         };
-        out.push((key, val));
+        rest = after_eq.trim_ascii_start();
+        let value;
+        if let Some(quote @ ('"' | '\'')) = rest.chars().next() {
+            let quoted = &rest[1..];
+            (value, rest) = quoted.split_once(quote).unwrap_or((quoted, ""));
+        } else {
+            (value, rest) = rest
+                .split_once(|c: char| c.is_ascii_whitespace())
+                .unwrap_or((rest, ""));
+        }
+        rest = rest.trim_ascii_start();
+        out.push((key.to_string(), value.to_string()));
     }
     out
 }
@@ -134,7 +113,7 @@ fn parse_properties_spec(raw: &str) -> Result<Vec<PropSpec>> {
             shown(raw)
         );
     }
-    let mut specs = Vec::with_capacity(chunks.len());
+    let mut specs: Vec<PropSpec> = Vec::with_capacity(chunks.len());
     let mut total_cols: usize = 0;
     for chunk in chunks {
         let name = chunk[0].to_ascii_lowercase();
@@ -171,6 +150,14 @@ fn parse_properties_spec(raw: &str) -> Result<Vec<PropSpec>> {
             _ => PropKind::Other,
         };
         validate_property_columns(kind, chunk[0], cols)?;
+        // Aliases (e.g. id and orig_id) must not overwrite each other during replay.
+        if matches!(
+            kind,
+            PropKind::Pos | PropKind::Id | PropKind::Velo | PropKind::UnwrappedPos
+        ) && specs.iter().any(|s| s.kind == kind)
+        {
+            bail!("duplicate Extended XYZ property `{}`", shown(chunk[0]));
+        }
         total_cols = total_cols.checked_add(cols).ok_or_else(|| {
             anyhow::anyhow!(
                 "total Extended XYZ Properties column count overflowed (maximum allowed is {MAX_EXTXYZ_COLUMNS})"
@@ -183,6 +170,10 @@ fn parse_properties_spec(raw: &str) -> Result<Vec<PropSpec>> {
         }
         specs.push(PropSpec { kind, cols });
     }
+    ensure!(
+        specs.iter().any(|s| s.kind == PropKind::Pos),
+        "Extended XYZ Properties is missing pos:R:3"
+    );
     Ok(specs)
 }
 
@@ -202,12 +193,17 @@ pub(super) fn parse_f32_finite(tok: &str, field: &str, line_no: usize) -> Result
     Ok(v)
 }
 
-fn parse_pbc_token(tok: &str) -> Option<bool> {
-    match tok.to_ascii_lowercase().as_str() {
-        "t" | "true" | "1" => Some(true),
-        "f" | "false" | "0" => Some(false),
-        _ => None,
+fn parse_pbc(raw: &str) -> Option<[bool; 3]> {
+    let mut tokens = raw.split_whitespace();
+    let mut flags = [false; 3];
+    for flag in &mut flags {
+        *flag = match tokens.next()?.to_ascii_lowercase().as_str() {
+            "t" | "true" | "1" => true,
+            "f" | "false" | "0" => false,
+            _ => return None,
+        };
     }
+    tokens.next().is_none().then_some(flags)
 }
 
 fn parse_species_metadata(
@@ -388,34 +384,36 @@ pub(super) fn parse_frame_header(
     let mut time_val: Option<f64> = None;
     let mut props: Option<Vec<PropSpec>> = None;
 
+    // Plain XYZ may start with free text such as "collection time = noon".
+    // Keep usable tags in such comments, but do not require them to be metadata.
+    let prose = header_line
+        .split_once('=')
+        .is_some_and(|(prefix, _)| prefix.split_ascii_whitespace().nth(1).is_some())
+        && !kvs.iter().any(|(key, _)| {
+            key.eq_ignore_ascii_case("Properties") || key.eq_ignore_ascii_case("Lattice")
+        });
     for (k, v) in &kvs {
         match k.to_ascii_lowercase().as_str() {
             "lattice" => {
                 raw_lattice = Some(v.as_str());
             }
             "pbc" => {
-                let toks: Vec<&str> = v.split_whitespace().collect();
-                if toks.len() == 3 {
-                    if let (Some(a), Some(b), Some(c)) = (
-                        parse_pbc_token(toks[0]),
-                        parse_pbc_token(toks[1]),
-                        parse_pbc_token(toks[2]),
-                    ) {
-                        pbc_flags = Some([a, b, c]);
-                    }
-                }
+                pbc_flags = parse_pbc(v);
+                ensure!(
+                    prose || pbc_flags.is_some(),
+                    "line {line_no}: invalid pbc, expected three flags"
+                );
             }
             "step" => {
-                if let Ok(s) = v.parse::<u64>() {
-                    step_val = Some(s);
-                }
+                step_val = v.parse().ok();
+                ensure!(prose || step_val.is_some(), "line {line_no}: invalid {k}");
             }
             "time" => {
-                if let Ok(t) = v.parse::<f64>() {
-                    if t.is_finite() {
-                        time_val = Some(t);
-                    }
-                }
+                time_val = v.parse::<f64>().ok().filter(|t| t.is_finite());
+                ensure!(
+                    prose || time_val.is_some(),
+                    "line {line_no}: invalid or non-finite {k}"
+                );
             }
             "properties" => {
                 props = Some(parse_properties_spec(v)?);
