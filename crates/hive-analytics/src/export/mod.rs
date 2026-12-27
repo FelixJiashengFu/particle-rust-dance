@@ -38,10 +38,13 @@ pub use xyz_read::{
     estimate_extended_xyz_frame_bytes, read_extended_xyz, read_extended_xyz_frame,
     read_extended_xyz_frames, read_extended_xyz_frames_from_reader,
     read_extended_xyz_frames_from_reader_with_budget, read_extended_xyz_frames_with_budget,
-    read_extended_xyz_from_reader, ExtendedXyzFrame, MAX_EXTXYZ_COLUMNS, MAX_TRAJECTORY_BYTES,
-    MAX_TRAJECTORY_FRAMES, MAX_TRAJECTORY_TOTAL_PARTICLES,
+    read_extended_xyz_from_reader, read_extended_xyz_window, ExtendedXyzFrame, MAX_EXTXYZ_COLUMNS,
+    MAX_TRAJECTORY_BYTES, MAX_TRAJECTORY_FRAMES, MAX_TRAJECTORY_TOTAL_PARTICLES,
 };
-pub(crate) use xyz_read::{parse_extxyz_header_kv, parse_orthorhombic_lattice, trajectory_reader};
+pub(crate) use xyz_read::{
+    parse_extxyz_header_kv, parse_orthorhombic_lattice, trajectory_reader, window_reader,
+    SelectedBytes, StepWindow,
+};
 pub use xyz_write::{write_extended_xyz, write_extended_xyz_trajectory};
 
 pub(crate) fn ensure_finite_f32(val: f32, context: &str) -> Result<()> {

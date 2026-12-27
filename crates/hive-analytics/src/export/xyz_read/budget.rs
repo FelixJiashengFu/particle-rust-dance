@@ -76,9 +76,31 @@ pub fn estimate_extended_xyz_frame_bytes(frame: &ExtendedXyzFrame) -> usize {
         .saturating_add(species_bytes)
 }
 
+/// Cap retained decoded records without charging earlier or later skipped frames.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SelectedBytes(u64);
+
+impl SelectedBytes {
+    pub(crate) fn add(&mut self, len: usize) -> Result<()> {
+        self.0 = self.0.saturating_add(len as u64);
+        if self.0 > super::MAX_TRAJECTORY_BYTES {
+            bail!(
+                "selected trajectory text exceeds the maximum allowed size of {} bytes",
+                super::MAX_TRAJECTORY_BYTES
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct ParsedBudget {
+    /// Selected windows can span a long stream. Charge only the retained records.
+    selected_bytes: Option<SelectedBytes>,
     /// Frames read so far, for messages.
     pub(super) frame_number: usize,
+    /// Whether this frame will be retained after parsing.
+    pub(super) keep: bool,
     /// Frames in memory.
     pub(super) kept_frames: usize,
     pub(super) payload_bytes: usize,
@@ -86,13 +108,23 @@ pub(super) struct ParsedBudget {
 }
 
 impl ParsedBudget {
-    pub(super) fn new(max_bytes: usize) -> Self {
+    pub(super) fn new(max_bytes: usize, window: bool) -> Self {
         Self {
+            selected_bytes: window.then(SelectedBytes::default),
             frame_number: 0,
+            keep: true,
             kept_frames: 0,
             payload_bytes: 0,
             max_bytes,
         }
+    }
+
+    #[inline]
+    pub(super) fn count_text(&mut self, len: usize) -> Result<()> {
+        if let Some(bytes) = &mut self.selected_bytes {
+            bytes.add(len)?;
+        }
+        Ok(())
     }
 
     /// Accounts for dropping all frames read so far.
@@ -180,13 +212,15 @@ impl<R: BufRead> Read for LineLimit<R> {
 
 impl<R: BufRead> BufRead for LineLimit<R> {
     fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
-        if self.line_bytes > MAX_LINE_BYTES {
+        let buf = self.inner.fill_buf()?;
+        let left = MAX_LINE_BYTES.saturating_sub(self.line_bytes);
+        if buf.len() > left && !buf[..left].contains(&b'\n') {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 format!("a line is longer than {MAX_LINE_BYTES} bytes"),
             ));
         }
-        self.inner.fill_buf()
+        Ok(buf)
     }
 
     fn consume(&mut self, amount: usize) {
@@ -221,5 +255,37 @@ pub(crate) fn trajectory_reader(path: &Path, max_bytes: u64) -> Result<(Box<dyn 
     } else {
         let capped = CappedReader::new(buffered, max_bytes);
         Ok((Box::new(BufReader::new(capped)), false))
+    }
+}
+
+/// A scan with bounds on individual lines. Callers budget the frames they retain.
+pub(crate) fn window_reader(path: &Path) -> Result<Box<dyn BufRead>> {
+    let (reader, _) = trajectory_reader(path, u64::MAX)?;
+    Ok(Box::new(LineLimit::new(reader)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn a_newline_in_the_same_buffer_does_not_hide_an_oversize_line() {
+        let mut reader = LineLimit::new(Cursor::new(
+            "ok\n".to_owned() + &"x".repeat(MAX_LINE_BYTES + 1) + "\n",
+        ));
+        let mut line = String::new();
+        assert_eq!(reader.read_line(&mut line).unwrap(), 3);
+        line.clear();
+        assert!(reader.read_line(&mut line).is_err());
+    }
+
+    #[test]
+    fn selected_text_limit_is_inclusive() {
+        let mut counter = SelectedBytes::default();
+        counter
+            .add(super::super::MAX_TRAJECTORY_BYTES as usize)
+            .unwrap();
+        assert!(counter.add(1).is_err());
     }
 }

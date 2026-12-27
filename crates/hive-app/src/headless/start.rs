@@ -119,6 +119,19 @@ fn refuse_overwriting(start: &Path, output: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
+/// Resolve a single frame without retaining the whole trajectory.
+pub(super) fn selected_frame(
+    path: &Path,
+    selector: FrameSelector,
+) -> Result<(usize, hive_analytics::ExtendedXyzFrame)> {
+    let wanted = match selector {
+        FrameSelector::Index(index) => Some(index),
+        FrameSelector::Last => None,
+    };
+    let (count, frame) = read_extended_xyz_frame(path, wanted)?;
+    Ok((selector.resolve(count)?, frame))
+}
+
 /// Reads one frame and adapts `cfg` to it. The particles, the box and the step come from the
 /// frame. Interactions, masses and all run settings stay as configured.
 pub(super) fn load_start_frame(
@@ -127,13 +140,8 @@ pub(super) fn load_start_frame(
     cfg: &mut SimulationConfig,
     seed: u64,
 ) -> Result<StartFrame> {
-    let wanted = match selector {
-        FrameSelector::Index(index) => Some(index),
-        FrameSelector::Last => None,
-    };
-    let (count, mut frame) = read_extended_xyz_frame(path, wanted)
+    let (index, mut frame) = selected_frame(path, selector)
         .with_context(|| format!("reading the start frame from {}", path.display()))?;
-    let index = selector.resolve(count)?;
     align_frames_to_config(std::slice::from_mut(&mut frame), cfg)?;
     ensure!(
         !frame.has_mixed_boundary,

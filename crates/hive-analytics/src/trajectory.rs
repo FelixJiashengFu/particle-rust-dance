@@ -9,8 +9,8 @@ use glam::DVec3;
 use hive_core::MAX_PARTICLE_COUNT;
 
 use crate::export::{
-    parse_extxyz_header_kv, parse_orthorhombic_lattice, trajectory_reader, MAX_EXTXYZ_COLUMNS,
-    MAX_TRAJECTORY_BYTES,
+    parse_extxyz_header_kv, parse_orthorhombic_lattice, trajectory_reader, window_reader,
+    SelectedBytes, MAX_EXTXYZ_COLUMNS, MAX_TRAJECTORY_BYTES,
 };
 
 pub use crate::replicates::{
@@ -163,6 +163,7 @@ struct FrameReader {
     reader: Box<dyn BufRead>,
     line_buf: String,
     line_no: usize,
+    selected_bytes: SelectedBytes,
     id_to_index: Option<HashMap<u64, usize>>,
     seen: Vec<bool>,
 }
@@ -193,6 +194,9 @@ impl FrameReader {
         for _ in 0..n {
             ensure!(self.next_line()?, "truncated frame");
             let (id, sp, p, v) = parse_row(&self.line_buf, c, dim, step)?;
+            // The first frame supplies the identities even when it precedes the window.
+            self.selected_bytes
+                .add(if keep { self.line_buf.len() } else { sp.len() })?;
             sorted &= last_id.is_none_or(|prev| id > prev);
             last_id = Some(id);
             ids.push((id, sp.to_owned()));
@@ -238,6 +242,9 @@ impl FrameReader {
         for idx in 0..n {
             ensure!(self.next_line()?, "truncated frame");
             let (id, sp, p, v) = parse_row(&self.line_buf, c, dim, step)?;
+            if keep {
+                self.selected_bytes.add(self.line_buf.len())?;
+            }
             if in_order {
                 if id == ids[idx].0 {
                     ensure!(sp == ids[idx].1, ID_ERR);
@@ -310,11 +317,18 @@ impl Trajectory {
 
     pub fn read(path: &Path, fields: Fields, start: u64, stop: Option<u64>) -> Result<Self> {
         ensure!(stop.is_none_or(|end| end >= start), "invalid step window");
-        let (reader, _) = trajectory_reader(path, MAX_TRAJECTORY_BYTES)?;
+        // Strict analyses still validate identities, geometry and times outside the
+        // window. Only a requested subset may scan beyond the whole-file limit.
+        let reader = if start > 0 || stop.is_some() {
+            window_reader(path)?
+        } else {
+            trajectory_reader(path, MAX_TRAJECTORY_BYTES)?.0
+        };
         let mut fr = FrameReader {
             reader,
             line_buf: String::new(),
             line_no: 0,
+            selected_bytes: SelectedBytes::default(),
             id_to_index: None,
             seen: Vec::new(),
         };
@@ -328,6 +342,7 @@ impl Trajectory {
         let mut frame_no = 0usize;
         while fr.next_line()? {
             frame_no += 1;
+            let count_bytes = fr.line_buf.len();
             let count = fr.line_buf.trim().parse::<usize>()?;
             ensure!(
                 (1..=MAX_PARTICLE_COUNT as usize).contains(&count),
@@ -353,6 +368,9 @@ impl Trajectory {
             }
             let columns = Columns::parse(field("Properties")?, fields)?;
             let keep = step >= start && stop.is_none_or(|end| step <= end);
+            if keep {
+                fr.selected_bytes.add(count_bytes + fr.line_buf.len())?;
+            }
             let (positions, velocities) = if previous.is_none() {
                 let (identities, vecs) = fr.read_first(count, &columns, dim, step, keep)?;
                 trajectory.identities = identities;
@@ -416,83 +434,4 @@ impl Trajectory {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn read_xyz(xyz: &str, fields: Fields, start: u64, stop: Option<u64>) -> Result<Trajectory> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("traj.xyz");
-        std::fs::write(&path, xyz)?;
-        Trajectory::read(&path, fields, start, stop)
-    }
-
-    fn f(step: u64, rows: &str) -> String {
-        let (n, time) = (rows.lines().count(), step as f64 * 0.1);
-        format!(
-            "{n}\nLattice=\"10 0 0 0 10 0 0 0 1\" pbc=\"T T F\" \
-             Properties=id:I:1:species:S:1:unwrapped_pos:R:3:velo:R:3 Step={step} Time={time}\n{rows}\n"
-        )
-    }
-
-    #[test]
-    fn strictly_sorted_frames_preserve_positions_and_velocities() {
-        let xyz = f(0, "1 Na 1 2 0 0.1 0.2 0\n5 Cl 3 4 0 -0.1 -0.2 0")
-            + &f(10, "1 Na 1.5 2.5 0 0.3 0.4 0\n5 Cl 3.5 4.5 0 -0.3 -0.4 0");
-        let t = read_xyz(&xyz, Fields::UnwrappedAndVelocity, 0, None).unwrap();
-        assert_eq!(t.identities, vec![(1, "Na".into()), (5, "Cl".into())]);
-        assert_eq!(t.frames.len(), 2);
-        assert_eq!(t.frames[1].positions[0], DVec3::new(1.5, 2.5, 0.0));
-        assert_eq!(t.frames[1].velocities[1], DVec3::new(-0.3, -0.4, 0.0));
-    }
-
-    #[test]
-    fn reordered_frame_zero_and_later_frames_align_by_id() {
-        let xyz = f(
-            0,
-            "9 Cl 9 0 0 0.9 0 0\n2 Na 2 0 0 0.2 0 0\n5 Na 5 0 0 0.5 0 0",
-        ) + &f(
-            5,
-            "2 Na 2.1 0 0 1.2 0 0\n9 Cl 9.1 0 0 1.9 0 0\n5 Na 5.1 0 0 1.5 0 0",
-        ) + &f(
-            10,
-            "5 Na 5.2 0 0 2.5 0 0\n2 Na 2.2 0 0 2.2 0 0\n9 Cl 9.2 0 0 2.9 0 0",
-        );
-        let t = read_xyz(&xyz, Fields::UnwrappedAndVelocity, 0, None).unwrap();
-        let ids: Vec<u64> = t.identities.iter().map(|(id, _)| *id).collect();
-        assert_eq!(ids, vec![2, 5, 9]);
-        assert_eq!(t.frames[0].positions[0], DVec3::new(2.0, 0.0, 0.0));
-        assert_eq!(t.frames[1].positions[1], DVec3::new(5.1, 0.0, 0.0));
-        assert_eq!(t.frames[1].velocities[2], DVec3::new(1.9, 0.0, 0.0));
-        assert_eq!(t.frames[2].positions[2], DVec3::new(9.2, 0.0, 0.0));
-        assert_eq!(t.frames[2].velocities[0], DVec3::new(2.2, 0.0, 0.0));
-    }
-
-    #[test]
-    fn duplicate_ids_and_species_mismatches_are_rejected() {
-        let f0 = f(0, "1 Na 1 0 0 0 0 0\n2 Cl 2 0 0 0 0 0");
-        let f0_3 = f(0, "1 Na 1 0 0 0 0 0\n2 Cl 2 0 0 0 0 0\n3 Na 3 0 0 0 0 0");
-        for case in [
-            f(0, "5 Na 1 0 0 0 0 0\n5 Na 2 0 0 0 0 0"),
-            f0_3 + &f(5, "3 Na 3 0 0 0 0 0\n1 Na 1 0 0 0 0 0\n3 Na 3 0 0 0 0 0"),
-            f0.clone() + &f(5, "1 Na 1 0 0 0 0 0\n2 Na 2 0 0 0 0 0"),
-            f0 + &f(5, "2 Na 2 0 0 0 0 0\n1 Na 1 0 0 0 0 0"),
-        ] {
-            assert!(read_xyz(&case, Fields::Unwrapped, 0, None).is_err());
-        }
-    }
-
-    #[test]
-    fn skipped_step_window_frames_still_validate_strictly() {
-        let valid = f(0, "2 Cl 2 0 0 0 0 0\n1 Na 1 0 0 0 0 0")
-            + &f(10, "1 Na 1.5 0 0 0.1 0 0\n2 Cl 2.5 0 0 0.2 0 0")
-            + &f(20, "2 Cl 3 0 0 0 0 0\n1 Na 2 0 0 0 0 0");
-        let t = read_xyz(&valid, Fields::UnwrappedAndVelocity, 10, Some(10)).unwrap();
-        assert_eq!((t.frames.len(), t.frames[0].step), (1, 10));
-        assert_eq!(t.identities, vec![(1, "Na".into()), (2, "Cl".into())]);
-        assert_eq!(t.frames[0].positions[1], DVec3::new(2.5, 0.0, 0.0));
-        let bad_before = valid.replace("1 Na 1 0 0 0 0 0", "1 Na nan 0 0 0 0 0");
-        let bad_after = valid.replace("2 Cl 3 0 0 0 0 0", "2 Na 3 0 0 0 0 0");
-        assert!(read_xyz(&bad_before, Fields::Unwrapped, 10, Some(10)).is_err());
-        assert!(read_xyz(&bad_after, Fields::Unwrapped, 10, Some(10)).is_err());
-    }
-}
+mod tests;

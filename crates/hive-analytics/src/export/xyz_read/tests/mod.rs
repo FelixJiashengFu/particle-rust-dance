@@ -1,7 +1,9 @@
 mod cut_short;
 mod lattice_validation;
 mod limits_and_errors;
+mod precision;
 mod roundtrip;
+mod window;
 
 use hive_core::{BoundaryMode, ParticleSnapshot};
 

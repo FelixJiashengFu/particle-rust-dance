@@ -60,7 +60,7 @@ pub use export::{
     estimate_extended_xyz_frame_bytes, format_csv_field, read_extended_xyz,
     read_extended_xyz_frame, read_extended_xyz_frames, read_extended_xyz_frames_from_reader,
     read_extended_xyz_frames_from_reader_with_budget, read_extended_xyz_frames_with_budget,
-    read_extended_xyz_from_reader, to_finite_json_value, write_bonds_csv,
+    read_extended_xyz_from_reader, read_extended_xyz_window, to_finite_json_value, write_bonds_csv,
     write_bonds_csv_with_header, write_clusters_csv, write_clusters_csv_with_header,
     write_density_profile_csv, write_density_profile_csv_with_header, write_extended_xyz,
     write_extended_xyz_trajectory, write_finite_json_pretty, write_materials_csv,
