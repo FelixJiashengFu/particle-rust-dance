@@ -276,6 +276,11 @@ V_{\text{Gauss}}(r) = A \exp\left(-\frac{(r - r_0)^2}{2\sigma^2}\right), \qquad 
 
 如需为 Lennard–Jones、Morse、Yukawa、Gaussian、Mie、Buckingham 或谐势设置有限作用半径，参见[径向势的平滑截断](THEORY.md#switching)。`switchOn` 与 `switchOff` 让势能平滑归零，计算力时包含开关函数的导数。窗口的选取会影响流体物性的测量结果。
 
+另有两类相互作用在[单独一页](ENGINE-METHODS.md)说明：
+
+- **静电**（顶层 `electrostatics` 块）：所有带电物种之间的 Ewald 求和、反应场或阻尼移力近似。
+- **Sutton–Chen 金属**（`suttonChen`）：面心立方金属与合金的多体势，参数为 `epsilon`、`a`、`n`、`m`、`c`、`switchOn`、`switchOff`。
+
 ### 3. 真三体角势 Stillinger–Weber（`stillinger_weber`）
 
 在截断半径 $`r_{\text{cut}} = a\sigma`$ 内，Stillinger–Weber 同时累加两体项 $`V_2(r)`$ 与顶点 $`i`$ – 邻臂 $`(j, k)`$ 的三体角项 $`V_3(\mathbf{u}, \mathbf{v})`$ （其中 $`\mathbf{u} = \mathbf{x}_j - \mathbf{x}_i`$ 、 $`\mathbf{v} = \mathbf{x}_k - \mathbf{x}_i`$ 、 $`\cos\theta_{jik} = \hat{\mathbf{u}}\cdot\hat{\mathbf{v}}`$ ）：
@@ -323,6 +328,7 @@ c_1 = e^{-\mathrm{clamp}(\gamma \Delta t,0,40)}, \qquad \mathbf{v} \leftarrow c_
 ```
 
 - **`Minimize`** 沿 $\Delta t\mathbf F/m$ 更新位置，将位移模长限制为 $\min(v_{\max}\Delta t,\texttt{minGridSize}/4)$，并令 $\mathbf v=\mathbf 0$。
+- **`Fire`** 用 FIRE 2.0 寻找能量极小，直到最大受力降到 `forceTolerance`。[说明](ENGINE-METHODS.md#fire)
 - **控温器**（在 `VelocityVerlet` 下生效）：
   - **Berendsen**：
 
@@ -341,6 +347,9 @@ Q = \max\left(d N \max(T_*, 0.05)\cdot 10,\, 1\right), \qquad \dot{\xi} = \frac{
 ```
 
   - **Langevin**：在 Verlet 步末施加 OU 速度控温更新。
+  - **`velocityRescale`**：Bussi、Donadio 与 Parrinello 的随机速度缩放，弛豫时间为 `thermostatTau`。动能服从正则分布，质量不同的混合体系也成立。[说明](ENGINE-METHODS.md#velocity-rescale)
+- **`removeDrift: n`** 每 $n$ 步去除质心运动，适用于周期盒中不受外力的 `VelocityVerlet` 运行。
+- **`neighborSkin`** 保存截断加上这段长度以内的粒子对，直到某个粒子移动超过它的一半才重建。取任意正值时轨迹相同。[说明](ENGINE-METHODS.md#neighbor-list)
 - **恒压**（`barostat: cellRescale`）：每隔 `barostatEvery` 步，对 $\sqrt V$ 作随机盒缩放提议（[Bernetti 与 Bussi，2020](https://doi.org/10.1063/5.0020514)），再由 Metropolis–Hastings 判据决定是否接受，因此无论移动幅度大小，体积分布都是等温等压系综的分布。要求周期边界、有效的控温器和有限截断。[推导](THEORY.md#constant-pressure--恒压) · [指南](FLUIDS.md)
 
 粒子对反应的能垒与相对运动动能比较。令约化质量 $\mu=(1/m_i+1/m_j)^{-1}$，则 $K_{\rm rel}=\mu\lVert\mathbf v_i-\mathbf v_j\rVert^2/2$。回归测试令质量分别为 2 和 8 的粒子在反应范围内以相对速率 2 运动。能垒为 2 时能反应，能垒为 4 时物种保持原样，与 $K_{\rm rel}=3.2$ 一致。[CPU 回归测试](../crates/hive-core/tests/physics_and_yaml/reactions_and_thermostat.rs)
@@ -592,8 +601,10 @@ simulation:
   targetVelocityStrength: 3.0
   threeDimensions: false
   boundary: periodic         # periodic | softWall | reflect
-  integrator: velocityVerlet # velocityVerlet | langevin | minimize
-  thermostat: berendsen      # none | berendsen | langevin | noseHoover
+  integrator: velocityVerlet # velocityVerlet | langevin | minimize | fire
+  thermostat: berendsen      # none | berendsen | langevin | noseHoover | velocityRescale
+  # thermostatTau: 0.5       # 与 velocityRescale 同用
+  # neighborSkin: 0.4        # 复用邻居表，要求有限截断
   barostat: none             # none | cellRescale（恒压，见 FLUIDS.md）
   # targetPressure: 0.5      # 与 cellRescale 同用，另有 barostatTau、compressibility、barostatEvery
   size: { width: 80, height: 80, depth: 80 }
