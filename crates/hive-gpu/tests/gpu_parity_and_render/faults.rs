@@ -95,6 +95,36 @@ fn snapshots_and_recordings_notice_a_dropped_batch_first() {
 }
 
 #[test]
+fn single_particle_readback_detects_a_dropped_batch() {
+    let mut sim = engine(&gas(""));
+    sim.lose_next_batch_for_test();
+    sim.step(10);
+    assert!(sim.request_particle_readback(0));
+    sim.device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    assert!(sim.poll_particle_readback().is_none());
+    assert!(sim.fault().unwrap().contains("left out 1 step"));
+}
+
+#[test]
+fn latest_particle_request_wins_even_when_the_step_is_unchanged() {
+    let mut sim = engine(&gas(""));
+    let read = |sim: &mut GpuSimulation| {
+        sim.device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        sim.poll_particle_readback().expect("particle").orig_id
+    };
+    // Rotate the next free slot so requests 1 and 2 occupy slots 1 and 0.
+    assert!(sim.request_particle_readback(0));
+    assert_eq!(read(&mut sim), 0);
+    assert!(sim.request_particle_readback(1));
+    assert!(sim.request_particle_readback(2));
+    assert_eq!(read(&mut sim), 2);
+}
+
+#[test]
 fn a_dropped_batch_stops_a_constant_pressure_run() {
     let mut sim = engine(&gas("  barostat: CellRescale
   targetPressure: 1.0
