@@ -1,8 +1,8 @@
 use hive_core::barostat::{interaction_range, updated_live_config};
 use hive_core::{
-    pack_snapshot_particles, try_init_particles, BarostatCounts, OverrideUpdateError,
-    PairInteractionGpu, ParticleSnapshot, ReactionRuleGpu, RuntimeOverrides, SimulationConfig,
-    SpeciesGpu, SwTripletGpu, ValidatedConfig,
+    pack_snapshot_particles, try_init_particles, OverrideUpdateError, PairInteractionGpu,
+    ParticleSnapshot, ReactionRuleGpu, RuntimeOverrides, SimulationConfig, SpeciesGpu,
+    SwTripletGpu, ValidatedConfig,
 };
 
 use crate::compute::PreparedBufferTransition;
@@ -286,7 +286,6 @@ impl GpuSimulation {
             .any(|p| p.def.convert_to.is_some());
         self.step_count = 0;
         self.sim_time = 0.0;
-        self.volume_moves.counts = BarostatCounts::default();
         self.rng_seed = hive_core::potentials::derive_rng_seed(seed);
         self.grid_dirty = true;
         self.forces_dirty = true;
@@ -374,7 +373,6 @@ impl GpuSimulation {
             .any(|p| p.def.convert_to.is_some());
         self.step_count = snapshot.step;
         self.sim_time = snapshot.sim_time;
-        self.volume_moves.counts = BarostatCounts::default();
         self.rng_seed = hive_core::potentials::derive_rng_seed(snapshot.step);
         self.grid_dirty = true;
         self.forces_dirty = true;

@@ -53,6 +53,10 @@ impl GpuSimulation {
         self.set_live_box(state.box_size)
             .context("the saved box does not fit this GPU")?;
         self.forget_previous_run();
+        // Checkpoints made from imported frames can have sparse IDs.
+        self.next_orig_id = state.particles.iter().fold(self.particle_count, |next, p| {
+            next.max(p.orig_id().saturating_add(1))
+        });
         self.step_count = state.step;
         self.sim_time = state.sim_time;
         self.volume_moves.counts = state.volume_moves;

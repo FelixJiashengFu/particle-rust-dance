@@ -180,6 +180,7 @@ fn the_live_box_survives_settings_changes_and_follows_uploaded_frames() {
     assert_eq!(gpu.barostat_counts(), moves);
 
     gpu.upload_snapshot(&initial).expect("upload");
+    assert_eq!(gpu.barostat_counts(), Default::default());
     assert_eq!(gpu.config().simulation.size, cfg.simulation.size);
     assert_eq!(gpu.readback_snapshot().unwrap().box_size, initial.box_size);
 
