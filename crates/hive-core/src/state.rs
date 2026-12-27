@@ -1,5 +1,8 @@
 mod engine;
 mod pack;
+mod snapshot;
+
+pub use snapshot::dense_id_order;
 
 use std::sync::Arc;
 

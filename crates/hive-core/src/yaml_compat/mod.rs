@@ -31,10 +31,8 @@ fn validate_features(cfg: &crate::SimulationConfig, msgs: &mut Vec<ValidationMes
     electrostatics_validation::validate(cfg, msgs);
 }
 
-/// Refuses combinations in which a neighbor list, electrostatics, a metal, velocity rescaling, drift
-/// removal or a FIRE search would give wrong results. The engines call this when they are built, also
-/// from a configuration that no file check has seen. All of these settings are newer than v0.19.0,
-/// so that a configuration without them is never refused here.
+/// Refuses incompatible features and invalid search ranges at engine construction,
+/// including for configurations that have not passed through the file validator.
 pub fn ensure_features_fit(cfg: &crate::SimulationConfig) -> anyhow::Result<()> {
     let mut msgs = Vec::new();
     validate_features(cfg, &mut msgs);

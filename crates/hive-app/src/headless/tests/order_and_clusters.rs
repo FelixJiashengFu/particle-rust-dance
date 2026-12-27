@@ -42,7 +42,7 @@ fn drive_headless_simulation_decimates_order_and_caches_estimated_cutoff() {
         &mut sim,
         &cfg,
         &HeadlessDriverOptions {
-            xyz_clusters: None,
+            analysis: Default::default(),
             steps: 400,
             thermo_every: None,
             order_every: None,

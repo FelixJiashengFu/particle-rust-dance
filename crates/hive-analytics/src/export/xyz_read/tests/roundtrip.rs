@@ -450,3 +450,25 @@ Ar 0.5 0.0 0.0 10.5 0.0 0.0
     assert_eq!(frames[1].snapshot.sim_time, 0.25);
     assert_eq!(frames[1].snapshot.unwrapped_positions[0], [10.5, 0.0, 0.0]);
 }
+
+#[test]
+fn metadata_allows_spaces_around_equals_without_rejecting_plain_xyz_comments() {
+    for eq in ["=", "= ", " =", " = ", "\t=\t"] {
+        let text = format!(
+            "1\nStep{eq}7 Time{eq}0.125 pbc{eq}'T T F' Lattice{eq}\"6 0 0 0 7 0 0 0 1\" Properties{eq}id:I:1:species:S:1:pos:R:3\n42 Ar 1 2 0\n"
+        );
+        let frames = read_extended_xyz_frames_from_reader(Cursor::new(text)).unwrap();
+        let snap = &frames[0].snapshot;
+        assert_eq!((snap.step, snap.sim_time), (7, 0.125));
+        assert_eq!(snap.boundary, BoundaryMode::Periodic);
+        assert_eq!(snap.orig_ids, [42]);
+        assert_eq!(&snap.box_size[..2], &[6.0, 7.0]);
+    }
+
+    let text = "1\nSample collection time = noon\nAr 1 2 3\n1\nFrame step = 8\nAr 2 2 3\n";
+    let frames = read_extended_xyz_frames_from_reader(Cursor::new(text)).unwrap();
+    assert!(!frames[0].has_explicit_time);
+    assert_eq!(frames[1].snapshot.step, 8);
+    let bad = "1\nSample Properties = species:S:1:pos:R:3 Time = bad\nAr 1 2 3\n";
+    read_extended_xyz_frames_from_reader(Cursor::new(bad)).unwrap_err();
+}

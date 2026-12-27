@@ -340,6 +340,8 @@ impl GpuSimulation {
                 bg_pick: &self.buffers.bg_pick,
                 pick_params_buf: &self.buffers.pick_params,
                 picked_out_buf: &self.buffers.picked_out,
+                counter_src: self.health.counter(),
+                steps_submitted: self.health.submitted(),
                 orig_id,
                 particle_count: self.particle_count,
                 generation: self.buffer_generation,
@@ -352,9 +354,10 @@ impl GpuSimulation {
     /// Advances pending single-particle mappings non-blockingly (`PollType::Poll`) and returns
     /// the newest completed particle matching the current `buffer_generation`.
     pub fn poll_particle_readback(&mut self) -> Option<InspectedParticle> {
-        let mut record = self
+        let completed = self
             .inspect_ring
             .poll(&self.device, self.buffer_generation)?;
+        let mut record = self.health.checked(Ok(completed)).ok()??;
         if self.effective_config.simulation.magnetic_rotation {
             let observed = record
                 .particle

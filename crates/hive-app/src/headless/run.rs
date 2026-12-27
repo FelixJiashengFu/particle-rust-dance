@@ -2,8 +2,8 @@ use std::path::Path;
 
 use anyhow::Result;
 use hive_analytics::{
-    compute_thermo, health_warnings, AnalyticsExportConfig, ClusterOptions, ConservedEnergy,
-    ThermoHistory, ThermoPoint,
+    compute_thermo, health_warnings, AnalyticsExportConfig, ConservedEnergy, ThermoHistory,
+    ThermoPoint,
 };
 use hive_core::{ensure_valid_config, ParticleSnapshot, SimulationConfig};
 
@@ -175,11 +175,6 @@ pub fn cmd_run(args: RunArgs) -> Result<()> {
         .then(|| args.xyz_every.filter(|&k| k > 0))
         .flatten();
 
-    let cluster_opts = ClusterOptions {
-        species_filter: export_cfg.params.dbscan_species_filter.clone(),
-        radius: export_cfg.params.dbscan_radius,
-        min_points: export_cfg.params.dbscan_min_points,
-    };
     let options = HeadlessDriverOptions {
         steps: args.steps,
         thermo_every: args.analysis.thermo_every,
@@ -190,7 +185,12 @@ pub fn cmd_run(args: RunArgs) -> Result<()> {
         max_heavy_particles: export_cfg.params.max_heavy_particles,
         out_xyz: args.out_xyz.as_deref(),
         xyz_stride,
-        xyz_clusters: args.xyz_include_analytics.then_some(&cluster_opts),
+        analysis: super::FrameAnalysis::new(
+            &cfg,
+            &export_cfg.params,
+            need_bundle,
+            args.xyz_include_analytics,
+        ),
     };
     let plan = SamplingPlan::new(&cfg, &options);
     print_warnings(plan.memory_warning(cfg.species_count(), &options));

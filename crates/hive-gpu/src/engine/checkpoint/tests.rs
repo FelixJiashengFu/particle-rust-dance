@@ -182,3 +182,34 @@ fn the_books_outlive_a_pause_of_the_thermostat() {
         assert!(continued.conserved_energy().expect("energy").is_some());
     }
 }
+
+#[test]
+fn restored_particle_ids_do_not_collide_with_new_spawns() {
+    let cfg = fluid(|cfg| {
+        cfg.simulation.count = 2;
+        cfg.simulation.initial_lattice = false;
+    });
+    let Ok(mut gpu) = GpuSimulation::new_headless(&cfg, 5) else {
+        return;
+    };
+    let mut state = gpu.engine_state().unwrap();
+    state.particles[0].meta[1] = 2;
+    state.particles[1].meta[1] = 41;
+    gpu.restore_engine_state(&state).unwrap();
+    assert_eq!(gpu.spawn_particle(0, [2.; 3], [0.; 3]), 42);
+    let mut snapshot = gpu.readback_snapshot().unwrap();
+    assert_eq!(snapshot.orig_ids, [2, 41, 42]);
+
+    // An external file can contain the largest representable ID. New IDs must
+    // still be distinct, even after restoring a checkpoint in this mode.
+    snapshot.orig_ids = vec![0, 2, u32::MAX];
+    gpu.upload_snapshot(&snapshot).unwrap();
+    gpu.spawn_particle(0, [3.; 3], [0.; 3]);
+    let saved = gpu.engine_state().unwrap();
+    gpu.restore_engine_state(&saved).unwrap();
+    gpu.spawn_particle(0, [4.; 3], [0.; 3]);
+    assert_eq!(
+        gpu.readback_snapshot().unwrap().orig_ids,
+        [0, 1, 2, 3, u32::MAX]
+    );
+}

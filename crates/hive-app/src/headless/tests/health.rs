@@ -53,7 +53,7 @@ fn drive(config: &SimulationConfig, steps: u64, need_msd: bool) -> HeadlessDrive
         max_heavy_particles: 1000,
         out_xyz: None,
         xyz_stride: None,
-        xyz_clusters: None,
+        analysis: Default::default(),
     };
     drive_headless_simulation(&mut sim, config, &options).expect("run")
 }

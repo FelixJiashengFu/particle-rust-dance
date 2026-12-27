@@ -163,6 +163,7 @@ impl GpuSimulation {
     pub(super) fn forget_previous_run(&mut self) {
         self.pacer.restart();
         self.health.restart(&self.queue);
+        self.volume_moves.counts = Default::default();
         self.reset_dynamics();
     }
 
@@ -277,16 +278,22 @@ impl GpuSimulation {
         let old_buffers = std::mem::replace(&mut self.buffers, new_buffers);
         if old_count > 0 {
             let p_bytes = (old_count * std::mem::size_of::<ParticleGpu>()) as u64;
-            let a_bytes = self.aux_bytes();
             let mut encoder = self.device.create_command_encoder(&Default::default());
-            encoder.copy_buffer_to_buffer(
-                &old_buffers.particles_a,
-                0,
-                &self.buffers.particles_a,
-                0,
-                p_bytes,
-            );
-            encoder.copy_buffer_to_buffer(&old_buffers.aux_a, 0, &self.buffers.aux_a, 0, a_bytes);
+            // Growing the buffers continues the same run. Preserve the thermostat's
+            // history and last completed totals just as a preallocated run does.
+            let (old, new) = (&old_buffers, &self.buffers);
+            for (src, dst, bytes) in [
+                (&old.particles_a, &new.particles_a, p_bytes),
+                (&old.aux_a, &new.aux_a, self.aux_bytes()),
+                (
+                    &old.thermo_state,
+                    &new.thermo_state,
+                    old.thermo_state.size(),
+                ),
+                (&old.stats_out, &new.stats_out, old.stats_out.size()),
+            ] {
+                encoder.copy_buffer_to_buffer(src, 0, dst, 0, bytes);
+            }
             self.submit_update(encoder);
         }
         drop(old_buffers);
@@ -295,14 +302,8 @@ impl GpuSimulation {
         let species_data = self.effective_config.to_gpu_species();
         let sw_triplet_data = self.effective_config.to_gpu_sw_triplets();
         let rxn_data = self.effective_config.to_gpu_reactions();
-        self.upload_initial_buffers(
-            &[],
-            &[],
-            &species_data,
-            &pair_data,
-            &sw_triplet_data,
-            &rxn_data,
-        );
+        self.upload_config_tables(&species_data, &pair_data, &sw_triplet_data, &rxn_data);
+        self.clear_overlay_buffers();
         true
     }
 
@@ -358,8 +359,6 @@ impl GpuSimulation {
         let sid = species_idx.min(sp_count - 1);
         let (p_pos, p_vel) = self.clamp_spawn_pos_vel(pos, vel);
 
-        let orig_id = self.next_orig_id;
-        self.next_orig_id = self.next_orig_id.saturating_add(1);
         let old_count = self.particle_count as usize;
         let new_count = old_count + 1;
         let sw_enabled = self.effective_config.has_stillinger_weber();
@@ -371,18 +370,34 @@ impl GpuSimulation {
                 "Cannot spawn particle: count {new_count} exceeds device maximum ({max_cap}) for {} simulation",
                 if sw_enabled { "Stillinger-Weber" } else { "pairwise" }
             );
-            self.next_orig_id = orig_id;
             return 0;
         }
 
+        // Only an imported frame can exhaust the monotone ID counter. Its sorted
+        // readback has a gap in 0..=particle_count, regardless of the largest ID.
+        let orig_id = if self.next_orig_id == u32::MAX {
+            let frame = match self.readback_snapshot() {
+                Ok(frame) => frame,
+                Err(err) => {
+                    log::error!("Cannot find an unused particle ID: {err:#}");
+                    return 0;
+                }
+            };
+            frame
+                .orig_ids
+                .into_iter()
+                .fold(0, |free, id| free + u32::from(id == free))
+        } else {
+            self.next_orig_id
+        };
         if new_count > self.buffers.particle_cap
             && !self.grow_particle_buffers_for_spawn(old_count, new_count, max_cap, sw_enabled)
         {
-            self.next_orig_id = orig_id;
             return 0;
         }
 
         self.write_spawned_particle(old_count, sid, orig_id, p_pos, p_vel);
+        self.next_orig_id = self.next_orig_id.saturating_add(1);
         self.restart_search();
         self.particle_count = new_count as u32;
         self.mark_list_stale();

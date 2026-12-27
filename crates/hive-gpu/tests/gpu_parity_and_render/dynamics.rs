@@ -270,6 +270,55 @@ fn a_perturbed_crystal_returns_to_the_lattice_and_stays_there() {
 }
 
 #[test]
+fn spawning_into_a_full_buffer_preserves_nose_hoover_history() {
+    let cfg = config(GAS, |c| {
+        c.simulation.thermostat = ThermostatMode::NoseHoover;
+        c.simulation.count = 64;
+    });
+    let run = |capacity| {
+        let mut gpu = GpuSimulation::new_headless_with_capacity(&cfg, 3, capacity).unwrap();
+        assert_eq!(gpu.particle_cap(), capacity);
+        gpu.step(40);
+        let before = gpu.engine_state().unwrap();
+        assert_ne!(before.nose_hoover_xi, 0.0);
+        // The new particle is at rest in an ideal gas: all four totals stay the same.
+        assert_eq!(gpu.spawn_particle(0, [1.0; 3], [0.0; 3]), 64);
+        let after = gpu.engine_state().unwrap();
+        assert_eq!(after.nose_hoover_xi, before.nose_hoover_xi);
+        assert_eq!(
+            bytemuck::bytes_of(&after.stats),
+            bytemuck::bytes_of(&before.stats)
+        );
+        gpu.step(120);
+        gpu.engine_state().unwrap().to_bytes()
+    };
+    assert!(
+        run(64) == run(128),
+        "the trajectory depends on preallocation"
+    );
+}
+
+#[test]
+fn leaving_an_active_fire_search_clears_the_kinetic_totals_immediately() {
+    for skin in [0.0, 0.3] {
+        let (cfg, frame) = crystal(|c| c.simulation.neighbor_skin = skin);
+        let mut gpu = GpuSimulation::new_headless_from_snapshot(&cfg, &frame).expect("engine");
+        gpu.step(5);
+        let before = gpu.readback_stats().expect("search totals");
+        assert!(before.sum_ke > 0.0);
+
+        let mut settings = hive_core::RuntimeOverrides::default();
+        settings.sim.integrator = Some(IntegratorMode::VelocityVerlet);
+        gpu.update_overrides(&settings).expect("leave FIRE");
+        let (frame, stats) = gpu.readback_snapshot_with_stats().expect("stopped state");
+        assert!(frame.velocities.iter().all(|v| *v == [0.0; 3]));
+        assert_eq!((stats.sum_v2, stats.sum_ke), (0.0, 0.0));
+        assert_eq!(stats.sum_pe, before.sum_pe);
+        assert_eq!(stats.sum_virial, before.sum_virial);
+    }
+}
+
+#[test]
 fn a_fire_step_agrees_with_the_cpu_for_all_boundaries() {
     for (boundary, three_dimensions, compensated) in [
         (BoundaryMode::Periodic, true, false),

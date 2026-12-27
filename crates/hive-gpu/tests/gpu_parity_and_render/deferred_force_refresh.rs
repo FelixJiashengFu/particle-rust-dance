@@ -407,6 +407,8 @@ fn pre_step_force_refresh_preserves_uploaded_custom_mass() {
 
     let heavy_snap = heavy.readback_snapshot().unwrap();
     let light_snap = light.readback_snapshot().unwrap();
+    assert_eq!(heavy_snap.species_masses[0], 4.);
+    assert_eq!(heavy_snap.species_radii[0], 1.75);
     let heavy_speed = vec3_norm(heavy_snap.velocities[0]);
     let light_speed = vec3_norm(light_snap.velocities[0]);
     assert!(heavy_speed > 1e-4 && light_speed > 1e-4);

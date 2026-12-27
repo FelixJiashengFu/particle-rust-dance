@@ -1,12 +1,11 @@
 use super::backend::SimBackend;
 use super::checkpoint::{Checkpointer, Sampling};
 use super::progress::Progress;
-use crate::export_helpers::save_xyz;
-use crate::orchestration::rdf_first_shell_cutoff;
+use super::FrameAnalysis;
 use anyhow::Result;
 use hive_analytics::{
-    compute_order_metrics, compute_thermo, compute_thermo_from_stats, dbscan_clusters,
-    ClusterOptions, MsdTracker, OrderCutoffCache, ThermoHistory, ThermoPoint,
+    compute_thermo, compute_thermo_from_stats, MsdTracker, OrderCutoffCache, ThermoHistory,
+    ThermoPoint,
 };
 use hive_core::{ParticleSnapshot, SimulationConfig};
 use std::path::Path;
@@ -28,7 +27,7 @@ pub(crate) struct HeadlessDriverOptions<'a> {
     pub max_heavy_particles: usize,
     pub out_xyz: Option<&'a Path>,
     pub xyz_stride: Option<u64>,
-    pub xyz_clusters: Option<&'a ClusterOptions>,
+    pub analysis: FrameAnalysis,
 }
 
 /// Time-series histories and final state collected by [`drive_headless_simulation`].
@@ -81,8 +80,12 @@ impl RunRecord {
     }
 
     fn add_order(&mut self, snap: &ParticleSnapshot, opts: &HeadlessDriverOptions<'_>) {
-        self.order_cache
-            .record_sample(&mut self.order_history, snap, opts.max_heavy_particles);
+        self.order_cache.record_sample_with_options(
+            &mut self.order_history,
+            snap,
+            opts.max_heavy_particles,
+            &opts.analysis.order,
+        );
     }
 
     /// Appends a frame to the trajectory. The first one creates the file.
@@ -94,7 +97,7 @@ impl RunRecord {
     ) -> Result<()> {
         if let Some(path) = opts.out_xyz {
             let append = self.last_xyz_step.is_some();
-            save_xyz_frame(path, snap, cfg, opts.xyz_clusters, append)?;
+            opts.analysis.save_xyz_frame(path, snap, cfg, append)?;
             self.last_xyz_step = Some(snap.step);
         }
         Ok(())
@@ -180,23 +183,6 @@ fn next_scheduled_step(
         .fold(steps, u64::min)
 }
 
-fn save_xyz_frame(
-    path: &Path,
-    snap: &ParticleSnapshot,
-    cfg: &SimulationConfig,
-    clusters: Option<&ClusterOptions>,
-    append: bool,
-) -> Result<()> {
-    if let Some(opts) = clusters {
-        let cutoff = rdf_first_shell_cutoff(snap, cfg, None);
-        let ord = compute_order_metrics(snap, cutoff);
-        let cl = dbscan_clusters(snap, opts);
-        save_xyz(path, snap, cfg, Some(&ord), Some(&cl), append)
-    } else {
-        save_xyz(path, snap, cfg, None, None, append)
-    }
-}
-
 pub(super) struct SamplingPlan {
     sample_stride: Option<u64>,
     order_stride: Option<u64>,
@@ -268,7 +254,7 @@ impl SamplingPlan {
             order_every: self.order_stride,
             xyz_every: self.xyz_stride,
             max_heavy_particles: opts.max_heavy_particles,
-            xyz_clusters: opts.xyz_clusters,
+            analysis: &opts.analysis,
         }
     }
 

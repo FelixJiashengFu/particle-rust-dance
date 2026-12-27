@@ -57,6 +57,9 @@ pub enum OrderKind {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OrderMetrics {
+    /// Embedded XYZ metrics with a restricted population cannot stand in for default order.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub custom_selection: bool,
     pub psi4_global: f32,
     pub psi6_global: f32,
     pub q4_global: f32,
@@ -173,14 +176,30 @@ pub fn compute_primary_global_order_with_cutoff(
     snapshot: &ParticleSnapshot,
     cutoff: Option<f32>,
 ) -> (f32, Option<f32>) {
-    let n = snapshot.len();
-    if n < 2 {
-        return (0.0, None);
-    }
+    primary_order(snapshot, &OrderOptions::default(), cutoff)
+}
 
-    let active_indices: Vec<usize> = (0..n)
-        .filter(|&i| is_finite_pos(snapshot.positions[i], snapshot.is_3d))
-        .collect();
+fn active_particles(snapshot: &ParticleSnapshot, options: &OrderOptions) -> Vec<usize> {
+    let filter_set: Option<HashSet<u32>> = options
+        .species_filter
+        .as_ref()
+        .map(|v| v.iter().copied().collect());
+    (0..snapshot.len())
+        .filter(|&i| {
+            is_finite_pos(snapshot.positions[i], snapshot.is_3d)
+                && filter_set
+                    .as_ref()
+                    .is_none_or(|set| snapshot.types.get(i).is_some_and(|t| set.contains(t)))
+        })
+        .collect()
+}
+
+fn primary_order(
+    snapshot: &ParticleSnapshot,
+    options: &OrderOptions,
+    cutoff: Option<f32>,
+) -> (f32, Option<f32>) {
+    let active_indices = active_particles(snapshot, options);
     if active_indices.len() < 2 {
         return (0.0, None);
     }
@@ -190,7 +209,7 @@ pub fn compute_primary_global_order_with_cutoff(
         return (0.0, None);
     };
 
-    let min_neighbors = DEFAULT_MIN_NEIGHBORS.max(1);
+    let min_neighbors = options.min_neighbors.max(1);
     let cutoff_sq = (cutoff as f64) * (cutoff as f64);
 
     let primary = if snapshot.is_3d {
@@ -213,7 +232,10 @@ pub fn compute_order_metrics_with_options(
     options: &OrderOptions,
 ) -> OrderMetrics {
     let n = snapshot.len();
+    let custom_selection =
+        options.species_filter.is_some() || options.min_neighbors.max(1) != DEFAULT_MIN_NEIGHBORS;
     let empty_metrics = || OrderMetrics {
+        custom_selection,
         per_particle_psi4: vec![0.0f32; n],
         per_particle_psi6: vec![0.0f32; n],
         per_particle_q4: vec![0.0f32; n],
@@ -225,19 +247,7 @@ pub fn compute_order_metrics_with_options(
         return empty_metrics();
     }
 
-    let filter_set: Option<HashSet<u32>> = options
-        .species_filter
-        .as_ref()
-        .map(|v| v.iter().copied().collect());
-    let active_indices: Vec<usize> = (0..n)
-        .filter(|&i| {
-            is_finite_pos(snapshot.positions[i], snapshot.is_3d)
-                && filter_set
-                    .as_ref()
-                    .is_none_or(|set| snapshot.types.get(i).is_some_and(|t| set.contains(t)))
-        })
-        .collect();
-
+    let active_indices = active_particles(snapshot, options);
     if active_indices.len() < 2 {
         return empty_metrics();
     }
@@ -259,6 +269,7 @@ pub fn compute_order_metrics_with_options(
             cutoff,
             cutoff_sq,
             min_neighbors,
+            custom_selection,
         )
     } else {
         psi2d::compute_2d_order_metrics(
@@ -268,6 +279,7 @@ pub fn compute_order_metrics_with_options(
             cutoff,
             cutoff_sq,
             min_neighbors,
+            custom_selection,
         )
     }
 }

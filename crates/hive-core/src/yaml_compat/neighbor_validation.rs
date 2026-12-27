@@ -8,6 +8,15 @@ use crate::SimulationConfig;
 pub(super) fn validate(cfg: &SimulationConfig, msgs: &mut Vec<ValidationMessage>) {
     let s = &cfg.simulation;
     let mut emit = |level, message: String| msgs.push(ValidationMessage { level, message });
+    // Squaring a negative cutoff in the distance test would give it a positive range.
+    for (index, reaction) in cfg.reactions.iter().enumerate() {
+        if reaction.cutoff < 0.0 {
+            emit(
+                ValidationLevel::Error,
+                format!("`reactions[{index}].cutoff` must be nonnegative."),
+            );
+        }
+    }
     if !s.neighbor_skin.is_finite() || s.neighbor_skin < 0.0 {
         emit(
             ValidationLevel::Error,

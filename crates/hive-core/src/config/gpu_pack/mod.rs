@@ -93,6 +93,22 @@ impl SimulationConfig {
         }
     }
 
+    /// Per-field update flags shared by both engines for a change of live parameters.
+    pub fn pack_override_species(&self, effective: &SimulationConfig) -> Vec<SpeciesGpu> {
+        // Uploaded frames can carry their own mass and radius. Preserve each cached
+        // field until an override actually changes that field for this species.
+        let mut species = effective.to_gpu_species();
+        for ((packed, old), new) in species
+            .iter_mut()
+            .zip(&self.particles)
+            .zip(&effective.particles)
+        {
+            packed.convert_meta[2] = i32::from(old.def.radius != new.def.radius);
+            packed.convert_meta[3] = i32::from(old.def.mass != new.def.mass);
+        }
+        species
+    }
+
     pub fn to_gpu_species(&self) -> Vec<SpeciesGpu> {
         let box_arr = self
             .simulation
@@ -234,7 +250,8 @@ impl SimulationConfig {
     }
 
     pub fn to_gpu_reactions(&self) -> Vec<ReactionRuleGpu> {
-        self.reactions
+        let mut rules: Vec<_> = self
+            .reactions
             .iter()
             .filter_map(|r| {
                 let ra = self.species_index(&r.reactants[0])? as u32;
@@ -251,7 +268,14 @@ impl SimulationConfig {
                     ],
                 })
             })
-            .collect()
+            .collect();
+        // The two engines search the same neighborhood, even when a reaction reaches
+        // farther than the pair forces. The live cell widths may change with the box.
+        let longest = rules.iter().map(|r| r.params[0]).fold(0.0, f32::max);
+        for rule in &mut rules {
+            rule.params[3] = longest;
+        }
+        rules
     }
 }
 

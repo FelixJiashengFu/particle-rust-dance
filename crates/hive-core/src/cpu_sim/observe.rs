@@ -64,62 +64,16 @@ impl CpuSimulation {
     /// numbers, so that sums over a frame do not depend on when the list was built.
     pub fn snapshot(&self) -> ParticleSnapshot {
         let cfg = &self.effective_config;
-        let is_3d = cfg.simulation.three_dimensions;
-        let box_size = cfg.simulation.size.as_array(is_3d);
-        let n = self.particles.len();
-        let mut positions = Vec::with_capacity(n);
-        let mut velocities = Vec::with_capacity(n);
-        let mut forces = Vec::with_capacity(n);
-        let mut potential_energies = Vec::with_capacity(n);
-        let mut unwrapped_positions = Vec::with_capacity(n);
-        let mut types = Vec::with_capacity(n);
-        let mut orig_ids = Vec::with_capacity(n);
-        let mut local_counts = Vec::with_capacity(n);
-        let mut cluster_ids = Vec::with_capacity(n);
-        let mut any_cluster = false;
-
-        let records = self.neighbors.as_ref().map(|_| self.ordered_records());
-        let (particles, aux) = match &records {
-            Some((particles, aux)) => (particles, aux),
-            None => (&self.particles, &self.aux),
-        };
-        for (p, a) in particles.iter().zip(aux) {
-            positions.push([p.pos_radius[0], p.pos_radius[1], p.pos_radius[2]]);
-            velocities.push([p.vel_inv_mass[0], p.vel_inv_mass[1], p.vel_inv_mass[2]]);
-            forces.push(p.reported_force(&self.species_gpu));
-            potential_energies.push(p.force_pot[3]);
-            unwrapped_positions.push([
-                a.unwrapped_local[0],
-                a.unwrapped_local[1],
-                a.unwrapped_local[2],
-            ]);
-            types.push(p.meta[0]);
-            orig_ids.push(p.meta[1]);
-            local_counts.push(a.unwrapped_local[3]);
-            if p.meta[2] != u32::MAX {
-                any_cluster = true;
-            }
-            cluster_ids.push(p.meta[2]);
-        }
-
-        ParticleSnapshot {
-            positions,
-            velocities,
-            forces,
-            potential_energies,
-            unwrapped_positions,
-            types,
-            orig_ids,
-            local_counts,
-            cluster_ids: if any_cluster { Some(cluster_ids) } else { None },
-            step: self.step,
-            sim_time: self.sim_time,
-            box_size,
-            is_3d,
-            boundary: cfg.simulation.boundary,
-            species_names: cfg.species_names().into(),
-            species_masses: cfg.particles.iter().map(|s| s.def.mass).collect(),
-            species_radii: cfg.particles.iter().map(|s| s.def.radius).collect(),
+        let fields = &self.species_gpu;
+        if self.neighbors.is_some() {
+            let records = self
+                .record_order()
+                .into_iter()
+                .map(|i| (&self.particles[i], &self.aux[i]));
+            ParticleSnapshot::from_records(records, cfg, fields, self.step, self.sim_time)
+        } else {
+            let records = self.particles.iter().zip(&self.aux);
+            ParticleSnapshot::from_records(records, cfg, fields, self.step, self.sim_time)
         }
     }
 }

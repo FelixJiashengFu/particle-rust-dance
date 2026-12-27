@@ -32,6 +32,9 @@ pub(super) fn hydrate_mixing_history(
             DEFAULT_MAX_HEAVY_PARTICLES
         }
     };
+    if options.mixing_history_capacity == Some(0) {
+        return (Vec::new(), Some(cutoff));
+    }
     let mut history = Vec::new();
     for frame in frames {
         if frame.len() > max_heavy || frame.species_names.len() < 2 {

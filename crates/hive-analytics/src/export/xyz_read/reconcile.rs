@@ -49,6 +49,9 @@ pub(super) fn reconcile_order_metrics(
     // metadata when present, otherwise recompute bounded legacy geometry.
     let mut scalars = [None; 11];
     for (key, value) in kvs {
+        if key.eq_ignore_ascii_case("OrderCustomSelection") {
+            ord.custom_selection = value.eq_ignore_ascii_case("T");
+        }
         if let Some(i) = [
             "Psi4Global",
             "Psi6Global",

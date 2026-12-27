@@ -219,7 +219,7 @@ fn thermo_options(steps: u64, thermo_every: u64) -> HeadlessDriverOptions<'stati
         max_heavy_particles: 100,
         out_xyz: None,
         xyz_stride: Some(5),
-        xyz_clusters: None,
+        analysis: Default::default(),
     }
 }
 

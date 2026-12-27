@@ -2,11 +2,10 @@ use std::collections::BTreeMap;
 
 use hive_analytics::mixing::{mixing_snapshot, MixingFrame};
 use hive_analytics::{
-    compute_order_metrics_with_options, compute_rdf, compute_thermo, compute_velocity_histogram,
-    dbscan_clusters, density_profile, number_density, pair_structure_factors, structure_factor,
-    AnalyticsExportConfig, ClusterOptions, ClusterResult, DensityProfile, OrderMetrics,
-    OrderOptions, RdfResult, RunProvenance, StartFrameProvenance, StructureFactor,
-    VelocityHistogram, DEFAULT_MIN_NEIGHBORS,
+    compute_rdf, compute_thermo, compute_velocity_histogram, dbscan_clusters, density_profile,
+    number_density, pair_structure_factors, structure_factor, AnalyticsExportConfig, ClusterResult,
+    DensityProfile, OrderMetrics, RdfResult, RunProvenance, StartFrameProvenance, StructureFactor,
+    VelocityHistogram,
 };
 use hive_core::{ParticleSnapshot, RuntimeOverrides, SimulationConfig};
 
@@ -15,9 +14,9 @@ use crate::config_io::LoadedConfig;
 use crate::export_helpers::{
     save_xyz, ExportFanoutInput, ExportTargets, PrecomputedExportObservables, APP_VERSION,
 };
-use crate::orchestration::rdf_first_shell_cutoff;
 
 use super::driver::HeadlessDriverOutput;
+use super::frame_analysis::{cluster_options, FrameAnalysis};
 use super::outputs::Failures;
 
 /// Snapshot observables computed once during `cmd_run` and reused across standalone CSV exports
@@ -56,26 +55,9 @@ impl ComputedObservables {
 
         let rdf = need_rdf.then(|| compute_rdf(snap, cfg, params.rdf_r_max, params.rdf_bins));
         let order = need_order.then(|| {
-            let cutoff = if params.order_species_filter.is_some() {
-                None
-            } else {
-                rdf_first_shell_cutoff(snap, cfg, rdf.as_ref())
-            };
-            compute_order_metrics_with_options(
-                snap,
-                &OrderOptions {
-                    cutoff,
-                    species_filter: params.order_species_filter.clone(),
-                    min_neighbors: params.order_min_neighbors.unwrap_or(DEFAULT_MIN_NEIGHBORS),
-                },
-            )
+            FrameAnalysis::new(cfg, params, false, true).snapshot_order(snap, cfg, rdf.as_ref())
         });
-        let cluster_opts = ClusterOptions {
-            species_filter: params.dbscan_species_filter.clone(),
-            radius: params.dbscan_radius,
-            min_points: params.dbscan_min_points,
-        };
-        let clusters = need_clusters.then(|| dbscan_clusters(snap, &cluster_opts));
+        let clusters = need_clusters.then(|| dbscan_clusters(snap, &cluster_options(params)));
 
         let velocity_hist = args
             .out_speeds

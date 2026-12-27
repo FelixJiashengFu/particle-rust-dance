@@ -1,8 +1,8 @@
 use hive_core::barostat::{interaction_range, updated_live_config};
 use hive_core::{
-    pack_snapshot_particles, try_init_particles, BarostatCounts, OverrideUpdateError,
-    PairInteractionGpu, ParticleSnapshot, ReactionRuleGpu, RuntimeOverrides, SimulationConfig,
-    SpeciesGpu, SwTripletGpu, ValidatedConfig,
+    pack_snapshot_particles, try_init_particles, OverrideUpdateError, PairInteractionGpu,
+    ParticleSnapshot, ReactionRuleGpu, RuntimeOverrides, SimulationConfig, SpeciesGpu,
+    SwTripletGpu, ValidatedConfig,
 };
 
 use crate::compute::PreparedBufferTransition;
@@ -51,21 +51,6 @@ impl GpuSimulation {
             sw_triplets,
             total_cells,
         })
-    }
-
-    fn pack_override_species(&self, effective: &SimulationConfig) -> Vec<SpeciesGpu> {
-        // Uploaded frames can carry their own mass and radius. Preserve each cached
-        // field until an override actually changes that field for this species.
-        let mut species = effective.to_gpu_species();
-        for ((packed, old), new) in species
-            .iter_mut()
-            .zip(&self.effective_config.particles)
-            .zip(&effective.particles)
-        {
-            packed.convert_meta[2] = i32::from(old.def.radius != new.def.radius);
-            packed.convert_meta[3] = i32::from(old.def.mass != new.def.mass);
-        }
-        species
     }
 
     pub(super) fn upload_config_tables(
@@ -173,7 +158,9 @@ impl GpuSimulation {
                 OverrideUpdateError::GpuLimitExceeded(format!("{err:#}"))
             })?;
 
-        let species = self.pack_override_species(&prepared.effective);
+        let species = self
+            .effective_config
+            .pack_override_species(&prepared.effective);
         let reactions = prepared.effective.to_gpu_reactions();
 
         // All fallible checks and allocations succeeded; commit atomically.
@@ -299,7 +286,6 @@ impl GpuSimulation {
             .any(|p| p.def.convert_to.is_some());
         self.step_count = 0;
         self.sim_time = 0.0;
-        self.volume_moves.counts = BarostatCounts::default();
         self.rng_seed = hive_core::potentials::derive_rng_seed(seed);
         self.grid_dirty = true;
         self.forces_dirty = true;
@@ -387,7 +373,6 @@ impl GpuSimulation {
             .any(|p| p.def.convert_to.is_some());
         self.step_count = snapshot.step;
         self.sim_time = snapshot.sim_time;
-        self.volume_moves.counts = BarostatCounts::default();
         self.rng_seed = hive_core::potentials::derive_rng_seed(snapshot.step);
         self.grid_dirty = true;
         self.forces_dirty = true;

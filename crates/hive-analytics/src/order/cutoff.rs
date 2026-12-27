@@ -3,7 +3,7 @@ use rayon::prelude::*;
 
 use crate::spatial::{effective_box_volume, SpatialGrid};
 
-use super::compute_primary_global_order_with_cutoff;
+use super::{primary_order, OrderOptions};
 
 /// Number of order samples between automatic first-shell cutoff refreshes.
 pub const ORDER_CUTOFF_REFRESH_EVERY: usize = 8;
@@ -47,6 +47,18 @@ impl OrderCutoffCache {
         snap: &ParticleSnapshot,
         max_heavy: usize,
     ) {
+        self.record_sample_with_options(history, snap, max_heavy, &OrderOptions::default());
+    }
+
+    /// Samples the same species and neighbor threshold as a full order calculation.
+    /// Use one cache per selection so estimates always refer to the same population.
+    pub fn record_sample_with_options(
+        &mut self,
+        history: &mut Vec<[f64; 2]>,
+        snap: &ParticleSnapshot,
+        max_heavy: usize,
+        options: &OrderOptions,
+    ) {
         if snap.len() > max_heavy {
             return;
         }
@@ -56,10 +68,11 @@ impl OrderCutoffCache {
         {
             self.cutoff = None;
         }
-        if self.cutoff.is_none() {
+        let cutoff = options.cutoff.or(self.cutoff);
+        if cutoff.is_none() {
             self.cutoff_refreshes += 1;
         }
-        let (primary, cutoff) = compute_primary_global_order_with_cutoff(snap, self.cutoff);
+        let (primary, cutoff) = primary_order(snap, options, cutoff);
         self.cutoff = cutoff;
         self.samples_taken += 1;
         let primary = primary as f64;

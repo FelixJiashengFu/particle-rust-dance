@@ -53,6 +53,10 @@ impl GpuSimulation {
         self.set_live_box(state.box_size)
             .context("the saved box does not fit this GPU")?;
         self.forget_previous_run();
+        // Checkpoints made from imported frames can have sparse IDs.
+        self.next_orig_id = state.particles.iter().fold(self.particle_count, |next, p| {
+            next.max(p.orig_id().saturating_add(1))
+        });
         self.step_count = state.step;
         self.sim_time = state.sim_time;
         self.volume_moves.counts = state.volume_moves;
@@ -96,13 +100,16 @@ impl GpuSimulation {
 /// depends on when the list was last built, and a saved state must not.
 fn order_by_id(particles: &mut Vec<ParticleGpu>, aux: &mut Vec<AuxParticleGpu>) {
     let n = particles.len();
-    let mut order: Vec<usize> = (0..n).collect();
-    // Imported frames can repeat a number. The record itself then decides.
-    order.sort_by_cached_key(|&i| {
-        (
-            particles[i].meta[1],
-            bytemuck::cast::<_, [u32; 16]>(particles[i]),
-        )
+    let order = hive_core::state::dense_id_order(particles).unwrap_or_else(|| {
+        let mut order: Vec<usize> = (0..n).collect();
+        // Imported frames can repeat a number. The record itself then decides.
+        order.sort_by_cached_key(|&i| {
+            (
+                particles[i].meta[1],
+                bytemuck::cast::<_, [u32; 16]>(particles[i]),
+            )
+        });
+        order
     });
     *particles = order.iter().map(|&i| particles[i]).collect();
     let residuals = aux[n..].as_chunks::<2>().0;

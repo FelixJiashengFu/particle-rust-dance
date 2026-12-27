@@ -455,3 +455,31 @@ fn enforces_parsed_byte_budget_for_dense_particle_frames() {
         "unexpected error: {err:#}"
     );
 }
+
+#[test]
+fn rejects_missing_or_ambiguous_particle_coordinates() {
+    for (properties, row) in [
+        ("species:S:1:id:I:1", "A 7"),
+        ("pos:R:3:position:R:3", "1 2 3 4 5 6"),
+        ("pos:R:3:id:I:1:orig_id:I:1", "1 2 3 7 9"),
+        ("pos:R:3:vel:R:3:velo:R:3", "1 2 3 0 0 0 4 5 6"),
+    ] {
+        let text = format!("1\nProperties={properties}\n{row}\n");
+        read_extended_xyz_from_reader(Cursor::new(text)).expect_err(properties);
+    }
+}
+
+#[test]
+fn rejects_malformed_explicit_frame_metadata_instead_of_inventing_defaults() {
+    for field in [
+        "Time=NaN",
+        "Time=bad",
+        "Step=-1",
+        "pbc=\"T ? F\"",
+        "pbc=\"T F\"",
+    ] {
+        let text = format!("1\n{field}\nAr 1 2 3\n");
+        let err = read_extended_xyz_from_reader(Cursor::new(text)).expect_err(field);
+        assert!(format!("{err:#}").contains("line 2"), "{err:#}");
+    }
+}

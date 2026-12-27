@@ -438,3 +438,15 @@ reactions:
     );
     assert_eq!(types.iter().filter(|&&t| t == 1).count(), 1);
 }
+
+#[test]
+fn reaction_cutoffs_cannot_be_negative() {
+    let mut cfg = parse_yaml_config(find_preset("catalytic_reaction").unwrap().yaml).unwrap();
+    cfg.reactions[0].cutoff = -4.0;
+    for result in [ensure_valid_config(&cfg), ensure_features_fit(&cfg)] {
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("reactions[0].cutoff"));
+    }
+}

@@ -11,6 +11,7 @@ enum RingSlotState<const N: usize, M> {
     Idle,
     Mapping {
         generation: u64,
+        request: u64,
         step: u64,
         sim_time: f64,
         meta: M,
@@ -27,6 +28,8 @@ pub(super) struct RingSlot<const N: usize, M> {
 pub(super) struct AsyncReadbackRing<const N: usize, M> {
     generation: u64,
     next_slot: usize,
+    submitted: u64,
+    delivered: u64,
     pub(super) slots: Vec<RingSlot<N, M>>,
 }
 
@@ -35,6 +38,8 @@ impl<const N: usize, M> AsyncReadbackRing<N, M> {
         Self {
             generation: 0,
             next_slot: 0,
+            submitted: 0,
+            delivered: 0,
             slots: Vec::new(),
         }
     }
@@ -43,6 +48,8 @@ impl<const N: usize, M> AsyncReadbackRing<N, M> {
         self.slots.clear();
         self.generation = 0;
         self.next_slot = 0;
+        self.submitted = 0;
+        self.delivered = 0;
     }
 
     pub(super) fn has_inflight(&self) -> bool {
@@ -119,8 +126,10 @@ impl<const N: usize, M> AsyncReadbackRing<N, M> {
             state
         });
 
+        self.submitted += 1;
         slot.state = RingSlotState::Mapping {
             generation,
+            request: self.submitted,
             step,
             sim_time,
             meta,
@@ -146,7 +155,7 @@ impl<const N: usize, M> AsyncReadbackRing<N, M> {
             return None;
         }
 
-        let mut latest: Option<(u64, T)> = None;
+        let mut latest = None;
 
         for slot in &mut self.slots {
             let statuses = match &slot.state {
@@ -163,6 +172,7 @@ impl<const N: usize, M> AsyncReadbackRing<N, M> {
 
             let RingSlotState::Mapping {
                 generation,
+                request,
                 step,
                 sim_time,
                 meta,
@@ -173,14 +183,12 @@ impl<const N: usize, M> AsyncReadbackRing<N, M> {
             };
 
             if statuses.iter().all(|&st| st == MAP_READY) {
-                if generation == current_generation {
+                // Two requests can share a simulation step, and an earlier mapping
+                // may finish in a later poll. Never replace a newer result with it.
+                if generation == current_generation && request > self.delivered {
                     if let Some(item) = decode(generation, step, sim_time, &meta, &slot.buffers) {
-                        let replace = latest
-                            .as_ref()
-                            .is_none_or(|(prev_step, _)| step >= *prev_step);
-                        if replace {
-                            latest = Some((step, item));
-                        }
+                        self.delivered = request;
+                        latest = Some(item);
                     }
                 }
                 for buf in &slot.buffers {
@@ -198,6 +206,6 @@ impl<const N: usize, M> AsyncReadbackRing<N, M> {
             }
         }
 
-        latest.map(|(_, item)| item)
+        latest
     }
 }

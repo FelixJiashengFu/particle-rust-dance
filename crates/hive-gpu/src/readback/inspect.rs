@@ -1,5 +1,5 @@
 use crate::readback::ring::AsyncReadbackRing;
-use crate::readback::{InspectedParticle, PickParamsGpu, PickedParticleGpu};
+use crate::readback::{InspectedParticle, PickParamsGpu, PickedParticleGpu, StepCounts};
 
 /// Parameters for queuing an asynchronous targeted single-particle readback.
 #[derive(Clone, Copy)]
@@ -9,6 +9,8 @@ pub(crate) struct InspectReadbackRequest<'a> {
     pub bg_pick: &'a wgpu::BindGroup,
     pub pick_params_buf: &'a wgpu::Buffer,
     pub picked_out_buf: &'a wgpu::Buffer,
+    pub counter_src: &'a wgpu::Buffer,
+    pub steps_submitted: u32,
     pub orig_id: u32,
     pub particle_count: u32,
     pub generation: u64,
@@ -18,7 +20,7 @@ pub(crate) struct InspectReadbackRequest<'a> {
 
 /// Double-buffered 96-byte staging ring for targeted single-particle readbacks.
 pub(crate) struct InspectReadbackRing {
-    ring: AsyncReadbackRing<1, ()>,
+    ring: AsyncReadbackRing<1, u32>,
 }
 
 impl InspectReadbackRing {
@@ -69,7 +71,7 @@ impl InspectReadbackRing {
             req.generation,
             req.step,
             req.sim_time,
-            (),
+            req.steps_submitted,
             [bytes],
             |buffers| {
                 let params = PickParamsGpu {
@@ -94,7 +96,16 @@ impl InspectReadbackRing {
                     cpass.set_pipeline(req.find_pipeline);
                     cpass.dispatch_workgroups(part_wg, 1, 1);
                 }
-                encoder.copy_buffer_to_buffer(req.picked_out_buf, 0, &buffers[0], 0, bytes);
+                // Use the reserved fourth status word for progress at the time of this copy.
+                let counter_offset = bytes - 4;
+                encoder.copy_buffer_to_buffer(
+                    req.picked_out_buf,
+                    0,
+                    &buffers[0],
+                    0,
+                    counter_offset,
+                );
+                encoder.copy_buffer_to_buffer(req.counter_src, 0, &buffers[0], counter_offset, 4);
                 queue.submit(Some(encoder.finish()));
             },
         )
@@ -105,23 +116,28 @@ impl InspectReadbackRing {
         &mut self,
         device: &wgpu::Device,
         current_generation: u64,
-    ) -> Option<InspectedParticle> {
+    ) -> Option<(Option<InspectedParticle>, StepCounts)> {
         let bytes = std::mem::size_of::<PickedParticleGpu>() as u64;
         self.ring.poll(
             device,
             current_generation,
             "single-particle",
-            |generation, step, sim_time, (), buffers| {
+            |generation, step, sim_time, &submitted, buffers| {
                 let view = buffers[0].slice(0..bytes).get_mapped_range().ok()?;
                 let rec = *bytemuck::from_bytes::<PickedParticleGpu>(&view);
-                (rec.meta[0] != 0).then_some(InspectedParticle {
+                let steps = StepCounts {
+                    done: rec.meta[3],
+                    submitted,
+                };
+                let inspected = (rec.meta[0] != 0).then_some(InspectedParticle {
                     buffer_generation: generation,
                     step,
                     sim_time,
                     orig_id: rec.meta[1],
                     particle: rec.particle,
                     aux: rec.aux,
-                })
+                });
+                Some((inspected, steps))
             },
         )
     }

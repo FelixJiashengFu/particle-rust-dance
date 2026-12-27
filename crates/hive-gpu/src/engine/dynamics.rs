@@ -176,6 +176,10 @@ impl GpuSimulation {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if let Some(stage) = &self.dynamics.fire {
             stage.encode_stop(&mut encoder, self.particle_count);
+            // A settings change may stop the search without another force evaluation.
+            // Clear sum_v2 and sum_ke together, preserving the potential and virial.
+            let kinetic_bytes = std::mem::offset_of!(hive_core::GpuStatsOut, sum_pe) as u64;
+            encoder.clear_buffer(&self.buffers.stats_out, 0, Some(kinetic_bytes));
         }
         self.submit_update(encoder);
     }

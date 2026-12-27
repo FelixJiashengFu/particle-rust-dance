@@ -439,6 +439,7 @@ pub fn hydrate_trajectory(
         );
         retained.truncate(frame_idx + 1);
     }
+    unwrap::validate_particle_ids(&retained)?;
     let (config, used_fallback_config) = resolve_hydration_config(&mut retained, options)?;
     let used_synthetic_timestamps = retained.iter().any(|f| !f.has_explicit_time);
     let reconstructed_unwrapped_positions =
