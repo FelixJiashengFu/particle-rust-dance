@@ -86,9 +86,13 @@ fn a_restored_run_repeats_the_uninterrupted_one_bit_for_bit() {
         ThermostatMode::Berendsen,
         ThermostatMode::Langevin,
         ThermostatMode::NoseHoover,
+        ThermostatMode::VelocityRescale,
     ] {
         let cfg = fluid(|cfg| cfg.simulation.thermostat = thermostat);
         let [middle, _] = check(&format!("{thermostat:?}"), &cfg, &none);
+        // Runs without such a memory keep the bytes of earlier versions.
+        let books = middle.dynamics != crate::DynamicsState::default();
+        assert_eq!(books, thermostat == ThermostatMode::VelocityRescale);
         let has_memory = middle.nose_hoover_xi != 0.0;
         assert_eq!(has_memory, thermostat == ThermostatMode::NoseHoover);
     }
@@ -100,6 +104,18 @@ fn a_restored_run_repeats_the_uninterrupted_one_bit_for_bit() {
         ..Default::default()
     };
     check("override", &langevin, &hotter);
+
+    let minimized = fluid(|cfg| cfg.simulation.integrator = IntegratorMode::Fire);
+    let [middle, end] = check("FIRE", &minimized, &none);
+    assert!(end.dynamics.fire.evaluations > middle.dynamics.fire.evaluations);
+    let pressure = fluid(|cfg| {
+        cfg.simulation.thermostat = ThermostatMode::VelocityRescale;
+        cfg.simulation.remove_drift = 4;
+        cfg.simulation.barostat = BarostatMode::CellRescale;
+    });
+    let [middle, _] = check("all exchanges", &pressure, &none);
+    let exchange = middle.dynamics.exchange;
+    assert!(exchange.volume_moves != 0.0 && exchange.drift_removal.value() != 0.0);
 
     let walls = fluid(|cfg| cfg.simulation.boundary = BoundaryMode::Reflect);
     check("walls", &walls, &none);

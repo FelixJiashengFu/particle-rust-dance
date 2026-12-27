@@ -63,7 +63,7 @@ fn particle_stress(id: u32) -> SymmetricTensor {
     let boundary = uniforms.counts.w;
     let num_species = max(uniforms.counts.y, 1u);
     let grid_cells = max(uniforms.grid_cells.xyz, vec3<u32>(1u));
-    let max_force = max(uniforms.step_params.z, 1e-3);
+    let max_force = uniforms.step_params.z;
 
     let p = particles[id];
     let pos = p.pos_radius.xyz;
@@ -108,6 +108,9 @@ fn particle_stress(id: u32) -> SymmetricTensor {
                     var response = 0.0;
                     if ((flags & PAIR_COORDINATION) != 0u) {
                         z_j = aux[j].unwrapped_local.w;
+                        response = bitcast<f32>(p.p_meta.w) + bitcast<f32>(particles[j].p_meta.w);
+                    }
+                    if ((PAIR_PRECISION & 16u) != 0u && (flags & PAIR_SUTTON_CHEN) != 0u) {
                         response = bitcast<f32>(p.p_meta.w) + bitcast<f32>(particles[j].p_meta.w);
                     }
                     let force = eval_pairwise(pair_idx, flags, r, vec2<f32>(local, z_j), response, max_force).y;

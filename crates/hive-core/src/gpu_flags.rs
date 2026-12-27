@@ -15,6 +15,10 @@ pub const PAIR_GAUSSIAN: u32 = 1 << 8;
 pub const PAIR_STILLINGER_WEBER: u32 = 1 << 9;
 /// Include the response of both atoms' bond energies to their coordination.
 pub const PAIR_COORDINATION: u32 = 1 << 10;
+/// The pair term of the `electrostatics` block between two charged species.
+pub const PAIR_COULOMB: u32 = 1 << 11;
+/// Repulsion and electron density of a metal.
+pub const PAIR_SUTTON_CHEN: u32 = 1 << 12;
 
 // Bitflags for `SpeciesGpu::convert_meta[1]`
 pub const INDIV_GRAVITY: u32 = 1 << 0;
@@ -35,6 +39,8 @@ pub const PAIR_FLAG_TABLE: &[(&str, u32)] = &[
     ("PAIR_GAUSSIAN", PAIR_GAUSSIAN),
     ("PAIR_STILLINGER_WEBER", PAIR_STILLINGER_WEBER),
     ("PAIR_COORDINATION", PAIR_COORDINATION),
+    ("PAIR_COULOMB", PAIR_COULOMB),
+    ("PAIR_SUTTON_CHEN", PAIR_SUTTON_CHEN),
 ];
 
 pub const INDIV_FLAG_TABLE: &[(&str, u32)] = &[

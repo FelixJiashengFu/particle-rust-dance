@@ -5,6 +5,7 @@ use glam::Vec3;
 use rayon::prelude::*;
 
 use crate::config::{BoundaryMode, IntegratorMode, ThermostatMode};
+use crate::fire::FireMove;
 use crate::gpu_types::{AuxParticleGpu, ParticleGpu, SpeciesGpu};
 use crate::potentials::rotate_drift;
 use crate::potentials::{derive_rng_seed, rand_normal3, step_rng_key, SOFT_WALL_CLAMP_EPS};
@@ -43,6 +44,7 @@ struct StepParams {
     rng_key: u32,
     max_vel: f32,
     min_grid_size: f32,
+    search: FireMove,
 }
 
 #[inline]
@@ -128,28 +130,39 @@ impl CpuSimulation {
             rng_key: step_rng_key(derive_rng_seed(self.seed), self.step),
             max_vel: cfg.simulation.max_velocity.max(1e-3),
             min_grid_size: cfg.simulation.min_grid_size,
+            search: FireMove::default(),
         }
     }
 
     pub(super) fn single_step(&mut self) {
-        let params = self.build_step_params();
+        let mut params = self.build_step_params();
+        if params.integrator == IntegratorMode::Fire {
+            let Some(search) = self.next_search_step() else {
+                // The final configuration keeps its forces as well.
+                self.step = self.step.saturating_add(1);
+                self.sim_time += params.dt as f64;
+                return;
+            };
+            params.search = search;
+        }
 
         // Stage 1: Half-step / position integration & boundary enforcement
         self.integrate_positions_and_boundaries(params);
 
-        // Rebuild spatial hash grid after particle positions moved
-        self.grid
-            .rebuild(&mut self.particles, &mut self.aux, &self.effective_config);
+        self.update_grid();
         self.compute_local_counts();
         self.last_virial = self.compute_all_forces();
 
         // Stage 2: Second velocity half-step, thermostat, and velocity clamp
-        self.complete_velocity_half_step(params);
-        if params.integrator == IntegratorMode::VelocityVerlet {
-            self.apply_thermostat(params);
+        if params.integrator != IntegratorMode::Fire {
+            self.complete_velocity_half_step(params);
+            if params.integrator == IntegratorMode::VelocityVerlet {
+                self.remove_drift_if_due();
+                self.apply_thermostat(params);
+            }
+            let max_v = self.effective_config.simulation.max_velocity.max(1e-4);
+            self.clamp_velocities(max_v);
         }
-        let max_v = self.effective_config.simulation.max_velocity.max(1e-4);
-        self.clamp_velocities(max_v);
 
         self.step = self.step.saturating_add(1);
         self.sim_time += params.dt as f64;
@@ -158,8 +171,19 @@ impl CpuSimulation {
         if self
             .effective_config
             .should_run_reactions_at_step(self.step)
-            && self.apply_reactions()
+            && self.has_reactions()
         {
+            if self.neighbors.is_some() {
+                // Partners are drawn in storage order, which must not depend on the last build.
+                self.rebuild_grid();
+            }
+            if !self.apply_reactions() {
+                return;
+            }
+            if self.neighbors.is_some() {
+                // The stored pairs were chosen with the cutoffs of the former species.
+                self.rebuild_grid();
+            }
             // The next half-kick and snapshot must use forces for the new species.
             self.last_virial = self.compute_all_forces();
         }
@@ -257,6 +281,18 @@ impl CpuSimulation {
                 pos += disp;
                 vel = Vec3::ZERO;
             }
+            IntegratorMode::Fire => {
+                let FireMove { keep, push, dt, .. } = p.search;
+                pos -= vel * p.search.back;
+                vel = vel * keep + force * push;
+                let step = vel * dt;
+                let capped = clamp_vec3_finite(step, p.search.max_step);
+                if capped != step {
+                    // The next step then knows the speed that was used.
+                    vel = capped / dt;
+                }
+                pos += capped;
+            }
         }
 
         if !p.is_3d {
@@ -303,7 +339,7 @@ impl CpuSimulation {
                 IntegratorMode::VelocityVerlet | IntegratorMode::Langevin => {
                     vel += force * (inv_mass * 0.5 * params.dt);
                 }
-                IntegratorMode::Minimize => {
+                IntegratorMode::Minimize | IntegratorMode::Fire => {
                     vel = Vec3::ZERO;
                 }
             }
@@ -322,11 +358,20 @@ impl CpuSimulation {
             ThermostatMode::Berendsen => self.apply_berendsen_thermostat(params),
             ThermostatMode::Langevin => self.apply_langevin_thermostat(params),
             ThermostatMode::NoseHoover => self.apply_nose_hoover_thermostat(params),
+            ThermostatMode::VelocityRescale => {
+                self.apply_velocity_rescaling(params.dt, params.target_kt);
+            }
         }
     }
 
     /// Sum over the particles with a finite `term`, and how many these are.
     fn sum_finite(&self, term: impl Fn(&ParticleGpu) -> f64 + Sync) -> [f64; 2] {
+        if self.neighbors.is_some() {
+            return super::exact::total(&self.particles, |p| {
+                let value = term(p);
+                [value, f64::from(u8::from(value.is_finite()))]
+            });
+        }
         ordered_sum(0..self.particles.len(), &|| (), &|(), i| {
             let value = term(&self.particles[i]);
             if value.is_finite() {

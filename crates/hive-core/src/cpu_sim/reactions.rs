@@ -26,15 +26,16 @@ fn set_particle_species(
 }
 
 impl CpuSimulation {
-    pub(super) fn apply_reactions(&mut self) -> bool {
-        if self.reactions_gpu.is_empty()
-            && self
+    /// Whether any rule can change the species of a particle.
+    pub(super) fn has_reactions(&self) -> bool {
+        !self.reactions_gpu.is_empty()
+            || self
                 .species_gpu
                 .iter()
-                .all(|species| species.convert_meta[0] < 0)
-        {
-            return false;
-        }
+                .any(|species| species.convert_meta[0] >= 0)
+    }
+
+    pub(super) fn apply_reactions(&mut self) -> bool {
         let n = self.particles.len();
         // Reactions run at the end of step `step_idx` (matching GPU `uniforms.modes.z`).
         let step = self.step.saturating_sub(1);

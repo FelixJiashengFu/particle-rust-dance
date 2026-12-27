@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 
+use hive_core::Minimization;
 use serde::Serialize;
 
 use crate::bonds::BondPairSummary;
+use crate::conserved::ConservedEnergy;
 use crate::materials::MaterialMorphology;
 use crate::mixing::{MixingFrame, PairMix};
 use crate::msd::MsdPoint;
@@ -29,6 +31,9 @@ pub(super) struct SummaryThermodynamics<'a> {
     pub species_counts: BTreeMap<String, usize>,
     pub species_count_deltas: BTreeMap<String, i64>,
     pub samples_recorded: usize,
+    /// Only for runs that book the energy exchanged with their surroundings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conserved_energy: Option<ConservedEnergy>,
 }
 
 #[derive(Serialize)]
@@ -258,4 +263,7 @@ pub(super) struct SummaryReport<'a> {
     pub mixing: Option<SummaryMixing<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub curves: Option<SummaryCurves<'a>>,
+    /// Only after `integrator: fire`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimization: Option<Minimization>,
 }

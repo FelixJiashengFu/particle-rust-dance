@@ -125,6 +125,9 @@ impl SimulationConfig {
     /// with `L_k >= min_grid_size` has `cell_size[k] >= min_grid_size` and no narrow last cell:
     /// with periodic wrap, the `-1..=1` neighbour search then never misses a pair. Scales
     /// `min_grid_size` up if needed so that `nx * ny * nz <= MAX_GRID_CELLS` (262,144).
+    ///
+    /// A stored neighbor list widens the cells by its skin. Particles that have moved by up to
+    /// half the skin since they were sorted are then still found in the adjacent cells.
     pub fn effective_grid(&self) -> ([f32; 3], [u32; 3]) {
         let is_3d = self.simulation.three_dimensions;
         let valid_inputs = self.simulation.min_grid_size.is_finite()
@@ -154,6 +157,9 @@ impl SimulationConfig {
             1.0
         };
         let mut g = self.simulation.min_grid_size.max(1e-3);
+        if self.simulation.uses_neighbor_list() {
+            g += self.simulation.neighbor_skin;
+        }
 
         let compute_cells = |cell_size: f32| -> [u32; 3] {
             let nx = (bx / cell_size).floor().max(1.0) as u32;
@@ -270,6 +276,13 @@ impl SimulationConfig {
         self.pairwise
             .iter()
             .any(|p| p.kind == ForceKind::TersoffConservative)
+    }
+
+    /// Whether metal pairs need the density around every atom before the forces.
+    pub fn has_sutton_chen(&self) -> bool {
+        self.pairwise
+            .iter()
+            .any(|p| p.kind == ForceKind::SuttonChen)
     }
 
     pub fn has_stillinger_weber(&self) -> bool {

@@ -162,7 +162,7 @@ fn analytics_only_sweep_bundle_loads_thermo_summary_and_multi_observable_diagnos
         pressure: 999.0,
         per_species_msqv: vec![],
         per_species_counts: vec![],
-        volume: None,
+        ..Default::default()
     });
     assert_eq!(cache.thermo_history.points().len(), initial_len);
 
@@ -440,7 +440,8 @@ fn startup_resolves_analytics_only_sweep_bundle_and_builds_state() {
     assert_eq!(state.sim.seed, 1);
 }
 
-/// A run can switch between constant pressure and a fixed box, which has no recorded volume.
+/// A run can switch between constant pressure and a fixed box, which has no recorded volume, and
+/// between thermostats, of which only one books its heat.
 #[test]
 fn volumes_survive_the_thermo_csv_round_trip() {
     let volumes = [Some(125.5), None, Some(130.25)];
@@ -458,6 +459,7 @@ fn volumes_survive_the_thermo_csv_round_trip() {
             per_species_msqv: vec![3.0],
             per_species_counts: vec![10],
             volume,
+            conserved_energy: volume.map(|v| 0.5 * v),
         });
     }
     let dir = tempfile::tempdir().unwrap();
@@ -466,4 +468,6 @@ fn volumes_survive_the_thermo_csv_round_trip() {
     let read = super::thermo_csv::parse_thermo_csv_bounded(&path, 8).unwrap();
     let back: Vec<Option<f64>> = read.points().iter().map(|p| p.volume).collect();
     assert_eq!(back, volumes);
+    let energies: Vec<Option<f64>> = read.points().iter().map(|p| p.conserved_energy).collect();
+    assert_eq!(energies, volumes.map(|v| v.map(|v| 0.5 * v)));
 }

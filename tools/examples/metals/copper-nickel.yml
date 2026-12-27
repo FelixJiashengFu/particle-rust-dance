@@ -1,0 +1,43 @@
+# A random alloy of copper and nickel at 300 K. Units as in copper.yml: Angstrom, eV, ps.
+#
+# `Cu-Ni: {}` asks for the values of an unlike pair after H. Rafii-Tabar and A. P. Sutton,
+# Philos. Mag. Lett. 63, 217 (1991), doi:10.1080/09500839108205994: the arithmetic mean of n and of
+# m, the geometric mean of a and of epsilon. The window is the mean of both. Any value written in
+# the braces replaces its mean. The embedding energy of an atom keeps c and epsilon of its own
+# element.
+name: Copper-nickel alloy, 50 percent
+simulation:
+  count: 500
+  threeDimensions: true
+  size: { width: 17.83, height: 17.83, depth: 17.83 }
+  boundary: periodic
+  minGridSize: 8.67
+  dT: 0.002
+  integrator: langevin
+  langevinGamma: 2
+  initTemperature: 0.051704
+  targetVelocity: !param;min=0.026;max=0.4 0.077556
+  maxVelocity: 200
+  maxForce: 100000
+  barostat: cellRescale
+  targetPressure: 6.2415e-7
+  barostatTau: 0.5
+  compressibility: 0.95
+  barostatEvery: 10
+  passesPerFrame: 10
+  # Sites without a species get the elements at random, in the ratio of their distributions.
+  initialCell:
+    repeat: [5, 5, 5]
+    sites:
+      - { at: [0, 0, 0] }
+      - { at: [0.5, 0.5, 0] }
+      - { at: [0.5, 0, 0.5] }
+      - { at: [0, 0.5, 0.5] }
+particles:
+  Cu: { color: "c8804a", radius: 1.28, mass: 0.0065861, distribution: 1 }
+  Ni: { color: "9aa7b0", radius: 1.24, mass: 0.0060831, distribution: 1 }
+interactions:
+  suttonChen:
+    Cu-Cu: { epsilon: 0.012382, a: 3.61, n: 9, m: 6, c: 39.432, switchOn: 7.58, switchOff: 8.66 }
+    Ni-Ni: { epsilon: 0.015707, a: 3.52, n: 9, m: 6, c: 39.432, switchOn: 7.39, switchOff: 8.45 }
+    Cu-Ni: {}

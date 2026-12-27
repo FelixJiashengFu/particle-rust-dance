@@ -2,8 +2,9 @@ use bytemuck::{Pod, Zeroable};
 
 pub use crate::gpu_flags::{
     INDIV_ELECTRIC, INDIV_GRAVITY, INDIV_HARMONIC_TRAP, INDIV_MAGNETIC, INDIV_VORTEX,
-    PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_GAUSSIAN, PAIR_HARMONIC, PAIR_LENNARD_JONES, PAIR_MIE,
-    PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
+    PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_COULOMB, PAIR_GAUSSIAN, PAIR_HARMONIC,
+    PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_SUTTON_CHEN,
+    PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
 };
 
 /// 64-byte primary particle state shared between CPU and WGSL compute/render shaders.
@@ -18,7 +19,8 @@ pub struct ParticleGpu {
     /// only the kick. Use `reported_force` for the instantaneous total.
     pub force_pot: [f32; 4],
     /// `[type_id, orig_id, cluster_id (u32::MAX = unassigned), dU/dz as f32 bits]`.
-    /// The fourth lane is used only for conservative coordination forces.
+    /// The fourth lane is used only for conservative coordination forces. In a metal it holds the
+    /// slope of the embedding energy with respect to the density.
     pub meta: [u32; 4],
 }
 
@@ -71,7 +73,8 @@ pub struct SpeciesGpu {
     pub phys: [f32; 4],
     /// `[convert_to_type (-1 = none), indiv_flags, refresh_cached_radius, refresh_cached_mass]`
     pub convert_meta: [i32; 4],
-    /// `[convert_chance, 0.0, 0.0, 0.0]`
+    /// `[convert_chance, electrostatic_self_energy, 0.0, 0.0]`. The GPU engine fills the second
+    /// lane, because it depends on the Ewald splitting of the run.
     pub convert_params: [f32; 4],
     /// `[gx, gy, gz, vortex_inward_pull]`
     pub gravity_vec: [f32; 4],
@@ -85,7 +88,7 @@ pub struct SpeciesGpu {
     pub trap_params: [f32; 4],
 }
 
-/// 240-byte pairwise + Stillinger-Weber + bond visualization entry for `(type_a * N + type_b)`.
+/// 256-byte pairwise + Stillinger-Weber + bond visualization + Coulomb entry for `(type_a * N + type_b)`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
 pub struct PairInteractionGpu {
@@ -95,9 +98,11 @@ pub struct PairInteractionGpu {
     pub lj_wca: [f32; 4],
     /// `[morse_de, morse_a, morse_re, max_cutoff_sq (0 = unbounded)]`
     pub morse: [f32; 4],
-    /// `[tersoff_A, tersoff_B, tersoff_lambda1, tersoff_lambda2]`
+    /// `[tersoff_A, tersoff_B, tersoff_lambda1, tersoff_lambda2]`, or with `PAIR_SUTTON_CHEN`
+    /// `[epsilon, a, n, m]`. The two kinds never occur in one table.
     pub tersoff_a: [f32; 4],
-    /// `[tersoff_beta, tersoff_n, tersoff_cutoff_r, tersoff_cutoff_d]`
+    /// `[tersoff_beta, tersoff_n, tersoff_cutoff_r, tersoff_cutoff_d]`, or with `PAIR_SUTTON_CHEN`
+    /// `[c * epsilon of a like pair, 0, 0, 0]`.
     pub tersoff_b: [f32; 4],
     /// `[yukawa_strength, yukawa_kappa, yukawa_cutoff, harmonic_k]`
     pub yukawa_harm: [f32; 4],
@@ -119,6 +124,9 @@ pub struct PairInteractionGpu {
     pub bond_params: [f32; 4],
     /// `[r, g, b, a]`
     pub bond_color: [f32; 4],
+    /// `[k_e·q_i·q_j, damping α, cutoff, w]`. `w > 0` is the edge force of a damped shifted force,
+    /// `w <= 0` with `α = 0` a reaction field, `w = 0` with `α > 0` the near part of an Ewald sum.
+    pub coulomb: [f32; 4],
 }
 
 /// 16-byte Stillinger-Weber 3-body angular triplet entry indexed symmetrically by
@@ -149,7 +157,7 @@ pub fn sw_triplet_index(apex: usize, arm_a: usize, arm_b: usize, num_species: us
     apex * pair_stride + (hi * (hi + 1)) / 2 + lo
 }
 
-/// 160-byte simulation uniform struct (every member is a 16-byte `[u32; 4]` or `[f32; 4]`).
+/// 176-byte simulation uniform struct (every member is a 16-byte `[u32; 4]` or `[f32; 4]`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
 pub struct SimUniformsGpu {
@@ -157,7 +165,7 @@ pub struct SimUniformsGpu {
     pub grid_cells: [u32; 4],
     /// `[particle_count, species_count, is_3d (0/1), boundary_mode (0=Periodic,1=SoftWall,2=Reflect)]`
     pub counts: [u32; 4],
-    /// `[integrator_mode (0=Verlet,1=Langevin,2=Minimize), thermostat_mode (0=None,1=Berendsen,2=Langevin,3=NoseHoover), step_index, step_rng_key]`
+    /// `[integrator_mode (0=Verlet,1=Langevin,2=Minimize,3=Fire), thermostat_mode (0=None,1=Berendsen,2=Langevin,3=NoseHoover,4=VelocityRescale), step_index, step_rng_key]`
     pub modes: [u32; 4],
     /// `[brush_mode, sw_enabled, coordination (0/1/2) | 4 if compensated | 8 for magnetic rotation, reaction_count]`
     pub flags: [u32; 4],
@@ -173,6 +181,9 @@ pub struct SimUniformsGpu {
     pub brush_pos: [f32; 4],
     /// `[brush_dx, brush_dy, brush_dz, brush_strength]`
     pub brush_dir: [f32; 4],
+    /// `[loss, gain, cross, force_tolerance]`: the random part of the velocity rescaling in this
+    /// step ([`crate::dynamics::RescaleDraw`]) and the limit for `integrator: fire`
+    pub dynamics: [f32; 4],
 }
 
 /// 16-byte GPU reduction output: `[sum_v2, sum_ke, sum_pe, sum_virial]`.

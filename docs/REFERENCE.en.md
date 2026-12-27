@@ -276,6 +276,11 @@ V_{\text{Gauss}}(r) = A \exp\left(-\frac{(r - r_0)^2}{2\sigma^2}\right), \qquad 
 
 For finite-range Lennard–Jones, Morse, Yukawa, Gaussian, Mie, Buckingham or harmonic interactions, see [smooth radial cutoffs](THEORY.md#switching). `switchOn` and `switchOff` taper the energy and include the derivative in the force. The measured fluid properties can change with the chosen window.
 
+Two further interactions have [their own page](ENGINE-METHODS.md):
+
+- **Electrostatics** (top-level block `electrostatics`): Ewald sum, reaction field or damped shifted force between all charged species.
+- **Sutton–Chen metals** (`suttonChen`): many-body potential for fcc metals and alloys with `epsilon`, `a`, `n`, `m`, `c`, `switchOn` and `switchOff`.
+
 ### 3. True 3-Body Stillinger–Weber (`stillinger_weber`)
 
 Within cutoff $`r_{\text{cut}} = a\sigma`$, Stillinger–Weber sums a two-body term $`V_2(r)`$ and a three-body angular term $`V_3(\mathbf{u}, \mathbf{v})`$ around apex $`i`$ with neighbors $`j, k`$ ($`\mathbf{u} = \mathbf{x}_j - \mathbf{x}_i`$, $`\mathbf{v} = \mathbf{x}_k - \mathbf{x}_i`$, $`\cos\theta_{jik} = \hat{\mathbf{u}}\cdot\hat{\mathbf{v}}`$):
@@ -323,6 +328,7 @@ c_1 = e^{-\mathrm{clamp}(\gamma \Delta t,0,40)}, \qquad \mathbf{v} \leftarrow c_
 ```
 
 - **`Minimize`** moves along $\Delta t\mathbf F/m$, caps the displacement at $\min(v_{\max}\Delta t,\texttt{minGridSize}/4)$, and sets $\mathbf v=\mathbf 0$.
+- **`Fire`** searches for an energy minimum with FIRE 2.0 until the largest force falls to `forceTolerance`. [Details](ENGINE-METHODS.md#fire)
 - **Thermostats** (active under `VelocityVerlet`):
   - **Berendsen**:
 
@@ -341,6 +347,9 @@ Q = \max\left(d N \max(T_*, 0.05)\cdot 10,\, 1\right), \qquad \dot{\xi} = \frac{
 ```
 
   - **Langevin**: Applies the OU velocity update at the end of each Verlet step.
+  - **`velocityRescale`**: Stochastic rescaling by Bussi, Donadio and Parrinello with the relaxation time `thermostatTau`. It gives the kinetic energy its canonical distribution, also in mixtures of different masses. [Details](ENGINE-METHODS.md#velocity-rescale)
+- **`removeDrift: n`** removes the motion of the center of mass every $n$ steps under `VelocityVerlet` in a periodic box without external forces. A magnetic field on all species is allowed if they have the same ratio of charge to mass.
+- **`neighborSkin`** stores the pairs within the cutoff plus this length and reuses them until a particle has moved by half of it. Without reactions the trajectory is the same for any positive value. [Details](ENGINE-METHODS.md#neighbor-list)
 - **Constant pressure** (`barostat: cellRescale`): Every `barostatEvery` steps a stochastic cell rescaling proposal ([Bernetti and Bussi, 2020](https://doi.org/10.1063/5.0020514)) for $\sqrt V$ is accepted or refused with a Metropolis–Hastings test, so the volume distribution is that of the isothermal–isobaric ensemble for any move size. Needs periodic boundaries, an active thermostat and finite cutoffs. [Derivation](THEORY.md#constant-pressure--恒压) · [Guide](FLUIDS.md)
 
 Pair reactions with an energy barrier compare it with the energy of relative motion. Writing $\mu=(1/m_i+1/m_j)^{-1}$ gives $K_{\rm rel}=\mu\lVert\mathbf v_i-\mathbf v_j\rVert^2/2$. A regression test places a pair of masses 2 and 8 in range with relative speed 2. The pair reacts at barrier 2 and remains unchanged at barrier 4, consistent with $K_{\rm rel}=3.2$. [CPU regression test](../crates/hive-core/tests/physics_and_yaml/reactions_and_thermostat.rs)
@@ -592,8 +601,10 @@ simulation:
   targetVelocityStrength: 3.0
   threeDimensions: false
   boundary: periodic         # periodic | softWall | reflect
-  integrator: velocityVerlet # velocityVerlet | langevin | minimize
-  thermostat: berendsen      # none | berendsen | langevin | noseHoover
+  integrator: velocityVerlet # velocityVerlet | langevin | minimize | fire
+  thermostat: berendsen      # none | berendsen | langevin | noseHoover | velocityRescale
+  # thermostatTau: 0.5       # with velocityRescale
+  # neighborSkin: 0.4        # reuses neighbor lists, needs finite cutoffs
   barostat: none             # none | cellRescale (constant pressure, see FLUIDS.md)
   # targetPressure: 0.5      # with cellRescale, also barostatTau, compressibility, barostatEvery
   size: { width: 80, height: 80, depth: 80 }

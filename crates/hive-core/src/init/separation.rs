@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use anyhow::{bail, ensure, Result};
 use rand_chacha::ChaCha8Rng;
 
-use crate::gpu_flags::{PAIR_LENNARD_JONES, PAIR_MIE, PAIR_WCA};
+use crate::gpu_flags::{PAIR_LENNARD_JONES, PAIR_MIE, PAIR_SUTTON_CHEN, PAIR_WCA};
 use crate::{BoundaryMode, SimulationConfig};
 
 const MAX_ATTEMPTS: usize = 2048;
@@ -37,6 +37,11 @@ impl Placement {
                 (PAIR_LENNARD_JONES, p.lj_wca[0]),
                 (PAIR_WCA, p.lj_wca[2]),
                 (PAIR_MIE, p.mie_gauss[0]),
+                // The nearest neighbors in an fcc crystal with lattice constant `a`.
+                (
+                    PAIR_SUTTON_CHEN,
+                    p.tersoff_a[1] * std::f32::consts::FRAC_1_SQRT_2,
+                ),
             ] {
                 if p.meta[0] & flag != 0 {
                     sigma = sigma.max(diameter);

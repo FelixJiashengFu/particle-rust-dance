@@ -6,6 +6,15 @@ use crate::gpu_types::PAIR_LENNARD_JONES;
 use crate::potentials::{shifted_force_lj_with_cut, R_SAFE_MIN, SIGMA_RATIO_MAX};
 use glam::{Mat4, Vec4};
 
+// Compile-time vectors. LLVM turns `Vec4::splat(literal)` inside the kernels into a call that fills
+// memory, which took a fifth of the time of a step on Apple silicon.
+const HALF: Vec4 = Vec4::splat(0.5);
+const ONE_AND_A_HALF: Vec4 = Vec4::splat(1.5);
+const SMALLEST_R: Vec4 = Vec4::splat(R_SAFE_MIN);
+const LARGEST_RATIO: Vec4 = Vec4::splat(SIGMA_RATIO_MAX);
+/// Pairs closer than the square root of this count as one point without a direction.
+pub(super) const COINCIDENT_SQ: Vec4 = Vec4::splat(1e-10);
+
 #[inline]
 pub(super) fn eligible(bufs: ForceBuffers<'_>) -> bool {
     bufs.pair_table.len() == 1
@@ -14,8 +23,8 @@ pub(super) fn eligible(bufs: ForceBuffers<'_>) -> bool {
         && bufs.pair_table[0].harm_gauss[2] > 0.0
 }
 
-#[inline]
-fn delta(x: f32, other: Vec4, params: ForceEvalParams, axis: usize) -> Vec4 {
+#[inline(always)]
+pub(super) fn delta(x: f32, other: Vec4, params: ForceEvalParams, axis: usize) -> Vec4 {
     let raw = Vec4::splat(x) - other;
     if !params.is_pbc {
         return raw;
@@ -23,8 +32,10 @@ fn delta(x: f32, other: Vec4, params: ForceEvalParams, axis: usize) -> Vec4 {
     let q = raw * params.inv_box[axis];
     let edge = Vec4::splat(params.box_arr[axis]);
     // Normal coordinates are in [0,L]. Imported coordinates may be many boxes away.
-    let shift = if q.abs().cmplt(Vec4::splat(1.5)).all() {
-        Vec4::select(q.abs().cmplt(Vec4::splat(0.5)), Vec4::ZERO, edge).copysign(q)
+    let shift = if q.abs().cmplt(ONE_AND_A_HALF).all() {
+        // The sign of `q`, also for a negative zero. `copysign` would fill memory as well.
+        let size = Vec4::select(q.abs().cmplt(HALF), Vec4::ZERO, edge);
+        Vec4::select(q.is_negative_mask(), -size, size)
     } else {
         q.round() * edge
     };
@@ -37,12 +48,16 @@ fn delta(x: f32, other: Vec4, params: ForceEvalParams, axis: usize) -> Vec4 {
 
 /// Same operations and guards as `shifted_force_lj_with_cut`. The caller
 /// masks out inactive lanes and applies the direction using the actual r.
-#[inline]
-fn shifted_four(r: Vec4, entry: &PairInteractionGpu, cache: &CachedPairInvariants) -> (Vec4, Vec4) {
+#[inline(always)]
+pub(super) fn shifted_four(
+    r: Vec4,
+    entry: &PairInteractionGpu,
+    cache: &CachedPairInvariants,
+) -> (Vec4, Vec4) {
     let [sigma, eps, _, _] = entry.lj_wca;
     let rc = entry.harm_gauss[2];
-    let inv = Vec4::ONE / r.max(Vec4::splat(R_SAFE_MIN));
-    let sr = (inv * sigma).min(Vec4::splat(SIGMA_RATIO_MAX));
+    let inv = Vec4::ONE / r.max(SMALLEST_R);
+    let sr = (inv * sigma).min(LARGEST_RATIO);
     let sr2 = sr * sr;
     let sr6 = sr2 * sr2 * sr2;
     let sr12 = sr6 * sr6;
@@ -88,8 +103,7 @@ pub(super) fn accumulate(
                     Vec4::ZERO
                 };
                 let r2 = dx * dx + dy * dy + dz * dz;
-                let active =
-                    r2.cmpge(Vec4::splat(1e-10)) & r2.cmple(Vec4::splat(cache.max_r_cut_sq));
+                let active = r2.cmpge(COINCIDENT_SQ) & r2.cmple(Vec4::splat(cache.max_r_cut_sq));
                 if !active.any() {
                     continue;
                 }
@@ -97,14 +111,13 @@ pub(super) fn accumulate(
                 let (energy, force) = shifted_four(r, entry, cache);
                 let force = force.clamp(-cap, cap);
                 let norm = Vec4::ONE / r;
-                let forces = Mat4::from_cols(
-                    dx * norm * force,
-                    dy * norm * force,
-                    dz * norm * force,
-                    energy,
-                )
-                .transpose();
                 let mask = (active & r.cmplt(Vec4::splat(rc))).bitmask();
+                // Read the lanes one by one. After a transposition the compiler reloads them
+                // across vectors that it has just stored, and the processor has to wait.
+                let fx = (dx * norm * force).to_array();
+                let fy = (dy * norm * force).to_array();
+                let fz = (dz * norm * force).to_array();
+                let (energy, force, r) = (energy.to_array(), force.to_array(), r.to_array());
                 for (lane, q) in group.iter().enumerate() {
                     if mask & (1 << lane) != 0
                         && q.meta[0] == 0
@@ -112,7 +125,7 @@ pub(super) fn accumulate(
                     {
                         acc.add::<true>(
                             range.start + 4 * k + lane,
-                            forces.col(lane).truncate(),
+                            Vec3::new(fx[lane], fy[lane], fz[lane]),
                             energy[lane],
                             r[lane] * force[lane],
                         );

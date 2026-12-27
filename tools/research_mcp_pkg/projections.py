@@ -9,12 +9,13 @@ from research_mcp_projections import (
     project_analytics_params as _project_analytics_params,
 )
 from research_mcp_projections import (
-    project_materials_options as _project_materials_options,
-)
-from research_mcp_projections import (
+    project_conserved_energy,
     project_non_thermo_stats,
     project_seed_observables,
     project_trajectory_analyses,
+)
+from research_mcp_projections import (
+    project_materials_options as _project_materials_options,
 )
 from research_mcp_projections import (
     project_series_stats as _project_series_stats,
@@ -233,6 +234,8 @@ def _project_seed_summary(raw: Any, seed: int) -> dict[str, Any]:
         thermodynamics = {k: thermo_raw[k] for k in thermo_keys}
         _require(all(_numeric(v) for v in thermodynamics.values()))
         _require(type(thermodynamics["samples_recorded"]) is int and thermodynamics["samples_recorded"] >= 0)
+        if thermo_raw.get("conserved_energy") is not None:
+            thermodynamics["conserved_energy"] = project_conserved_energy(thermo_raw["conserved_energy"])
 
     box = raw["box_size"]
     _require(isinstance(box, list) and len(box) in (2, 3) and all(_numeric(v) for v in box))

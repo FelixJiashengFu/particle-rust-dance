@@ -49,6 +49,9 @@ pub(super) fn atom(model: &Model<'_>, id: usize, settings: &Settings) -> Result<
     let mut result = Vec::new();
     for (axis, mut sample) in samples.into_iter().enumerate().take(model.axes) {
         sample.add(h, |d| model.external(id, DVec3::AXES[axis] * d));
+        if let Some(coulomb) = &model.coulomb {
+            sample.add(h, |d| coulomb.moved(id, DVec3::AXES[axis] * d));
+        }
         let (reference, uncertainty) = sample.derivative(h);
         let value = f64::from(model.frame.forces[id][axis]);
         result.push(settings.compare(AXES[axis], value, reference, uncertainty)?);
@@ -68,9 +71,12 @@ const COMPONENTS: [(usize, usize, &str); 6] = [
     (1, 2, "yz"),
 ];
 
+/// `virial_settings` applies to energy and virial. The pressure allows the same error divided by
+/// the volume.
 pub(super) fn bulk(
     model: &Model<'_>,
     settings: &Settings,
+    virial_settings: &Settings,
     stats: &GpuStatsOut,
     tensor: PressureTensor,
 ) -> Result<Bulk> {
@@ -91,7 +97,16 @@ pub(super) fn bulk(
             }
         }
     }
+    if let Some(coulomb) = &model.coulomb {
+        for (sample, (a, b, _)) in samples.iter_mut().zip(COMPONENTS) {
+            if b < model.axes {
+                sample.add(STRAIN, |strain| coulomb.strained(a, b, strain));
+            }
+        }
+    }
     let energy = samples[0].0[2] + external;
+    let extra = virial_settings.absolute - settings.absolute;
+    let pressure_settings = settings.allowing(extra / model.volume);
     let mut pressure = Vec::new();
     let (mut virial, mut error) = (0.0, 0.0);
     for (k, (a, b, label)) in COMPONENTS.into_iter().enumerate() {
@@ -103,7 +118,7 @@ pub(super) fn bulk(
             virial += w;
             error += uncertainty;
         }
-        pressure.push(settings.compare(
+        pressure.push(pressure_settings.compare(
             label,
             tensor.0[k],
             (w + kinetic[k]) / model.volume,
@@ -112,8 +127,8 @@ pub(super) fn bulk(
     }
     Ok(Bulk {
         strain: STRAIN,
-        energy: settings.compare("potential", f64::from(stats.sum_pe), energy, 0.0)?,
-        virial: settings.compare("virial", f64::from(stats.sum_virial), virial, error)?,
+        energy: virial_settings.compare("potential", f64::from(stats.sum_pe), energy, 0.0)?,
+        virial: virial_settings.compare("virial", f64::from(stats.sum_virial), virial, error)?,
         pressure,
     })
 }

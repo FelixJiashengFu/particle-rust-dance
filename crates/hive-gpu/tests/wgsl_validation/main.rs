@@ -12,4 +12,5 @@ mod wgsl_preprocessor;
 mod abi_and_uniforms;
 mod common;
 mod descriptors_and_hygiene;
+mod gpu_layouts;
 mod shader_validation;

@@ -27,7 +27,6 @@ pub struct ValidationMessage {
 pub struct ValidationError {
     messages: Vec<ValidationMessage>,
 }
-
 impl std::error::Error for ValidationError {}
 
 impl ValidationError {
@@ -633,8 +632,8 @@ fn validate_grid_capacity(
     } else {
         1.0
     };
-    let min_grid = cfg.simulation.min_grid_size.max(1e-3);
     // Same `floor()` cell counts as `SimulationConfig::effective_grid`.
+    let min_grid = cfg.simulation.min_grid_size.max(1e-3) + cfg.simulation.neighbor_skin.max(0.0);
     let raw_nx = (bx / min_grid).floor().max(1.0) as u64;
     let raw_ny = (by / min_grid).floor().max(1.0) as u64;
     let raw_nz = if is_3d {
@@ -642,8 +641,7 @@ fn validate_grid_capacity(
     } else {
         1
     };
-    let raw_total = raw_nx.saturating_mul(raw_ny).saturating_mul(raw_nz);
-    if raw_total > MAX_GRID_CELLS as u64 {
+    if raw_nx.saturating_mul(raw_ny).saturating_mul(raw_nz) > MAX_GRID_CELLS as u64 {
         let eff = cfg.effective_grid_size();
         msgs.push(ValidationMessage {
             level: ValidationLevel::Info,
@@ -659,7 +657,6 @@ fn validate_grid_capacity(
 pub fn validate_config(cfg: &SimulationConfig) -> Vec<ValidationMessage> {
     let mut msgs = Vec::new();
     let names: HashSet<&str> = cfg.particles.iter().map(|s| s.name.as_str()).collect();
-
     validate_simulation_limits_and_dt(cfg, &mut msgs);
     let fin = validate_simulation_scalars(cfg, &mut msgs);
     validate_particles(cfg, &names, &mut msgs);
@@ -677,6 +674,7 @@ pub fn validate_config(cfg: &SimulationConfig) -> Vec<ValidationMessage> {
     validate_bonds_and_live_params(cfg, &mut msgs);
     validate_grid_capacity(cfg, fin, &mut msgs);
     super::barostat_validation::validate_barostat(cfg, &mut msgs);
+    super::validate_features(cfg, &mut msgs);
     msgs
 }
 

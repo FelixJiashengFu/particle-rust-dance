@@ -2,13 +2,17 @@ mod buffers;
 pub mod descriptors;
 mod images;
 pub(crate) use images::PairPrecision;
+pub(crate) mod list_buffers;
+pub(crate) mod list_plan;
 pub mod stages;
 mod sw_buffers;
 
 use bytemuck::{Pod, Zeroable};
 use hive_core::{SimUniformsGpu, MAX_GRID_CELLS};
 
-pub(crate) use buffers::{create_rw_storage, PreparedBufferTransition, SwTransition};
+pub(crate) use buffers::{
+    allocate_or_err, create_rw_storage, PreparedBufferTransition, SwTransition,
+};
 pub use buffers::{GpuBufferAllocDesc, GpuBuffers};
 /// Upper bound on dense `orig_id`-indexed overlay GPU buffers (`cluster_upload`, `order_params`).
 /// Matches `hive_analytics::spatial::MAX_DENSE_ORIG_ID_LEN`.
@@ -22,11 +26,20 @@ pub use descriptors::{
     LINES_RENDER_STAGE, LINE_VERTEX_ATTRIBUTES, LINE_VERTEX_BUFFER_LAYOUTS,
     MAX_STORAGE_BUFFERS_PER_BIND_GROUP, PREFIX_SUM_STAGE, SPHERE_RENDER_STAGE, TRAILS_RENDER_STAGE,
 };
+pub use stages::fire::FIRE_STAGE;
 pub use stages::forces::{FORCES_STAGE, LOCAL_COUNT_STAGE, SW_BUILD_STAGE, SW_EVAL_STAGE};
 pub use stages::integration::VERLET_STAGE;
+pub use stages::kspace::{
+    KSPACE_FORCES_STAGE, KSPACE_SEEDS_STAGE, KSPACE_STAGE, KSPACE_STRESS_STAGE,
+};
+pub use stages::listed::{
+    LIST_DENSITY_STAGE, LIST_DRIFT_STAGE, LIST_FIRE_STAGE, LIST_FORCES_STAGE, LIST_ROWS_STAGE,
+    LIST_SETTLE_STAGE, LIST_SORT_STAGE, LIST_TOTALS_STAGE,
+};
 pub use stages::progress::PROGRESS_STAGE;
 pub use stages::reactions::REACTIONS_STAGE;
 pub use stages::reduction::REDUCE_STAGE;
+pub use stages::rescale::RESCALE_STAGE;
 pub use stages::spatial_hash::SPATIAL_HASH_STAGE;
 pub use stages::stress::{STRESS_PAIR_STAGE, STRESS_REDUCE_STAGE, STRESS_THREE_BODY_STAGE};
 pub use stages::visualization::{BONDS_STAGE, COLOR_STAGE, PICK_STAGE};
@@ -42,7 +55,7 @@ pub const COMMON_PHYSICS_WGSL: &str = include_str!("../shaders/common_physics.wg
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
-pub struct PadSimUniform(pub SimUniformsGpu, pub [u32; 24]);
+pub struct PadSimUniform(pub SimUniformsGpu, pub [u32; 20]);
 
 pub struct ComputePipelines {
     pub(crate) pair_precision: PairPrecision,
@@ -55,6 +68,8 @@ pub struct ComputePipelines {
     pub(crate) extended_drift: wgpu::ComputePipeline,
     pub apply_clusters: wgpu::ComputePipeline,
     pub local_count: wgpu::ComputePipeline,
+    /// Present while the model has metals.
+    pub(crate) metal_density: Option<wgpu::ComputePipeline>,
     pub sw_build_neighbors: wgpu::ComputePipeline,
     pub sw_eval_three_body: wgpu::ComputePipeline,
     pub compute_forces_only: wgpu::ComputePipeline,
@@ -116,6 +131,7 @@ impl ComputePipelines {
             extended_drift: integration.extended_drift,
             apply_clusters: integration.apply_clusters,
             local_count: forces.local_count,
+            metal_density: None,
             sw_build_neighbors: forces.sw_build_neighbors,
             sw_eval_three_body: forces.sw_eval_three_body,
             compute_forces_only: forces.compute_forces_only,
@@ -160,7 +176,101 @@ mod tests {
 
     #[test]
     fn pad_sim_uniform_preserves_256_byte_alignment() {
-        assert_eq!(std::mem::size_of::<SimUniformsGpu>(), 160);
+        assert_eq!(std::mem::size_of::<SimUniformsGpu>(), 176);
         assert_eq!(std::mem::size_of::<PadSimUniform>(), 256);
+    }
+
+    /// The compilers behind Metal, Vulkan and Direct3D accept different programs, and a pipeline
+    /// that is refused ends the application. Some drivers finish their work only when it is used,
+    /// so every pipeline also runs once with all switches on, on buffers full of zeros.
+    #[test]
+    fn every_compute_pipeline_works_on_this_platform() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = crate::engine::request_headless_adapter(&instance) else {
+            return;
+        };
+        let request = adapter.request_device(&wgpu::DeviceDescriptor::default());
+        let (device, queue) = pollster::block_on(request).expect("device");
+        // Everything that a constant can switch on
+        let switches = [
+            ("PAIR_PRECISION", 31.0),
+            ("ONE_SPECIES", 1.0),
+            ("FINE_SCALARS", 1.0),
+            ("EXTENDED_DRIFT", 1.0),
+        ];
+        let mut refused = Vec::new();
+        for stage in ALL_COMPUTE_STAGE_DESCRIPTORS {
+            let source = crate::shaders::ALL
+                .iter()
+                .find(|(name, _)| *name == stage.shader_name)
+                .map(|(_, source)| *source)
+                .expect("shader");
+            let (module, group_layout, layout) = stage.create_shader_and_layout(&device, source);
+            let buffers: Vec<_> = stage
+                .bindings
+                .iter()
+                .map(|slot| {
+                    device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some(slot.name),
+                        size: 1 << 16,
+                        usage: match slot.kind {
+                            BindingKind::Uniform { .. } => wgpu::BufferUsages::UNIFORM,
+                            BindingKind::Storage { .. } => wgpu::BufferUsages::STORAGE,
+                        },
+                        mapped_at_creation: false,
+                    })
+                })
+                .collect();
+            let resources: Vec<_> = buffers.iter().map(|b| b.as_entire_binding()).collect();
+            let offsets: Vec<u32> = stage
+                .bindings
+                .iter()
+                .filter(|slot| matches!(slot.kind, BindingKind::Uniform { dynamic: true, .. }))
+                .map(|_| 0)
+                .collect();
+            let on: Vec<_> = switches
+                .into_iter()
+                .filter(|(name, _)| source.contains(&format!("override {name}:")))
+                .collect();
+            for entry in stage.entry_points {
+                for constants in [&[][..], &on] {
+                    eprintln!("{} {entry} {constants:?}", stage.name);
+                    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                    let pipeline =
+                        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                            label: Some(entry),
+                            layout: Some(&layout),
+                            module: &module,
+                            entry_point: Some(entry),
+                            compilation_options: wgpu::PipelineCompilationOptions {
+                                constants,
+                                ..Default::default()
+                            },
+                            cache: None,
+                        });
+                    let group = stage.create_bind_group(&device, &group_layout, &resources);
+                    let mut encoder = device.create_command_encoder(&Default::default());
+                    {
+                        let mut pass = encoder.begin_compute_pass(&Default::default());
+                        pass.set_pipeline(&pipeline);
+                        pass.set_bind_group(0, &group, &offsets);
+                        pass.dispatch_workgroups(1, 1, 1);
+                    }
+                    let commands = encoder.finish();
+                    if let Some(error) = pollster::block_on(scope.pop()) {
+                        refused.push(format!("{} {entry} {constants:?}: {error}", stage.name));
+                    } else if constants.len() == on.len() {
+                        queue.submit(Some(commands));
+                        device
+                            .poll(wgpu::PollType::wait_indefinitely())
+                            .expect("finished");
+                    }
+                    if on.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+        assert!(refused.is_empty(), "{}", refused.join("\n\n"));
     }
 }

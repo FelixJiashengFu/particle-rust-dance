@@ -34,9 +34,10 @@ fn sample_finite_coord(rng: &mut ChaCha8Rng, low: f32, dim: f32) -> f32 {
     }
 }
 
-fn shuffled_types(config: &SimulationConfig, rng: &mut ChaCha8Rng) -> anyhow::Result<Vec<u32>> {
+/// Exact per-species particle counts summing to `count`, from the `distribution` weights.
+pub(crate) fn species_counts(config: &SimulationConfig) -> anyhow::Result<Vec<usize>> {
     let count = config.simulation.count as usize;
-    // Compute exact per-species particle counts summing to `count`.
+    anyhow::ensure!(!config.particles.is_empty(), "no species to distribute");
     let finite_weight = |w: f32| -> f64 {
         if w.is_finite() {
             w.max(0.0) as f64
@@ -74,6 +75,12 @@ fn shuffled_types(config: &SimulationConfig, rng: &mut ChaCha8Rng) -> anyhow::Re
             counts[idx] += 1;
         }
     }
+    Ok(counts)
+}
+
+fn shuffled_types(config: &SimulationConfig, rng: &mut ChaCha8Rng) -> anyhow::Result<Vec<u32>> {
+    let count = config.simulation.count as usize;
+    let counts = species_counts(config)?;
 
     // Build species ID sequence and shuffle so species are spatially well-mixed.
     let mut type_ids = Vec::new();

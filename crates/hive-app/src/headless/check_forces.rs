@@ -63,6 +63,12 @@ fn print_monitor(m: &TrajectoryMonitor) {
         "Frames near caps {} | peak particle counts {} force, {} speed",
         m.near_cap_frames, m.peak_near_force_cap, m.peak_near_velocity_cap
     );
+    if let (Some(change), Some(step)) = (
+        m.max_conserved_change_per_particle,
+        m.max_conserved_change_step,
+    ) {
+        println!("Conserved energy | peak |dH|/N {change:.6e} at step {step}");
+    }
     if let Some(step) = m.first_near_cap_step {
         println!("First observed near a cap at step {step}");
     }
@@ -84,9 +90,10 @@ fn advance(
     let mut monitor: Option<TrajectoryMonitor> = None;
     loop {
         let (snapshot, stats) = sim.snapshot_with_stats()?;
+        let exchanged = sim.exchanged_energy()?;
         match &mut monitor {
-            None => monitor = Some(TrajectoryMonitor::new(sim.config(), &snapshot)?),
-            Some(m) => m.observe(sim.config(), &snapshot)?,
+            None => monitor = Some(TrajectoryMonitor::new(sim.config(), &snapshot, exchanged)?),
+            Some(m) => m.observe(sim.config(), &snapshot, exchanged)?,
         }
         if left == 0 {
             return Ok((snapshot, stats, monitor));
@@ -158,13 +165,13 @@ pub fn cmd_check_forces(args: CheckForcesArgs) -> Result<()> {
         if let Some(step) = m.first_near_cap_step.filter(|_| args.reject_caps) {
             failures.push(format!("force or speed near a cap at step {step}"));
         }
+        let (change, step) = m.largest_energy_error();
         if let Some(limit) = args
             .max_energy_change_per_particle
-            .filter(|&limit| m.max_energy_change_per_particle > limit)
+            .filter(|&limit| change > limit)
         {
             failures.push(format!(
-                "energy change per particle exceeded {limit} at step {}",
-                m.max_energy_change_step
+                "energy change per particle exceeded {limit} at step {step}"
             ));
         }
     }

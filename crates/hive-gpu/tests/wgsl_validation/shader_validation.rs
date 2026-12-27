@@ -4,8 +4,9 @@ use crate::common::{parse_and_validate, shader_dir};
 use crate::wgsl_preprocessor;
 use hive_core::gpu_types::{
     INDIV_ELECTRIC, INDIV_GRAVITY, INDIV_HARMONIC_TRAP, INDIV_MAGNETIC, INDIV_VORTEX,
-    PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_GAUSSIAN, PAIR_HARMONIC, PAIR_LENNARD_JONES, PAIR_MIE,
-    PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
+    PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_COULOMB, PAIR_GAUSSIAN, PAIR_HARMONIC,
+    PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_SUTTON_CHEN,
+    PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
 };
 use hive_gpu::glass::MAX_GLASS_SHAPES;
 
@@ -27,8 +28,8 @@ fn every_wgsl_shader_parses_and_validates() {
 
     assert_eq!(
         disk_names.len(),
-        23,
-        "expected 23 shaders on disk (including trail_update.wgsl and trails.wgsl), found {}",
+        33,
+        "expected 33 shaders on disk (including trail_update.wgsl and trails.wgsl), found {}",
         disk_names.len()
     );
     assert_eq!(
@@ -143,6 +144,8 @@ fn generated_constants_match_rust_definitions() {
         ("PAIR_MORSE", PAIR_MORSE),
         ("PAIR_TERSOFF_SIMPLE", PAIR_TERSOFF_SIMPLE),
         ("PAIR_COORDINATION", PAIR_COORDINATION),
+        ("PAIR_COULOMB", PAIR_COULOMB),
+        ("PAIR_SUTTON_CHEN", PAIR_SUTTON_CHEN),
         ("PAIR_YUKAWA", PAIR_YUKAWA),
         ("PAIR_WCA", PAIR_WCA),
         ("PAIR_BUCKINGHAM", PAIR_BUCKINGHAM),

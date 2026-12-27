@@ -2,7 +2,8 @@ use std::path::Path;
 
 use anyhow::Result;
 use hive_analytics::{
-    compute_thermo, health_warnings, AnalyticsExportConfig, ClusterOptions, ThermoPoint,
+    compute_thermo, health_warnings, AnalyticsExportConfig, ClusterOptions, ConservedEnergy,
+    ThermoHistory, ThermoPoint,
 };
 use hive_core::{ensure_valid_config, ParticleSnapshot, SimulationConfig};
 
@@ -64,6 +65,34 @@ fn print_volume_moves(sim: &SimBackend, volume: Option<f64>) {
             moves.too_small
         );
     }
+}
+
+/// Reports what the thermostat did and how well the time step conserves energy, or how an energy
+/// minimization ended. Other runs have neither.
+fn print_dynamics(history: &ThermoHistory, cfg: &SimulationConfig, particles: usize) {
+    if let Some(energy) = ConservedEnergy::of(history, cfg, particles) {
+        println!(
+            "Conserved energy: largest change {:.3e} per particle at step {} | energy given to the particles {:.4}",
+            energy.largest_change_per_particle, energy.largest_change_step, energy.exchanged
+        );
+    }
+    let Some(end) = history.minimization else {
+        return;
+    };
+    let outcome = if end.converged {
+        "converged"
+    } else if end.stuck {
+        "stopped without a way downhill"
+    } else {
+        "not converged"
+    };
+    let limit = end
+        .force_tolerance
+        .map_or(String::new(), |limit| format!(" (tolerance {limit:e})"));
+    println!(
+        "FIRE minimization: {outcome} after {} force evaluations | largest force {:.4e}{limit}",
+        end.force_evaluations, end.max_force
+    );
 }
 
 fn render_final_frame(
@@ -220,6 +249,7 @@ pub fn cmd_run(args: RunArgs) -> Result<()> {
         .cloned()
         .unwrap_or_else(|| compute_thermo(&run.final_snap, &cfg, run.final_virial));
     print_volume_moves(&sim, latest.volume);
+    print_dynamics(&run.history, &cfg, sim.particle_count());
     print_completion(args.steps, run.wall_secs, &latest);
     print_warnings(health_warnings(
         &run.history,

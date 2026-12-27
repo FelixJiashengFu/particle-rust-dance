@@ -229,5 +229,6 @@ pub(super) fn build_summary_report<'a>(ctx: &SummaryReportInputs<'a>) -> Summary
             pairs: &m.pairs,
         }),
         curves: ctx.include_curves.then(|| summarize_curves(ctx)),
+        minimization: ctx.thermo_history.minimization,
     }
 }

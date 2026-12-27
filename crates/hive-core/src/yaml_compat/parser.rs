@@ -101,6 +101,14 @@ fn push_force_rule(
     if kind == ForceKind::LennardJones {
         mark_invalid_shifted_lj_params(val, &mut params);
     }
+    if kind == ForceKind::SuttonChen {
+        // An unreadable value must fail validation. A mixed one would replace it silently.
+        for key in val.as_mapping().into_iter().flat_map(Mapping::keys) {
+            if let Some(key) = key.as_str() {
+                params.entry(key.to_string()).or_insert(f32::NAN);
+            }
+        }
+    }
     // Handle `coulomb` alias -> Yukawa with default kappa=0.0
     if raw_name.eq_ignore_ascii_case("coulomb") {
         params.entry("kappa".to_string()).or_insert(0.0);
@@ -265,6 +273,13 @@ pub fn parse_yaml_config(yaml_str: &str) -> Result<SimulationConfig> {
         .or_else(|| root_map.get("bondRules"));
     let bond_rules: Vec<BondRule> = parse_optional_vec(bond_val, "bond_rules")?;
 
+    let electrostatics = match root_map.get("electrostatics") {
+        Some(v) => {
+            serde_yaml_ng::from_value(v.clone()).context("Invalid `electrostatics` section")?
+        }
+        None => None,
+    };
+
     let mut cfg = SimulationConfig {
         name,
         description,
@@ -276,6 +291,7 @@ pub fn parse_yaml_config(yaml_str: &str) -> Result<SimulationConfig> {
         annealing,
         reactions,
         bond_rules,
+        electrostatics,
         live_params: Vec::new(),
     };
 

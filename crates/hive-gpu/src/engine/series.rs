@@ -18,6 +18,9 @@ pub(super) trait Recorder {
     /// Whether the totals must be reduced before a sample.
     fn needs_stats(&self) -> bool;
 
+    /// Whether a sample uses the cells, which then have to belong to the current positions.
+    fn needs_grid(&self) -> bool;
+
     fn is_due(&self, completed_step: u64) -> bool {
         completed_step.is_multiple_of(self.every())
     }

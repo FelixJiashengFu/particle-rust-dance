@@ -1,12 +1,14 @@
 //! Numerical health of a run: particles held at a cap, values that are not finite, and a mean
 //! temperature that misses the thermostat target.
 
+use hive_core::dynamics::thermostatted_share;
+use hive_core::neighbor_range::{force_limits, list_force_cap};
 use hive_core::{IntegratorMode, ParticleSnapshot, SimulationConfig, ThermostatMode};
 use serde::{Deserialize, Serialize};
 
 use crate::thermo::{ThermoHistory, ThermoPoint};
 
-/// Share of `maxVelocity` or `maxForce` from which a particle counts as held at the cap.
+/// Share of `maxVelocity` or of the force limit from which a particle counts as held at the cap.
 const AT_CAP: f64 = 0.999;
 /// A run is unstable when, on average, one particle in this many sits at a cap.
 const UNSTABLE_ONE_IN: u64 = 100;
@@ -32,21 +34,21 @@ impl FrameHealth {
         let square = |v: &[f32; 3]| v.iter().map(|&c| f64::from(c).powi(2)).sum::<f64>();
         let cap = |limit: f32| (AT_CAP * f64::from(limit)).powi(2);
         let max_speed = cap(config.simulation.max_velocity);
-        let max_force = cap(config.simulation.max_force);
+        let max_forces = force_limits(config, snapshot);
         let mut frame = Self {
             step: snapshot.step,
             particles: snapshot.len() as u32,
             capped: 0,
             non_finite: 0,
         };
-        for i in 0..snapshot.len() {
+        for (i, max_force) in max_forces.into_iter().enumerate() {
             let position = snapshot.positions.get(i).map_or(0.0, square);
             let speed = snapshot.velocities.get(i).map_or(0.0, square);
             let force = snapshot.forces.get(i).map_or(0.0, square);
             let energy = snapshot.potential_energies.get(i).copied().unwrap_or(0.0);
             if !(position + speed + force + f64::from(energy)).is_finite() {
                 frame.non_finite += 1;
-            } else if speed >= max_speed || force >= max_force {
+            } else if speed >= max_speed || force >= cap(max_force) {
                 frame.capped += 1;
             }
         }
@@ -62,7 +64,7 @@ impl HealthLog {
     /// Checks a frame. Energy minimization is left out: it has no velocities and starts from
     /// overlaps on purpose.
     pub(crate) fn record(&mut self, snapshot: &ParticleSnapshot, config: &SimulationConfig) {
-        if config.simulation.integrator != IntegratorMode::Minimize {
+        if !config.simulation.integrator.is_minimizer() {
             self.0.push(FrameHealth::of(snapshot, config));
         }
     }
@@ -109,7 +111,7 @@ impl HealthLog {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Instability {
     pub checked: u64,
-    /// Particles held at `maxVelocity` or `maxForce`.
+    /// Particles held at `maxVelocity` or at the force limit.
     pub capped: u64,
     /// Particles with a position, velocity, force or energy that is not finite.
     pub non_finite: u64,
@@ -163,12 +165,18 @@ pub fn health_warnings(
         }
         if found.capped > 0 {
             signs.push(format!(
-                "on average {:.2} % of the particles are held at maxVelocity or maxForce",
+                "on average {:.2} % of the particles are held at maxVelocity or at the force limit",
                 share(found.capped)
             ));
         }
+        let advice = match list_force_cap(config) {
+            Some(cap) => format!(
+                "reduce dT or start from a relaxed state. With neighborSkin the force of one potential is capped at {cap:.3e}, whatever maxForce allows"
+            ),
+            None => "reduce dT, start from a relaxed state or raise the caps".to_string(),
+        };
         warnings.push(format!(
-            "the run is unstable: {} (first at step {}). Its results do not describe the model; reduce dT, start from a relaxed state or raise the caps",
+            "the run is unstable: {} (first at step {}). Its results do not describe the model; {advice}",
             signs.join(" and "),
             found.first_step
         ));
@@ -204,7 +212,7 @@ impl TemperatureCheck {
         discard: f64,
     ) -> Option<Self> {
         let particles = history.health().0.last()?.particles;
-        let thermostat = Thermostat::of(config).filter(|_| !annealing)?;
+        let thermostat = Thermostat::of(config, particles).filter(|_| !annealing)?;
         let samples: Vec<(f64, f64)> = history
             .points()
             .iter()
@@ -241,7 +249,7 @@ struct Thermostat {
 }
 
 impl Thermostat {
-    fn of(config: &SimulationConfig) -> Option<Self> {
+    fn of(config: &SimulationConfig, particles: u32) -> Option<Self> {
         let s = &config.simulation;
         let dimensions = if s.three_dimensions { 3.0 } else { 2.0 };
         let mean_square = f64::from(s.target_velocity);
@@ -271,8 +279,18 @@ impl Thermostat {
                 rate: f64::from(s.target_velocity_strength),
                 dimensions,
             },
+            // `dK/dt = (K₀ − K)/τ` plus noise, as for a Langevin bath of the friction `1/(2τ)`. The
+            // reported temperature divides by all `dN` degrees of freedom, but the thermostat
+            // knows that the centre of mass is at rest.
+            (IntegratorMode::VelocityVerlet, ThermostatMode::VelocityRescale) => {
+                let share = thermostatted_share(config, particles as usize);
+                Self {
+                    target: temperature * share,
+                    ..kinetic(0.5 / f64::from(s.thermostat_tau))
+                }
+            }
             (IntegratorMode::VelocityVerlet, ThermostatMode::None)
-            | (IntegratorMode::Minimize, _) => return None,
+            | (IntegratorMode::Minimize | IntegratorMode::Fire, _) => return None,
         };
         (found.target > 0.0 && found.rate > 0.0).then_some(found)
     }

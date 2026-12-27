@@ -1,6 +1,7 @@
 //! Independent double-precision energy differences for diagnosing a live
 //! engine snapshot. Coefficients are packed by the same YAML layer, but no
 //! engine force, neighbor-list or energy routines enter the reference.
+mod coulomb;
 mod differences;
 mod model;
 mod monitor;
@@ -13,6 +14,7 @@ use model::Model;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
+use crate::neighbor_range::force_limits;
 use crate::potentials::PairCutoff;
 use crate::{ForceKind, GpuStatsOut, ParticleSnapshot, PressureTensor, SimulationConfig};
 
@@ -112,6 +114,14 @@ impl Settings {
         Ok(())
     }
 
+    /// The same settings with a wider absolute tolerance.
+    fn allowing(&self, extra: f64) -> Self {
+        Self {
+            absolute: self.absolute + extra,
+            ..self.clone()
+        }
+    }
+
     fn selected(&self, model: &Model<'_>) -> Result<Vec<usize>> {
         let indices = &model.order;
         if self.ids.is_empty() {
@@ -176,18 +186,21 @@ impl Settings {
 
 /// The final norm can be just below the cap after rounding. Proximity alone
 /// cannot establish which intermediate pair or kick was clipped.
-fn near_limit(values: &[[f32; 3]], limit: f32) -> usize {
-    let threshold = f64::from(limit) * (1.0 - 1e-5);
-    values
-        .iter()
-        .filter(|v| v.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>() >= threshold * threshold)
-        .count()
+fn near_limit(values: &[[f32; 3]], limits: impl IntoIterator<Item = f32>) -> usize {
+    let near = |(v, limit): &(&[f32; 3], f32)| {
+        let threshold = f64::from(*limit) * (1.0 - 1e-5);
+        v.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>() >= threshold * threshold
+    };
+    values.iter().zip(limits).filter(near).count()
 }
 
 fn cap_counts(cfg: &SimulationConfig, frame: &ParticleSnapshot) -> (usize, usize) {
     (
-        near_limit(&frame.forces, cfg.simulation.max_force.max(1e-3)),
-        near_limit(&frame.velocities, cfg.simulation.max_velocity.max(1e-3)),
+        near_limit(&frame.forces, force_limits(cfg, frame)),
+        near_limit(
+            &frame.velocities,
+            std::iter::repeat(cfg.simulation.max_velocity.max(1e-3)),
+        ),
     )
 }
 
@@ -223,7 +236,18 @@ pub fn check(
     let (near_force_cap, near_velocity_cap) = cap_counts(cfg, frame);
     if near_force_cap > 0 || near_velocity_cap > 0 {
         notes.push(format!(
-            "{near_force_cap} particles at or near maxForce and {near_velocity_cap} at or near maxVelocity. Check the initial spacing and time step. The reference does not clip forces."
+            "{near_force_cap} particles at or near the force limit and {near_velocity_cap} at or near maxVelocity. Check the initial spacing and time step. The reference does not clip forces."
+        ));
+    }
+    let coulomb = model.coulomb.as_ref();
+    let (force_error, virial_error) = coulomb.map_or((0.0, 0.0), |c| c.admitted_errors(cfg));
+    let force_settings = settings.allowing(4.0 * force_error);
+    let bulk_settings = settings.allowing(10.0 * virial_error);
+    if force_error > 0.0 {
+        notes.push(format!(
+            "electrostatics.tolerance admits an RMS force error of {force_error:.1e}. The comparison allows {:.1e} for forces and {:.1e} for the virial in addition to its own tolerance. Decrease electrostatics.tolerance for a sharper check.",
+            4.0 * force_error,
+            10.0 * virial_error
         ));
     }
     let mut atoms = Vec::new();
@@ -231,11 +255,11 @@ pub fn check(
         atoms.push(Atom {
             id: frame.orig_ids[i],
             species: cfg.particles[frame.types[i] as usize].name.clone(),
-            force: differences::atom(&model, i, &settings)?,
+            force: differences::atom(&model, i, &force_settings)?,
         });
     }
     let bulk = pressure
-        .map(|tensor| differences::bulk(&model, &settings, stats, tensor))
+        .map(|tensor| differences::bulk(&model, &settings, &bulk_settings, stats, tensor))
         .transpose()?;
     if bulk.is_none() {
         notes.push(

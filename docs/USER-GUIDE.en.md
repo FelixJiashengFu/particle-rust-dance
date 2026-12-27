@@ -1,4 +1,4 @@
-# Particle/Dance v0.19.0 user guide
+# Particle/Dance v0.20.0 user guide
 
 [Research workflows, cross-checks and agent tools](RESEARCH.md)
 
@@ -1142,12 +1142,15 @@ Start with a copy of a shipped preset. Validate it after editing these YAML sect
 
 - `simulation` sets `count`, `dT`, `size`, `threeDimensions`, `passesPerFrame`, boundaries, integration, thermostat targets and force or velocity caps. `initialCell` can specify a periodic lattice.
 - `particles` defines each species, including color, radius, mass, charge, distribution and optional spontaneous `convertTo`.
-- `interactions` defines pair potentials and external forces. Pair families include Lennard-Jones, force-shifted Lennard-Jones, Morse, simplified Tersoff, Yukawa/Coulomb, WCA, Buckingham, Harmonic, Mie and Gaussian. Stillinger–Weber adds three-body angles. External terms include gravity, electric and magnetic fields, vortices and harmonic traps.
+- `interactions` defines pair potentials and external forces. Pair families include Lennard-Jones, force-shifted Lennard-Jones, Morse, simplified Tersoff, Yukawa/Coulomb, WCA, Buckingham, Harmonic, Mie and Gaussian. Stillinger–Weber adds three-body angles, and `suttonChen` describes fcc metals. External terms include gravity, electric and magnetic fields, vortices and harmonic traps.
+- `electrostatics` adds the long-range interaction between charged species with an Ewald sum, or a truncated form of it.
 - `annealing` defines named stages with `duration_steps`, `start_target_v2`, `end_target_v2` and `strength`.
 - `reactions` specifies reactants, products, cutoff, probability and energy barrier.
 - `bond_rules` sets the visible pair names, cutoff, cylinder style, color and radius.
 
-Boundary choices are `periodic`, `softWall`, `reflect`. Integrators are `velocityVerlet`, `langevin`, `minimize`. Thermostats are `none`, `berendsen`, `langevin`, `noseHoover`. Barostats are `none` and `cellRescale`, with `targetPressure`, `barostatTau`, `compressibility` and `barostatEvery`. Minimize is energy relaxation rather than thermal real-time dynamics. Do not interpret minimized steps as a physical diffusion trajectory.
+Boundary choices are `periodic`, `softWall`, `reflect`. Integrators are `velocityVerlet`, `langevin`, `minimize`, `fire`. Thermostats are `none`, `berendsen`, `langevin`, `noseHoover`, `velocityRescale`. Barostats are `none` and `cellRescale`, with `targetPressure`, `barostatTau`, `compressibility` and `barostatEvery`. Minimize and `fire` are energy relaxation rather than thermal real-time dynamics. Do not interpret minimized steps as a physical diffusion trajectory.
+
+For liquids and solids with finite cutoffs, set `simulation.neighborSkin` to a tenth to a fifth of the cutoff. The engine then reuses its neighbor lists, which speeds up large systems. [Neighbor lists, electrostatics, thermostat, FIRE and metals](ENGINE-METHODS.md)
 
 Use canonical dotted parameter paths for numeric overrides.
 

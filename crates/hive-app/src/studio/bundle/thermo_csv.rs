@@ -26,6 +26,8 @@ struct ColumnLayout {
     species_counts: Vec<usize>,
     /// Present for runs at constant pressure.
     volume: Option<usize>,
+    /// Present for runs that book the energy exchanged with their surroundings.
+    conserved_energy: Option<usize>,
 }
 
 fn parse_header(line: &str) -> Result<ColumnLayout> {
@@ -65,6 +67,7 @@ fn parse_header(line: &str) -> Result<ColumnLayout> {
         species_msqv,
         species_counts,
         volume: cols.iter().position(|&c| c == "volume"),
+        conserved_energy: cols.iter().position(|&c| c == "conserved_energy"),
     })
 }
 
@@ -179,6 +182,13 @@ pub(crate) fn parse_thermo_csv_str(text: &str, min_capacity: usize) -> Result<Th
                 per_species_counts.push(count);
             }
         }
+        // A column can be empty for the part of a run in which the quantity did not exist.
+        let optional = |column: Option<usize>, name| {
+            column
+                .filter(|&idx| fields.get(idx).is_some_and(|v| !v.trim().is_empty()))
+                .map(|idx| parse_f64_field(&fields, idx, name, line_no))
+                .transpose()
+        };
         points.push(ThermoPoint {
             step,
             time,
@@ -190,11 +200,8 @@ pub(crate) fn parse_thermo_csv_str(text: &str, min_capacity: usize) -> Result<Th
             pressure,
             per_species_msqv,
             per_species_counts,
-            volume: layout
-                .volume
-                .filter(|&idx| fields.get(idx).is_some_and(|v| !v.trim().is_empty()))
-                .map(|idx| parse_f64_field(&fields, idx, "volume", line_no))
-                .transpose()?,
+            volume: optional(layout.volume, "volume")?,
+            conserved_energy: optional(layout.conserved_energy, "conserved_energy")?,
         });
     }
     ensure!(!points.is_empty(), "thermo CSV contains no data rows");

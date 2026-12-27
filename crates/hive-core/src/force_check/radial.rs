@@ -36,8 +36,9 @@ pub(super) fn support(p: &PairInteractionGpu) -> f64 {
     let switched = p.meta[3];
     let unswitched = p.meta[0] & !switched;
     let bounded = PAIR_WCA | PAIR_LENNARD_JONES | PAIR_HARMONIC | PAIR_YUKAWA;
-    // The site's range already includes the radial SW and bond-order terms.
-    let site = PAIR_TERSOFF_SIMPLE | PAIR_COORDINATION | PAIR_STILLINGER_WEBER;
+    // The site's range already includes the radial SW and bond-order terms. The caller adds that
+    // of the charges, whose reference has a range of its own.
+    let site = PAIR_TERSOFF_SIMPLE | PAIR_COORDINATION | PAIR_STILLINGER_WEBER | PAIR_COULOMB;
     if unswitched & !(bounded | site) != 0 {
         return f64::INFINITY;
     }
@@ -132,6 +133,11 @@ pub(super) fn energy(p: &PairInteractionGpu, r: f64) -> f64 {
         let [a, width, center, _] = p.gaussian.map(f64::from);
         a * (-0.5 * (r - center).powi(2) / width.powi(2).max(1e-8)).exp()
     });
+    // The repulsion of a metal. The caller adds the embedding energy, which is no sum over pairs.
+    term(PAIR_SUTTON_CHEN, |p, r| {
+        let [eps, a, n, _] = p.tersoff_a.map(f64::from);
+        eps * (a / r).powf(n)
+    });
     term(PAIR_STILLINGER_WEBER, |p, r| {
         let [eps, sigma, a, big_a] = p.sw_two.map(f64::from);
         let [big_b, power, q, _] = p.sw_three.map(f64::from);
@@ -142,6 +148,12 @@ pub(super) fn energy(p: &PairInteractionGpu, r: f64) -> f64 {
         eps * big_a * (big_b * t.powf(power) - t.powf(q)) * (sigma / (r - a * sigma)).exp()
     });
     sum
+}
+
+/// What a neighbor at distance `r` adds to the density of a metal atom.
+pub(super) fn metal_density(p: &PairInteractionGpu, r: f64) -> f64 {
+    let [_, a, _, m] = p.tersoff_a.map(f64::from);
+    switched(r, p) * (a / r).powf(m)
 }
 
 pub(super) fn cutoff(r: f64, center: f64, width: f64) -> f64 {

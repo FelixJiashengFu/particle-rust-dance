@@ -131,6 +131,13 @@ interactions:
     A-A: { De: 3.0, a: 1.0, re: 3.5 }
 "#;
     assert_steady_state_zero_allocs(&pool, "morse_2d_serial_256", morse_serial);
+    let rescaled = morse_parallel.replace(
+        "thermostat: none",
+        "thermostat: velocityRescale\n  targetVelocity: 1\n  removeDrift: 2",
+    );
+    assert_steady_state_zero_allocs(&pool, "velocity_rescaling", &rescaled);
+    let search = morse_parallel.replace("velocityVerlet", "fire");
+    assert_steady_state_zero_allocs(&pool, "fire", &search);
 
     // 3. Tersoff (requires_local_count() == true, in-place aux local counts)
     let tersoff_parallel = r#"
@@ -195,6 +202,11 @@ interactions:
       cosTheta0: -0.33333334
 "#;
     assert_steady_state_zero_allocs(&pool, "stillinger_weber_3d_128", sw_3d);
+
+    // The first volume move of a run allocates the copy that a refused move returns to.
+    let metal = include_str!("../../../tools/examples/metals/copper-nickel.yml")
+        .replace("barostat: cellRescale", "barostat: none");
+    assert_steady_state_zero_allocs(&pool, "copper_nickel", &metal);
 
     let reacting = include_str!("../../../presets/09_catalytic_reaction.yml")
         .replace("conversionRate: 10", "conversionRate: 1");

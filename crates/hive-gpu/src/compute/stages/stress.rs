@@ -181,6 +181,15 @@ impl StressPasses {
         Self { passes, series }
     }
 
+    pub(crate) fn series(&self) -> &wgpu::Buffer {
+        &self.series
+    }
+
+    /// Appends a pass that completes the tensors in the series.
+    pub(crate) fn push(&mut self, (pipeline, group): (wgpu::ComputePipeline, wgpu::BindGroup)) {
+        self.passes.push((pipeline, group, false));
+    }
+
     /// Adds one sample for the step whose uniforms are at `dyn_offset`.
     pub(crate) fn encode(
         &self,

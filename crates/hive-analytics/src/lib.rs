@@ -5,6 +5,7 @@ pub mod bonds;
 pub mod caveats;
 pub mod clustering;
 pub mod comparison;
+pub mod conserved;
 pub mod contacts;
 mod deformation;
 pub mod dynamics;
@@ -53,6 +54,7 @@ pub use comparison::{
     classify_observable_tier, compare_ensembles, extract_blocked_thermo_sems,
     extract_numeric_observables, ComparisonStats, ObservableComparison, ObservableTier, SemSource,
 };
+pub use conserved::ConservedEnergy;
 pub use export::{
     estimate_extended_xyz_frame_bytes, format_csv_field, read_extended_xyz,
     read_extended_xyz_frame, read_extended_xyz_frames, read_extended_xyz_frames_from_reader,

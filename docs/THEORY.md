@@ -110,6 +110,12 @@ Choose one mode for the whole system. The conservative mode requires nonnegative
 ./particle-dance run tools/examples/coordination.yml --start-from tools/examples/coordination.xyz --steps 1000 --thermo-every 1 --backend cpu --out-csv coordination.csv
 ```
 
+### Electrostatics and metals / 静电与金属
+
+The `electrostatics` block adds the full Coulomb interaction with an Ewald sum, or a truncated form of it. `suttonChen` describes fcc metals and their alloys by the electron density around each atom. [Equations, parameters and limits](ENGINE-METHODS.md#electrostatics)
+
+`electrostatics` 块用 Ewald 求和计算完整的库仑作用，也可选截断近似。`suttonChen` 用每个原子周围的电子密度描述面心立方金属及其合金。[公式、参数与限制](ENGINE-METHODS.md#electrostatics)
+
 ### External forces / 外力
 
 The external-force terms are $m\mathbf g$, $q_{\rm eff}\mathbf E$, $q_{\rm eff}(\mathbf v\times\mathbf B)$, a vortex around the $z$ axis, and $-k(\mathbf x-\mathbf c)$ for a harmonic trap. Electric and magnetic fields use $q_{\rm eff}=q$ when $|q|>10^{-6}$ and $q_{\rm eff}=1$ otherwise. Gravity, the electric field and the trap contribute $-m\mathbf g\cdot\mathbf x$, $-q_{\rm eff}\mathbf E\cdot\mathbf x$ and $k\lVert\mathbf x-\mathbf c\rVert^2/2$ to energy, respectively. The vortex adds tangential and radial components in the $xy$ plane without recording a potential energy.
@@ -153,17 +159,17 @@ Velocity Verlet uses a half-kick, drift, and half-kick with the force evaluated 
 \mathbf v_{n+1}=\mathbf v_{1/2}+\frac{\Delta t}{2m}\mathbf F_{n+1}.
 ```
 
-BAOAB splits the drift into two half-steps around an Ornstein–Uhlenbeck velocity update. The code uses $`c=e^{-\mathrm{clamp}(\gamma\Delta t,0,40)}`$ and $`T_*=\texttt{targetVelocity}/d`$. Independent standard normal components $`\boldsymbol\eta`$ are generated from the simulation seed, step and persistent particle ID using PCG hashing and Box–Muller. Seed and step are first hashed into one key, so runs with neighboring seeds draw unrelated numbers. The minimizer instead moves by $`\mathbf F\Delta t/m`$, caps its length at $`\min(v_{\max}\Delta t,\texttt{minGridSize}/4)`$ (with a numerical floor on $`v_{\max}`$), and clears velocity. It is a capped descent step without a line search.
+BAOAB splits the drift into two half-steps around an Ornstein–Uhlenbeck velocity update. The code uses $`c=e^{-\mathrm{clamp}(\gamma\Delta t,0,40)}`$ and $`T_*=\texttt{targetVelocity}/d`$. Independent standard normal components $`\boldsymbol\eta`$ are generated from the simulation seed, step and persistent particle ID using PCG hashing and Box–Muller. Seed and step are first hashed into one key, so runs with neighboring seeds draw unrelated numbers. The minimizer instead moves by $`\mathbf F\Delta t/m`$, caps its length at $`\min(v_{\max}\Delta t,\texttt{minGridSize}/4)`$ (with a numerical floor on $`v_{\max}`$), and clears velocity. It is a capped descent step without a line search. `integrator: fire` finds minima with [FIRE 2.0](ENGINE-METHODS.md#fire).
 
-BAOAB 在两个半步位置更新之间执行一次 Ornstein–Uhlenbeck 速度更新。代码使用 $`c=e^{-\mathrm{clamp}(\gamma\Delta t,0,40)}`$，$`T_*=\texttt{targetVelocity}/d`$。标准正态向量 $`\boldsymbol\eta`$ 由模拟种子、步数和粒子的持久 ID 经 PCG 哈希与 Box–Muller 生成。种子与步数先哈希成一个密钥，因此相邻种子的运行使用互不相关的随机数。最小化模式以 $`\mathbf F\Delta t/m`$ 更新位置，位移模长上限为 $`\min(v_{\max}\Delta t,\texttt{minGridSize}/4)`$（$`v_{\max}`$ 有数值下限），并将速度置零。这个限幅下降步骤不做线搜索。
+BAOAB 在两个半步位置更新之间执行一次 Ornstein–Uhlenbeck 速度更新。代码使用 $`c=e^{-\mathrm{clamp}(\gamma\Delta t,0,40)}`$，$`T_*=\texttt{targetVelocity}/d`$。标准正态向量 $`\boldsymbol\eta`$ 由模拟种子、步数和粒子的持久 ID 经 PCG 哈希与 Box–Muller 生成。种子与步数先哈希成一个密钥，因此相邻种子的运行使用互不相关的随机数。最小化模式以 $`\mathbf F\Delta t/m`$ 更新位置，位移模长上限为 $`\min(v_{\max}\Delta t,\texttt{minGridSize}/4)`$（$`v_{\max}`$ 有数值下限），并将速度置零。这个限幅下降步骤不做线搜索。`integrator: fire` 用 [FIRE 2.0](ENGINE-METHODS.md#fire) 寻找能量极小。
 
 ```math
 \mathbf v\gets c\mathbf v + \sqrt{(1-c^2)T_*/m}\,\boldsymbol\eta.
 ```
 
-Under Velocity Verlet, the Langevin thermostat applies this update at the end of the step. Berendsen rescales according to the unweighted mean squared speed $`\overline{v^2}`$ using $`\lambda=\sqrt{\max(1+\Delta t\,s[\texttt{targetVelocity}/\max(\overline{v^2},0.1)-1],0.01)}`$. The simplified Nosé–Hoover thermostat instead updates $`\xi\gets\mathrm{clamp}(\xi+\Delta t(2K-dNT_*)/Q,-10,10)`$ with $`Q=\max(10dN\max(T_*,0.05),1)`$ and scales by $`e^{\mathrm{clamp}(-\xi\Delta t,-0.5,0.5)}`$. In BAOAB and Nosé–Hoover, $`\texttt{targetVelocity}=dT_*`$ sets a unit-mass speed scale. The expected squared speed at this temperature for a species of mass $`m_s`$ is $`dT_*/m_s`$.
+Under Velocity Verlet, the Langevin thermostat applies this update at the end of the step. Berendsen rescales according to the unweighted mean squared speed $`\overline{v^2}`$ using $`\lambda=\sqrt{\max(1+\Delta t\,s[\texttt{targetVelocity}/\max(\overline{v^2},0.1)-1],0.01)}`$. The simplified Nosé–Hoover thermostat instead updates $`\xi\gets\mathrm{clamp}(\xi+\Delta t(2K-dNT_*)/Q,-10,10)`$ with $`Q=\max(10dN\max(T_*,0.05),1)`$ and scales by $`e^{\mathrm{clamp}(-\xi\Delta t,-0.5,0.5)}`$. In BAOAB and Nosé–Hoover, $`\texttt{targetVelocity}=dT_*`$ sets a unit-mass speed scale. The expected squared speed at this temperature for a species of mass $`m_s`$ is $`dT_*/m_s`$. `velocityRescale` samples the canonical distribution of the kinetic energy, which these two rescaling modes do not. [Stochastic velocity rescaling](ENGINE-METHODS.md#velocity-rescale)
 
-在速度 Verlet 中，Langevin 控温在步末执行同一更新。Berendsen 根据不加质量权重的均方速率 $`\overline{v^2}`$ 缩放速度，系数为 $`\lambda=\sqrt{\max(1+\Delta t\,s[\texttt{targetVelocity}/\max(\overline{v^2},0.1)-1],0.01)}`$。简化的 Nosé–Hoover 方法更新 $`\xi\gets\mathrm{clamp}(\xi+\Delta t(2K-dNT_*)/Q,-10,10)`$，其中 $`Q=\max(10dN\max(T_*,0.05),1)`$，再以 $`e^{\mathrm{clamp}(-\xi\Delta t,-0.5,0.5)}`$ 缩放速度。在 BAOAB 和 Nosé–Hoover 中，$`\texttt{targetVelocity}=dT_*`$ 对应单位质量下的标度，质量为 $`m_s`$ 的物种在该温度下的理论均方速率为 $`dT_*/m_s`$。
+在速度 Verlet 中，Langevin 控温在步末执行同一更新。Berendsen 根据不加质量权重的均方速率 $`\overline{v^2}`$ 缩放速度，系数为 $`\lambda=\sqrt{\max(1+\Delta t\,s[\texttt{targetVelocity}/\max(\overline{v^2},0.1)-1],0.01)}`$。简化的 Nosé–Hoover 方法更新 $`\xi\gets\mathrm{clamp}(\xi+\Delta t(2K-dNT_*)/Q,-10,10)`$，其中 $`Q=\max(10dN\max(T_*,0.05),1)`$，再以 $`e^{\mathrm{clamp}(-\xi\Delta t,-0.5,0.5)}`$ 缩放速度。在 BAOAB 和 Nosé–Hoover 中，$`\texttt{targetVelocity}=dT_*`$ 对应单位质量下的标度，质量为 $`m_s`$ 的物种在该温度下的理论均方速率为 $`dT_*/m_s`$。`velocityRescale` 采样动能的正则分布，上述两种缩放方法则不能。[随机速度缩放](ENGINE-METHODS.md#velocity-rescale)
 
 Pair reactions test the species, distance and, when configured, the relative kinetic energy $K_{\rm rel}=\lVert\mathbf v_i-\mathbf v_j\rVert^2/[2(1/m_i+1/m_j)]$, then sample the probability. Conversion changes the species-dependent parameters while keeping the current velocity. Conversions can change mass and interaction energy, so the reaction operator is a sandbox rule rather than a microcanonical reaction integrator.
 
@@ -248,9 +254,9 @@ A refused move restores the previous state exactly. The sampled volume distribut
 
 移动被拒绝时恢复原状态，因此采样到的体积分布与 $\beta_T$、$\tau_p$ 和移动间隔无关，这些参数只决定盒子变化的快慢。正反两个方向都把 $`|D|`$ 限制在 $\lambda$ 的 2% 以内。若某条边不再大于最长作用距离的两倍，移动直接拒绝。展开坐标只累计速度的积分，不随盒子缩放，恒压运行的 MSD 不含盒子胀缩。
 
-The rule needs periodic boundaries, an active thermostat, a finite cutoff for every interaction, and forces that are the full gradient of the energy. The validator refuses walls, external forces other than a magnetic field, and `tersoffSimple`. Use Langevin dynamics. Berendsen and the simplified Nosé–Hoover coupling do not sample a canonical distribution here, and the validator warns about them.
+The rule needs periodic boundaries, an active thermostat, a finite cutoff for every interaction, and forces that are the full gradient of the energy. The validator refuses walls, external forces other than a magnetic field, and `tersoffSimple`. Use Langevin dynamics or `velocityRescale`. With `velocityRescale` and a conserved total momentum the acceptance gets the extra factor $V'/V$, because the momentum of the center of mass is not sampled. Berendsen and the simplified Nosé–Hoover coupling do not sample a canonical distribution here, and the validator warns about them.
 
-该方法要求周期边界、有效的控温器、每种相互作用都有有限截断，并且力是能量的完整梯度。校验会拒绝壁面、磁场以外的外力和 `tersoffSimple`。请使用 Langevin 动力学。此处的 Berendsen 与简化 Nosé–Hoover 不采样正则分布，校验会给出警告。
+该方法要求周期边界、有效的控温器、每种相互作用都有有限截断，并且力是能量的完整梯度。校验会拒绝壁面、磁场以外的外力和 `tersoffSimple`。请使用 Langevin 动力学或 `velocityRescale`。使用 `velocityRescale` 且总动量守恒时，质心动量不参与采样，接受概率多一个因子 $V'/V$。此处的 Berendsen 与简化 Nosé–Hoover 不采样正则分布，校验会给出警告。
 
 Sources / 源码：[proposal and acceptance](../crates/hive-core/src/barostat.rs), [CPU move](../crates/hive-core/src/cpu_sim/barostat.rs), [GPU move](../crates/hive-gpu/src/engine/barostat.rs), [validation](../crates/hive-core/src/yaml_compat/barostat_validation.rs).
 

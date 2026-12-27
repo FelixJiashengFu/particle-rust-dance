@@ -1,5 +1,5 @@
 use hive_core::config::normalize_ident;
-use hive_core::SimulationConfig;
+use hive_core::{ForceKind, PairwiseForceRule, SimulationConfig};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditableForceParam {
@@ -21,7 +21,8 @@ pub fn list_editable_force_params(config: &SimulationConfig) -> Vec<EditableForc
             rule.pair[1]
         );
         for (k, &v) in &rule.params {
-            let (min, max) = suggest_param_bounds(k, v);
+            let (min, max) =
+                suggest_metal_bounds(rule, k, v).unwrap_or_else(|| suggest_param_bounds(k, v));
             out.push(EditableForceParam {
                 path: SimulationConfig::canonical_pair_param_path(&rule.pair, rule.kind, k),
                 group: group.clone(),
@@ -69,7 +70,60 @@ pub fn list_editable_force_params(config: &SimulationConfig) -> Vec<EditableForc
             });
         }
     }
+    push_electrostatics(config, &mut out);
     out
+}
+
+/// Parameters of metals are often given in eV and Angstrom, where `epsilon` is near 0.01. The
+/// ranges below keep the exponents in the order that the model needs.
+fn suggest_metal_bounds(rule: &PairwiseForceRule, param: &str, value: f32) -> Option<(f32, f32)> {
+    if rule.kind != ForceKind::SuttonChen || value <= 0.0 {
+        return None;
+    }
+    let other = |name: &str| {
+        let mut params = rule.params.iter();
+        params.find_map(|(key, &v)| (normalize_ident(key) == name).then_some(v))
+    };
+    match normalize_ident(param).as_str() {
+        "epsilon" | "c" => Some((0.1 * value, 4.0 * value)),
+        "a" => Some((0.5 * value, 2.0 * value)),
+        "n" => Some((other("m").unwrap_or(0.5) + 0.5, 20.0)),
+        "m" => Some((0.5, (other("n").unwrap_or(20.0) - 0.5).max(value))),
+        _ => None,
+    }
+}
+
+/// Scalars of the `electrostatics` block, within the limits that its checks accept.
+fn push_electrostatics(config: &SimulationConfig, out: &mut Vec<EditableForceParam>) {
+    let Some(e) = &config.electrostatics else {
+        return;
+    };
+    let s = &config.simulation;
+    let mut longest = s.min_grid_size;
+    if s.boundary == hive_core::BoundaryMode::Periodic {
+        longest = longest.min(0.499 * s.size.shortest_edge(s.three_dimensions));
+    }
+    let ewald = e.method == hive_core::ElectrostaticsMethod::Ewald;
+    let scalars = [
+        ("constant", Some(e.constant), 1e-3, 4.0 * e.constant),
+        ("cutoff", Some(e.cutoff), 0.5 * e.cutoff, longest),
+        ("tolerance", ewald.then_some(e.tolerance), 1e-6, 0.01),
+        ("alpha", e.alpha, 0.01, 8.0 / e.cutoff),
+        ("dielectric", e.dielectric, 1.0, 100.0),
+    ];
+    for (label, value, min, max) in scalars {
+        let Some(value) = value.filter(|v| v.is_finite()) else {
+            continue;
+        };
+        out.push(EditableForceParam {
+            path: format!("electrostatics.{label}"),
+            group: format!("electrostatics ({})", e.method.name()),
+            label: label.to_string(),
+            value,
+            min: min.min(value),
+            max: max.max(value),
+        });
+    }
 }
 
 pub fn suggest_param_bounds(param: &str, value: f32) -> (f32, f32) {
@@ -91,5 +145,66 @@ pub fn suggest_param_bounds(param: &str, value: f32) -> (f32, f32) {
                 (0.0, (value * 3.0).max(10.0))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metals_list_every_parameter_with_a_range_the_model_accepts() {
+        let yaml = include_str!("../../../../tools/examples/metals/copper-nickel.yml");
+        let config = hive_core::parse_yaml_config(yaml).unwrap();
+        let params = list_editable_force_params(&config);
+        // Seven for each pure metal. The mixed pair has none of its own.
+        assert_eq!(params.len(), 14);
+        for p in &params {
+            assert!(p.group.starts_with("suttonChen ("), "{}", p.group);
+            assert!(p.min < p.value && p.value < p.max, "{p:?}");
+            assert!(p.path.contains(".suttonChen."), "{}", p.path);
+            if !p.label.starts_with("switch") {
+                for value in [p.min, p.max] {
+                    let mut edited = config.clone();
+                    assert!(edited.set_param_by_path(&p.path, value), "{}", p.path);
+                    hive_core::ensure_valid_config(&edited).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn electrostatic_scalars_can_be_edited_and_survive_saving() {
+        let yaml = include_str!("../../../../tools/examples/molten-salt.yml");
+        let config = hive_core::parse_yaml_config(yaml).expect("example");
+        let params = list_editable_force_params(&config);
+        let mut labels = Vec::new();
+        for param in params
+            .iter()
+            .filter(|p| p.group == "electrostatics (ewald)")
+        {
+            assert_eq!(config.get_param_by_path(&param.path), Some(param.value));
+            assert!(param.min < param.value && param.value <= param.max);
+            for value in [param.min, param.max] {
+                let mut edited = config.clone();
+                assert!(edited.set_param_by_path(&param.path, value));
+                hive_core::ensure_valid_config(&edited).expect(&param.path);
+            }
+            labels.push(param.label.as_str());
+        }
+        assert_eq!(labels, ["constant", "cutoff", "tolerance"]);
+
+        let state = crate::app_state::StudioState::from_yaml(
+            yaml,
+            None,
+            None,
+            1,
+            crate::ui::i18n::UiLang::En,
+        )
+        .expect("state");
+        assert!(!state.sim.is_force_free_config());
+        let saved = hive_core::serialize_yaml_config(state.sim.effective_config()).expect("yaml");
+        let reopened = hive_core::parse_yaml_config(&saved).expect("saved file");
+        assert_eq!(reopened.electrostatics, config.electrostatics);
     }
 }

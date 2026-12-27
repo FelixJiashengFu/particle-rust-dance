@@ -69,6 +69,7 @@ pub fn integrator_label(lang: UiLang, mode: IntegratorMode) -> &'static str {
         IntegratorMode::VelocityVerlet => lang.tr(Msg::VelocityVerlet),
         IntegratorMode::Langevin => lang.tr(Msg::LangevinBaoab),
         IntegratorMode::Minimize => lang.tr(Msg::EnergyMinimize),
+        IntegratorMode::Fire => lang.tr(Msg::EnergyMinimizeFire),
     }
 }
 
@@ -78,6 +79,7 @@ pub fn thermostat_label(lang: UiLang, mode: ThermostatMode) -> &'static str {
         ThermostatMode::Berendsen => lang.tr(Msg::Berendsen),
         ThermostatMode::Langevin => lang.tr(Msg::Langevin),
         ThermostatMode::NoseHoover => lang.tr(Msg::NoseHoover),
+        ThermostatMode::VelocityRescale => lang.tr(Msg::VelocityRescaling),
     }
 }
 

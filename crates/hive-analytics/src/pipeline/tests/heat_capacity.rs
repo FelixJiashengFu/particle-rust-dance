@@ -39,6 +39,8 @@ fn a_non_canonical_run_reports_no_heat_capacity() {
     let table = format_thermo_markdown_table(&steady, &good.provenance, &good.caveats);
     let value = format!("C_V/(N k_B) = {:.3} (NVT", steady.cv_per_particle.unwrap());
     assert!(table.contains(&value), "{table}");
+    let canonical = build(ThermostatMode::VelocityRescale, 0.0);
+    assert_eq!(canonical.caveats.non_canonical_reason, None);
     // Longer sampling would not help a drifting run with this thermostat either.
     for drift in [0.0, 1.0] {
         let damped = build(ThermostatMode::Berendsen, drift);

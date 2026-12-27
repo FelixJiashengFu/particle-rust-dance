@@ -166,8 +166,8 @@ interactions:
     assert_eq!(std::mem::size_of::<ParticleGpu>(), 64);
     assert_eq!(std::mem::size_of::<AuxParticleGpu>(), 16);
     assert_eq!(std::mem::size_of::<SpeciesGpu>(), 144);
-    assert_eq!(std::mem::size_of::<PairInteractionGpu>(), 240);
-    assert_eq!(std::mem::size_of::<SimUniformsGpu>(), 160);
+    assert_eq!(std::mem::size_of::<PairInteractionGpu>(), 256);
+    assert_eq!(std::mem::size_of::<SimUniformsGpu>(), 176);
     assert_eq!(std::mem::size_of::<GpuStatsOut>(), 16);
     assert_eq!(std::mem::size_of::<ReactionRuleGpu>(), 32);
 }

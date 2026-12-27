@@ -111,6 +111,9 @@ impl GpuSimulation {
         if !self.grid_dirty || self.particle_count == 0 {
             return;
         }
+        if self.encode_list_refresh(encoder, false) {
+            return;
+        }
         let p_bytes = (self.particle_count as u64) * (std::mem::size_of::<ParticleGpu>() as u64);
         let a_bytes = self.aux_bytes();
         self.encode_spatial_hash(encoder, 0);
@@ -157,6 +160,19 @@ impl GpuSimulation {
         }
         encoder.copy_buffer_to_buffer(&self.buffers.aux_b, 0, &self.buffers.aux_a, 0, a_bytes);
         self.local_count_fresh = true;
+    }
+
+    /// A pressure query on an uploaded frame can precede the force evaluation that finds the
+    /// embedding slopes of a metal.
+    pub(super) fn encode_missing_slopes(&self, encoder: &mut wgpu::CommandEncoder) {
+        if !self.forces_dirty || self.pipelines.metal_density.is_none() {
+            return;
+        }
+        let (a, b) = (&self.buffers.particles_a, &self.buffers.particles_b);
+        let bytes = u64::from(self.particle_count) * std::mem::size_of::<ParticleGpu>() as u64;
+        encoder.copy_buffer_to_buffer(a, 0, b, 0, bytes);
+        self.encode_metal_density(encoder, 0, self.particle_count.div_ceil(64).max(1));
+        encoder.copy_buffer_to_buffer(b, 0, a, 0, bytes);
     }
 
     /// Ensures per-particle smooth neighbour counts (`local_counts`) are up to date on the GPU

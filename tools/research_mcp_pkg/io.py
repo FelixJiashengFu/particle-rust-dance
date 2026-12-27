@@ -60,6 +60,7 @@ THERMO = (
     "msqv",
     "pressure",
     "volume",
+    "conserved_energy",
 )
 ORDER_OBSERVABLES = ("mean_abs_psi6", "global_psi6", "mean_q6", "global_q6")
 DRIFT_FIELDS = ("temperature", "kinetic", "potential", "total", "pressure")

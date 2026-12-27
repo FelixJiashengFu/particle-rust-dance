@@ -69,15 +69,15 @@ fn monitor_records_transients_even_when_the_last_frame_is_quiet() {
     frame.forces.fill([0.0; 3]);
     frame.potential_energies.fill(0.0);
     frame.potential_energies[0] = 1.0e8;
-    let mut monitor = TrajectoryMonitor::new(cfg, &frame).unwrap();
-    assert!(monitor.observe(cfg, &frame).is_err());
+    let mut monitor = TrajectoryMonitor::new(cfg, &frame, None).unwrap();
+    assert!(monitor.observe(cfg, &frame, None).is_err());
     let mut spike = frame.clone();
     spike.step = 34;
     spike.velocities[1] = [0.25, 0.0, 0.0];
     spike.forces[2][1] = cfg.simulation.max_force;
-    monitor.observe(cfg, &spike).unwrap();
+    monitor.observe(cfg, &spike, None).unwrap();
     frame.step = 36;
-    monitor.observe(cfg, &frame).unwrap();
+    monitor.observe(cfg, &frame, None).unwrap();
     assert_eq!(monitor.samples, 3);
     assert_eq!(monitor.max_energy_change_per_particle, 0.0625 / 5.0);
     assert_eq!(monitor.max_energy_change_step, 34);
@@ -90,9 +90,9 @@ fn monitor_records_transients_even_when_the_last_frame_is_quiet() {
     assert_eq!(monitor.last.energy, monitor.initial.energy);
     frame.step += 1;
     frame.velocities[1][2] = f32::NAN;
-    assert!(monitor.observe(cfg, &frame).is_err());
+    assert!(monitor.observe(cfg, &frame, None).is_err());
     frame.velocities.clear();
-    assert!(monitor.observe(cfg, &frame).is_err());
+    assert!(monitor.observe(cfg, &frame, None).is_err());
     assert_eq!(monitor.samples, 3);
 }
 
@@ -108,6 +108,7 @@ fn reference_checks_radial_angular_and_environment_terms_and_all_tensor_componen
         "  yukawa:\n    A-A: { strength: 1.5, kappa: 0.7, cutoff: 2.5 }\n  wca:\n    A-A: { sigma: 1.4, epsilon: 0.3 }",
         "  stillinger_weber:\n    A-A-A: { epsilon: 1, sigma: 1.2, a: 1.9, lambda: 21, gamma: 1.2, A: 7.05, B: 0.60, p: 4, q: 0 }",
         "  tersoff_conservative:\n    A-A: { A: 40, B: 12, lambda1: 2.8, lambda2: 1.3, beta: 0.65, n: 2 }",
+        "  suttonChen:\n    A-A: { epsilon: 0.05, a: 1.9, n: 9, m: 6, c: 39.432, switchOn: 1.5, switchOff: 2.5 }\n  harmonic:\n    A-A: { k: 2, r0: 1, cutoff: 2.5 }",
         "  gravity:\n    A: { force: -1.5 }\n  harmonicTrap:\n    A: { k: 0.5 }",
     ] {
         for three in [true, false] {
@@ -277,4 +278,41 @@ fn diagnostics_use_the_supplied_forces_and_deterministic_particle_ids() {
     assert_eq!(report.outcome, Outcome::Mismatch);
     assert_eq!(report.atoms[0].force[1].outcome, Outcome::Mismatch);
     assert!((report.max_force_error - 0.2).abs() < 1e-5);
+}
+
+/// A neighbor list caps the force of one potential below a `maxForce` far beyond ordinary forces.
+#[test]
+fn overlapping_particles_are_near_the_force_limit_with_and_without_a_neighbor_list() {
+    for (skin, limit) in [(0.0, 1e5), (0.8, 262_144.0 * 24.0 * 0.0104 / 3.4)] {
+        let text = format!(
+            "simulation:
+  count: 2
+  threeDimensions: true
+  boundary: periodic
+  size: {{ width: 18, height: 18, depth: 18 }}
+  minGridSize: 8.5
+  neighborSkin: {skin}
+  maxForce: 100000
+particles:
+  Ar: {{ mass: 0.004141, radius: 1.7, distribution: 1 }}
+interactions:
+  lennardJones:
+    Ar-Ar: {{ sigma: 3.4, epsilon: 0.0104, shiftedForceCutoff: 8.5 }}"
+        );
+        let cfg = parse_yaml_config(&text).unwrap();
+        ensure_valid_config(&cfg).unwrap();
+        let particle = |id: u32, x: f32| ParticleGpu {
+            pos_radius: [x, 3.0, 3.0, 1.7],
+            vel_inv_mass: [0.0, 0.0, 0.0, 1.0 / 0.004141],
+            meta: [0, id, u32::MAX, 0],
+            ..Default::default()
+        };
+        let particles = vec![particle(0, 3.0), particle(1, 3.2)];
+        let sim = CpuSimulation::from_particles(&cfg, particles, vec![Default::default(); 2], 42);
+        let frame = sim.snapshot();
+        let force = f64::from(frame.forces[0][0].abs());
+        assert!((force / limit - 1.0).abs() < 1e-5, "{skin}: {force}");
+        let monitor = TrajectoryMonitor::new(sim.config(), &frame, None).unwrap();
+        assert_eq!(monitor.peak_near_force_cap, 2, "{skin}");
+    }
 }

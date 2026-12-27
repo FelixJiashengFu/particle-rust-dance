@@ -6,8 +6,9 @@ mod visual;
 
 pub use backdrop::{BackdropPattern, BackdropStyle, SceneBackground};
 pub use gpu_structs::{
-    BackgroundUniformsGpu, BondInstanceGpu, CameraUniformsGpu, DrawIndirectArgsGpu, LineVertexGpu,
-    SwBondGpu, ThermoStateGpu, TrailMetaGpu, TrailUniformsGpu, VisualUniformsGpu,
+    BackgroundUniformsGpu, BondInstanceGpu, CameraUniformsGpu, DrawIndirectArgsGpu,
+    ExchangeStateGpu, FireStateGpu, LineVertexGpu, SwBondGpu, ThermoStateGpu, TrailMetaGpu,
+    TrailUniformsGpu, VisualUniformsGpu, WaveGroupGpu,
 };
 pub use hive_core::GpuStatsOut;
 pub use visual::{PlotBrushMode, ScalarFilterMode, VisualOptions};

@@ -71,6 +71,41 @@ fn repeat_bench_preserves_user_lattice_and_checks_every_final_state() {
     assert!(!bench(&["--preset", "10_benchmark_100k"]).status.success());
 }
 
+/// Both engines tell how often they built the list, and all repeats end in one state.
+#[test]
+fn bench_counts_the_builds_of_a_neighbor_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let example = include_str!("../../../tools/examples/neighbor-list.yml");
+    let small = example
+        .replace("count: 32768", "count: 1000")
+        .replace("34.470955", "10.772174");
+    assert!(small.contains("neighborSkin") && !small.contains("32768"));
+    fs::write(tmp.path().join("in.yml"), small).unwrap();
+    for backend in ["cpu", "gpu"] {
+        let name = format!("{backend}.json");
+        let output = Command::new(env!("CARGO_BIN_EXE_particle-hive-rs"))
+            .current_dir(tmp.path())
+            .args(["bench", "--config", "in.yml", "--backend", backend])
+            .args(["--steps", "150", "--repeats", "2", "--out-json", &name])
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        if backend == "gpu" && errors.contains("No suitable GPU") {
+            eprintln!("Skipping the GPU part: no adapter");
+            return;
+        }
+        assert!(output.status.success(), "{errors}");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("neighbor list built"), "{text}");
+        let report = fs::read(tmp.path().join(name)).unwrap();
+        let data: Value = serde_json::from_slice(&report).unwrap();
+        let list = &data["measurements"][0]["neighbor_list"];
+        let builds = list["builds"].as_u64().unwrap();
+        assert!((1..75).contains(&builds), "{list}");
+        assert_eq!(list["longest_row"].is_u64(), backend == "gpu");
+    }
+}
+
 fn run(path: &Path, extra: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_particle-hive-rs"))
         .current_dir(path)
@@ -226,4 +261,49 @@ fn force_check_recomputes_imported_frames_writes_once_and_propagates_strict_fail
     assert_eq!(json["start"]["frame"], 1);
     assert_eq!(json["report"]["outcome"], "mismatch");
     assert!(json["report"]["max_force_error"].as_f64().unwrap() > 0.7);
+}
+
+/// A thermostat changes the energy on purpose. The bound then applies to the energy less the heat.
+#[test]
+fn the_energy_bound_of_a_canonical_run_leaves_out_the_heat() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let fluid = include_str!("../../../tools/examples/lj-fluid.yml").replace(
+        "integrator: langevin",
+        "integrator: velocityVerlet\n  thermostat: velocityRescale\n  thermostatTau: 0.05\n  initTemperature: 2",
+    );
+    fs::write(dir.join("fluid.yml"), fluid).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_particle-hive-rs"))
+        .current_dir(dir)
+        .args([
+            "check-forces",
+            "fluid.yml",
+            "--backend",
+            "cpu",
+            "--steps",
+            "100",
+        ])
+        .args([
+            "--sample",
+            "2",
+            "--monitor-every",
+            "10",
+            "--out-json",
+            "out.json",
+        ])
+        .args(["--max-energy-change-per-particle", "0.02"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("Conserved energy | peak |dH|/N"), "{text}");
+    let report: Value = serde_json::from_slice(&fs::read(dir.join("out.json")).unwrap()).unwrap();
+    let monitor = &report["monitor"]["summary"];
+    let number = |key: &str| monitor[key].as_f64().unwrap();
+    assert!(number("max_energy_change_per_particle") > 0.3, "{monitor}");
+    assert!(
+        number("max_conserved_change_per_particle") < 0.02,
+        "{monitor}"
+    );
+    assert!(monitor["last"]["conserved_energy"].is_f64());
 }

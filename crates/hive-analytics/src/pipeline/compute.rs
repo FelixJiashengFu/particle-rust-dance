@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use hive_core::dynamics::thermostatted_share;
 use serde_json::Value;
 
 use crate::caveats::DriftSignificance;
@@ -161,6 +162,7 @@ fn compute_summary_statistics(
             ensemble,
             params.stats_discard,
         )
+        .map(|sum| sum.with_thermostatted_share(thermostatted_share(cfg, snap.len()), is_3d))
     };
     if let (Some(sum), Some(reason)) = (&mut thermo_stats, &nc_reason) {
         // More samples would not help, so this reason replaces that of a short or drifting run.

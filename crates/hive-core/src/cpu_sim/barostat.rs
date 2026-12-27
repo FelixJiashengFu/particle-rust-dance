@@ -4,6 +4,7 @@ use crate::barostat::{
     box_fits_range, interaction_range, volume_move_draws, Barostat, BarostatCounts, BoxState,
 };
 use crate::config::BoxSize;
+use crate::dynamics::books_energy;
 use crate::gpu_types::{AuxParticleGpu, ParticleGpu};
 use crate::potentials::derive_rng_seed;
 
@@ -26,10 +27,14 @@ impl CpuSimulation {
     fn box_state(&self) -> BoxState {
         let mut kinetic = 0.0f64;
         let mut potential = 0.0f64;
-        for p in &self.particles {
-            let [vx, vy, vz, inv_mass] = p.vel_inv_mass.map(f64::from);
-            kinetic += 0.5 * (vx * vx + vy * vy + vz * vz) / inv_mass;
-            potential += f64::from(p.force_pot[3]);
+        if self.neighbors.is_some() {
+            [_, kinetic, potential] = self.exact_totals();
+        } else {
+            for p in &self.particles {
+                let [vx, vy, vz, inv_mass] = p.vel_inv_mass.map(f64::from);
+                kinetic += 0.5 * (vx * vx + vy * vy + vz * vz) / inv_mass;
+                potential += f64::from(p.force_pot[3]);
+            }
         }
         let s = &self.effective_config.simulation;
         BoxState {
@@ -69,17 +74,26 @@ impl CpuSimulation {
         self.volume_moves.particles.clone_from(&self.particles);
         self.volume_moves.aux.clone_from(&self.aux);
         let old_virial = self.last_virial;
+        let builds = self.neighbor_list_builds();
         self.rescale(factor, new_size);
-        if barostat.accepts(&proposal, &self.box_state(), uniform) {
+        let after = self.box_state();
+        if barostat.accepts(&proposal, &after, uniform) {
             self.volume_moves.counts.accepted += 1;
+            if books_energy(&self.effective_config) {
+                self.dynamics.exchange.volume_moves += proposal.energy_change(&after);
+            }
             return;
         }
         self.particles.clone_from(&self.volume_moves.particles);
         self.aux.clone_from(&self.volume_moves.aux);
         self.last_virial = old_virial;
         self.effective_config.simulation.size = old_size;
-        self.grid
-            .rebuild(&mut self.particles, &mut self.aux, &self.effective_config);
+        if self.neighbor_list_builds() == builds {
+            self.update_grid();
+        } else {
+            // The list belongs to the refused box and to another order of the particles.
+            self.rebuild_grid();
+        }
     }
 
     /// Scales positions and the box by `factor`, velocities by its inverse, and refreshes forces.
@@ -105,7 +119,9 @@ impl CpuSimulation {
             }
         }
         self.effective_config.simulation.size = size;
-        self.initialize_forces();
+        self.update_grid();
+        self.compute_local_counts();
+        self.last_virial = self.compute_all_forces();
     }
 }
 

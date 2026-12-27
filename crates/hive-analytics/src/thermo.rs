@@ -1,4 +1,4 @@
-use hive_core::{GpuStatsOut, ParticleSnapshot, SimulationConfig};
+use hive_core::{GpuStatsOut, Minimization, ParticleSnapshot, SimulationConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::health::{FrameHealth, HealthLog};
@@ -8,7 +8,7 @@ const DEFAULT_HISTORY_CAPACITY: usize = 2048;
 const MAX_THERMO_SPECIES: usize = 256;
 
 /// Thermodynamic summary computed from a particle snapshot.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ThermoPoint {
     pub step: u64,
     pub time: f64,
@@ -24,9 +24,21 @@ pub struct ThermoPoint {
     /// Box volume (area in 2D), recorded for runs at constant pressure only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<f64>,
+    /// Total energy less the energy that a velocity-rescaling thermostat, the removal of drift
+    /// and volume moves have given to the particles since the start. Only runs that book this
+    /// exchange record it, see [`hive_core::dynamics::books_energy`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conserved_energy: Option<f64>,
 }
 
 impl ThermoPoint {
+    /// Records the conserved energy of a run that has given `exchanged` to the particles so far.
+    pub fn with_exchange(mut self, exchanged: Option<f64>) -> Self {
+        let energy = f64::from(self.kinetic_energy) + f64::from(self.potential_energy);
+        self.conserved_energy = exchanged.map(|exchanged| energy - exchanged);
+        self
+    }
+
     /// Number density, for runs at constant pressure only. The count belongs to the sample, since
     /// particles can be added later; `particles` stands in where it was not recorded.
     pub fn density(&self, particles: usize) -> Option<f64> {
@@ -44,6 +56,9 @@ pub struct ThermoHistory {
     /// Written by runs that check their frames, empty otherwise.
     #[serde(default, skip_serializing_if = "HealthLog::is_empty")]
     health: HealthLog,
+    /// How the energy minimization of a `run` ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimization: Option<Minimization>,
 }
 
 impl Default for ThermoHistory {
@@ -60,6 +75,7 @@ impl ThermoHistory {
             points: Vec::with_capacity(cap.min(4096)),
             capacity: cap,
             health: HealthLog::default(),
+            minimization: None,
         }
     }
 
@@ -116,6 +132,7 @@ impl ThermoHistory {
     pub fn clear(&mut self) {
         self.points.clear();
         self.health.clear();
+        self.minimization = None;
     }
 
     /// Removes all thermodynamic samples strictly after `max_step` (used when branching from a historical frame).
@@ -283,6 +300,7 @@ pub fn compute_thermo(
         per_species_msqv,
         per_species_counts: sp_counts,
         volume: recorded_volume(config, vol),
+        conserved_energy: None,
     }
 }
 
@@ -381,6 +399,7 @@ pub fn compute_thermo_from_stats(
         },
         per_species_msqv,
         volume: recorded_volume(config, vol),
+        conserved_energy: None,
     }
 }
 

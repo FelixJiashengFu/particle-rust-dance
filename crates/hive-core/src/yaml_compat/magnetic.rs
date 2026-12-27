@@ -1,5 +1,5 @@
 use super::{ValidationLevel, ValidationMessage};
-use crate::{ForceKind, IntegratorMode, SimulationConfig};
+use crate::{ForceKind, SimulationConfig};
 
 pub(super) fn validate(cfg: &SimulationConfig, msgs: &mut Vec<ValidationMessage>) {
     let s = &cfg.simulation;
@@ -16,7 +16,7 @@ pub(super) fn validate(cfg: &SimulationConfig, msgs: &mut Vec<ValidationMessage>
             "The explicit magnetic force can change kinetic energy. Set simulation.magneticRotation to true for midpoint rotation.".into());
         return;
     }
-    if s.integrator == IntegratorMode::Minimize {
+    if s.integrator.is_minimizer() {
         emit(ValidationLevel::Error,
             "simulation.magneticRotation requires dynamic integration. Choose VelocityVerlet or Langevin.".into());
     }

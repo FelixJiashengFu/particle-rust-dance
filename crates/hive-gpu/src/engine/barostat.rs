@@ -4,9 +4,9 @@
 //! GPU: a move reads two 16-byte reductions, one before and one after the rescaling.
 
 use hive_core::barostat::{
-    box_fits_range, interaction_range, volume_move_draws, Barostat, BarostatCounts, BoxState,
-    VolumeMove,
+    box_fits_range, volume_move_draws, Barostat, BarostatCounts, BoxState, VolumeMove,
 };
+use hive_core::dynamics::books_energy;
 use hive_core::potentials::PairCutoff;
 use hive_core::{AuxParticleGpu, BoxSize, GpuStatsOut, ParticleGpu};
 
@@ -20,6 +20,8 @@ use super::GpuSimulation;
 pub(super) struct VolumeMoves {
     pub(super) counts: BarostatCounts,
     saved: Option<SavedParticles>,
+    /// Interaction range of the pair table in use.
+    pub(super) range: Option<PairCutoff>,
 }
 
 struct SavedParticles {
@@ -67,12 +69,10 @@ impl GpuSimulation {
 
     pub(super) fn active_barostat(&self) -> Option<ActiveBarostat> {
         let barostat = Barostat::from_config(&self.effective_config)?;
-        // The table was built from this configuration before, so an error cannot occur here.
-        let table = self.effective_config.try_to_gpu_pair_table().ok()?;
-        Some(ActiveBarostat {
-            barostat,
-            range: interaction_range(&table),
-        })
+        // Not from a table for the live box. An Ewald sum refuses to make new tables for a box that
+        // has grown far, although it goes on with the wave vectors that it has.
+        let range = self.volume_moves.range?;
+        Some(ActiveBarostat { barostat, range })
     }
 
     fn box_state(&self, stats: &GpuStatsOut) -> BoxState {
@@ -100,6 +100,7 @@ impl GpuSimulation {
                     sw: crate::compute::SwTransition::Keep,
                 });
                 self.grid_dirty = true;
+                self.rescale_wave_vectors();
                 Ok(())
             }
             Err(err) => {
@@ -139,9 +140,14 @@ impl GpuSimulation {
             return;
         }
         self.submit_rescaling(plan, &proposal);
-        let accepted = self
-            .readback_stats()
-            .is_ok_and(|after| barostat.accepts(&proposal, &self.box_state(&after), uniform));
+        let after = self.readback_stats().map(|after| self.box_state(&after));
+        let accepted = after.is_ok_and(|after| {
+            let accepted = barostat.accepts(&proposal, &after, uniform);
+            if accepted && books_energy(&self.effective_config) {
+                self.dynamics.volume_moves += proposal.energy_change(&after);
+            }
+            accepted
+        });
         if accepted {
             self.volume_moves.counts.accepted += 1;
         } else {
@@ -153,6 +159,9 @@ impl GpuSimulation {
     fn submit_rescaling(&mut self, plan: &StepPlan, proposal: &VolumeMove) {
         let mut uniforms = self.build_step_uniforms(self.step_count);
         uniforms.thermo_params[3] = proposal.scale as f32;
+        if self.uses_list() {
+            uniforms.modes[2] = self.volume_move_tag();
+        }
         self.write_uniforms(&uniforms);
 
         let capacity = self.buffers.particle_cap;
@@ -183,17 +192,21 @@ impl GpuSimulation {
             cpass.set_bind_group(0, &self.buffers.bg_verlet, &[0]);
             cpass.dispatch_workgroups(plan.part_wg, 1, 1);
         }
-        self.encode_spatial_hash(&mut encoder, 0);
-        self.encode_force_evaluation(
-            &mut encoder,
-            plan.part_wg,
-            plan.need_local,
-            plan.sw_enabled,
-            plan.a_bytes,
-        );
+        let listed = self.encode_list_after_rescaling(&mut encoder);
+        if !listed {
+            self.encode_spatial_hash(&mut encoder, 0);
+            self.encode_force_evaluation(
+                &mut encoder,
+                plan.part_wg,
+                plan.need_local,
+                plan.sw_enabled,
+                plan.a_bytes,
+            );
+        }
         self.encode_reduce_stats(&mut encoder, 0);
         self.submit_update(encoder);
-        self.grid_dirty = false;
+        // The program does not know whether the list outlived the move.
+        self.grid_dirty = listed;
     }
 
     fn undo_rescaling(&mut self, plan: &StepPlan, size: BoxSize, stats: &GpuStatsOut) {
@@ -211,6 +224,8 @@ impl GpuSimulation {
             .write_buffer(&self.buffers.stats_out, 0, bytemuck::bytes_of(stats));
         self.write_uniforms(&self.build_step_uniforms(self.step_count));
         self.submit_update(encoder);
+        // A list built during the move belongs to the refused box and to another order.
+        self.mark_list_stale();
     }
 
     /// Live buffers, their saved copies and the bytes in use.

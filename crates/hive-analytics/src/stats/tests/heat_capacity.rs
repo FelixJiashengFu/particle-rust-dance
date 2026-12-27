@@ -17,7 +17,7 @@ fn history(kinetic: &[f64], potential: &[f64]) -> Vec<ThermoPoint> {
         pressure: 1.0,
         per_species_msqv: vec![],
         per_species_counts: vec![],
-        volume: None,
+        ..Default::default()
     };
     kinetic
         .iter()

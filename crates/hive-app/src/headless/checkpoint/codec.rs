@@ -159,7 +159,8 @@ raw_struct!(ThermoPoint {
     pressure,
     per_species_msqv,
     per_species_counts,
-    volume
+    volume,
+    conserved_energy
 });
 
 raw_struct!(MsdPoint {

@@ -1,5 +1,7 @@
+mod ensemble;
 mod pressure;
 mod soft_wall;
+mod symbols;
 
 use crate::ui::i18n::Msg;
 use std::collections::BTreeMap;
@@ -17,70 +19,7 @@ use crate::ui::theme::{
     amber, amber_dim, compact_button, labeled_combo_box, pill_badge, section_header, text_muted,
     text_primary, text_secondary,
 };
-
-/// Canonical force coefficients get their conventional printed symbols. The YAML key
-/// remains in the tooltip. Unknown coefficients and user-defined labels stay literal.
-fn force_symbol(key: &str) -> Option<&str> {
-    Some(match key {
-        "De" | "de" => "D_e",
-        "r0" => "r_0",
-        "re" => "r_e",
-        "epsilon" => "ε",
-        "sigma" => "σ",
-        "alpha" => "α",
-        "beta" => "β",
-        "gamma" => "γ",
-        "kappa" => "κ",
-        "lambda" => "λ",
-        "lambda1" => "λ_1",
-        "lambda2" => "λ_2",
-        "lambda3" => "λ_3",
-        "cosTheta0" => r"\mathrm{cos}(θ_0)",
-        "fx" => "F_x",
-        "fy" => "F_y",
-        "fz" => "F_z",
-        "ex" => "E_x",
-        "ey" => "E_y",
-        "ez" => "E_z",
-        "bx" => "B_x",
-        "by" => "B_y",
-        "bz" => "B_z",
-        "cutoff" => "r_c",
-        key if key.len() == 1 && key.as_bytes()[0].is_ascii_alphabetic() => key,
-        _ => return None,
-    })
-}
-
-fn force_param_spoken_name(lang: UiLang, key: &str) -> Option<&'static str> {
-    let msg = match key {
-        "De" | "de" => Msg::SpokenDe,
-        "r0" => Msg::SpokenR0,
-        "re" => Msg::SpokenRe,
-        "epsilon" => Msg::SpokenEpsilon,
-        "sigma" => Msg::SpokenSigma,
-        "alpha" => Msg::SpokenAlpha,
-        "beta" => Msg::SpokenBeta,
-        "gamma" => Msg::SpokenGamma,
-        "kappa" => Msg::SpokenKappa,
-        "lambda" => Msg::SpokenLambda,
-        "lambda1" => Msg::SpokenLambda1,
-        "lambda2" => Msg::SpokenLambda2,
-        "lambda3" => Msg::SpokenLambda3,
-        "cosTheta0" => Msg::SpokenCostheta0,
-        "fx" => Msg::SpokenFx,
-        "fy" => Msg::SpokenFy,
-        "fz" => Msg::SpokenFz,
-        "ex" => Msg::SpokenEx,
-        "ey" => Msg::SpokenEy,
-        "ez" => Msg::SpokenEz,
-        "bx" => Msg::SpokenBx,
-        "by" => Msg::SpokenBy,
-        "bz" => Msg::SpokenBz,
-        "cutoff" => Msg::SpokenCutoff,
-        _ => return None,
-    };
-    Some(lang.tr(msg))
-}
+use symbols::{force_param_spoken_name, force_symbol};
 
 fn live_param_a11y_name(lang: UiLang, label: &str, path: &str) -> String {
     if let Some((kind, key)) = label.rsplit_once('.') {
@@ -459,14 +398,7 @@ fn simulation_modes_section(
         chrome,
         (lang.tr(Msg::Integrator), "sim_integrator"),
         eff.integrator,
-        (
-            &[
-                IntegratorMode::VelocityVerlet,
-                IntegratorMode::Langevin,
-                IntegratorMode::Minimize,
-            ],
-            integrator_label,
-        ),
+        (&IntegratorMode::ALL, integrator_label),
         |ov| &mut ov.integrator,
     );
     changed |= sim_combo_row(
@@ -475,15 +407,7 @@ fn simulation_modes_section(
         chrome,
         (lang.tr(Msg::Thermostat), "sim_thermostat"),
         eff.thermostat,
-        (
-            &[
-                ThermostatMode::None,
-                ThermostatMode::Berendsen,
-                ThermostatMode::Langevin,
-                ThermostatMode::NoseHoover,
-            ],
-            thermostat_label,
-        ),
+        (&ThermostatMode::ALL, thermostat_label),
         |ov| &mut ov.thermostat,
     );
     changed |= sim_field_row(
@@ -499,6 +423,7 @@ fn simulation_modes_section(
                 .changed()
         },
     );
+    changed |= ensemble::ensemble_section(ui, sim, chrome);
     changed |= pressure::barostat_section(ui, sim, chrome);
     changed
 }

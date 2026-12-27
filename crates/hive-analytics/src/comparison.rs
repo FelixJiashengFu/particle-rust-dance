@@ -40,6 +40,12 @@ fn collect_numeric_leaves(prefix: &str, val: &Value, out: &mut BTreeMap<String, 
                 ) {
                     continue;
                 }
+                // The books of one run depend on its start and its length. Only the error of the
+                // time step can be compared.
+                if prefix == "thermodynamics.conserved_energy" && k != "largest_change_per_particle"
+                {
+                    continue;
+                }
                 let child = format!("{prefix}.{k}");
                 collect_numeric_leaves(&child, v, out);
             }
@@ -272,7 +278,9 @@ pub fn classify_observable_tier(key: &str) -> ObservableTier {
     } else if key == "statistics.number_density"
         || matches!(
             key,
-            "order_parameters.cutoff_used" | "order_parameters.qualified_fraction"
+            "order_parameters.cutoff_used"
+                | "order_parameters.qualified_fraction"
+                | "thermodynamics.conserved_energy.largest_change_per_particle"
         )
     {
         ObservableTier::Diagnostic

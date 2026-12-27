@@ -23,6 +23,10 @@ impl Recorder for StatsRecorder<'_> {
         true
     }
 
+    fn needs_grid(&self) -> bool {
+        false
+    }
+
     fn encode(
         &self,
         sim: &GpuSimulation,

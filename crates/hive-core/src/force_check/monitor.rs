@@ -15,10 +15,18 @@ pub struct Totals {
     pub momentum: [f64; 3],
     pub near_force_cap: usize,
     pub near_velocity_cap: usize,
+    /// `energy` less what the particles have received since the start, see
+    /// [`crate::dynamics::books_energy`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conserved_energy: Option<f64>,
 }
 
 impl Totals {
-    fn read(cfg: &SimulationConfig, frame: &ParticleSnapshot) -> Result<Self> {
+    fn read(
+        cfg: &SimulationConfig,
+        frame: &ParticleSnapshot,
+        exchanged: Option<f64>,
+    ) -> Result<Self> {
         validate_particles(frame, cfg.particles.len())?;
         let mut momentum = DVec3::ZERO;
         let mut kinetic = 0.0;
@@ -42,6 +50,7 @@ impl Totals {
             momentum: momentum.to_array(),
             near_force_cap,
             near_velocity_cap,
+            conserved_energy: exchanged.map(|exchanged| energy - exchanged),
         })
     }
 }
@@ -62,11 +71,22 @@ pub struct TrajectoryMonitor {
     pub first_near_cap_step: Option<u64>,
     pub peak_near_force_cap: usize,
     pub peak_near_velocity_cap: usize,
+    /// Largest change of the conserved energy, for runs that have one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_conserved_change_per_particle: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_conserved_change_step: Option<u64>,
 }
 
 impl TrajectoryMonitor {
-    pub fn new(cfg: &SimulationConfig, frame: &ParticleSnapshot) -> Result<Self> {
-        let initial = Totals::read(cfg, frame)?;
+    /// Starts from `frame`. `exchanged` is the energy that the particles have received from a
+    /// thermostat or other sources by then, if the engine books it.
+    pub fn new(
+        cfg: &SimulationConfig,
+        frame: &ParticleSnapshot,
+        exchanged: Option<f64>,
+    ) -> Result<Self> {
+        let initial = Totals::read(cfg, frame, exchanged)?;
         let mut monitor = Self {
             count: frame.len(),
             samples: 0,
@@ -80,19 +100,37 @@ impl TrajectoryMonitor {
             first_near_cap_step: None,
             peak_near_force_cap: 0,
             peak_near_velocity_cap: 0,
+            max_conserved_change_per_particle: None,
+            max_conserved_change_step: None,
         };
         monitor.record(initial);
         Ok(monitor)
     }
 
-    pub fn observe(&mut self, cfg: &SimulationConfig, frame: &ParticleSnapshot) -> Result<()> {
+    pub fn observe(
+        &mut self,
+        cfg: &SimulationConfig,
+        frame: &ParticleSnapshot,
+        exchanged: Option<f64>,
+    ) -> Result<()> {
         ensure!(
             frame.len() == self.count,
             "particle count changed during monitoring"
         );
         ensure!(frame.step > self.last.step, "monitored steps must increase");
-        self.record(Totals::read(cfg, frame)?);
+        self.record(Totals::read(cfg, frame, exchanged)?);
         Ok(())
+    }
+
+    /// Largest change of the energy that should stay constant, and its step. That is the total
+    /// energy unless a thermostat books what it adds.
+    pub fn largest_energy_error(&self) -> (f64, u64) {
+        self.max_conserved_change_per_particle
+            .zip(self.max_conserved_change_step)
+            .unwrap_or((
+                self.max_energy_change_per_particle,
+                self.max_energy_change_step,
+            ))
     }
 
     fn record(&mut self, t: Totals) {
@@ -102,6 +140,16 @@ impl TrajectoryMonitor {
         if change > self.max_energy_change_per_particle {
             self.max_energy_change_per_particle = change;
             self.max_energy_change_step = t.step;
+        }
+        if let (Some(now), Some(start)) = (t.conserved_energy, self.initial.conserved_energy) {
+            let change = (now - start).abs() / self.count as f64;
+            if self
+                .max_conserved_change_per_particle
+                .is_none_or(|largest| change > largest)
+            {
+                self.max_conserved_change_per_particle = Some(change);
+                self.max_conserved_change_step = Some(t.step);
+            }
         }
         let impulse = DVec3::from_array(t.momentum)
             .distance(DVec3::from_array(self.initial.momentum))

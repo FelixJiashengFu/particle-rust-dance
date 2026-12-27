@@ -2,7 +2,7 @@ use crate::compute::buffers::{GridBuffers, InteractionBuffers, ParticleBuffers};
 use crate::compute::descriptors::{BindingSpec, ComputeStageDescriptor, SIM_UNIFORM_SIZE};
 
 mod variants;
-pub(crate) use variants::ForceVariants;
+pub(crate) use variants::{pair_constants, ForceVariants};
 
 pub const LOCAL_COUNT_STAGE: ComputeStageDescriptor = ComputeStageDescriptor {
     name: "local_count",
@@ -11,7 +11,7 @@ pub const LOCAL_COUNT_STAGE: ComputeStageDescriptor = ComputeStageDescriptor {
     bgl_label: "bgl_local_count",
     pl_label: "pl_local_count",
     bg_label: "bg_local_count",
-    entry_points: &["compute_local_count"],
+    entry_points: &["compute_local_count", "compute_metal_density"],
     bindings: &[
         BindingSpec::uniform(0, "uniforms", true, SIM_UNIFORM_SIZE),
         BindingSpec::storage(1, "particles", false),

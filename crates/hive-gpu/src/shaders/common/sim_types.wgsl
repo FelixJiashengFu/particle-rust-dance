@@ -11,6 +11,7 @@ struct SimUniformsGpu {
     wall_cutoff: vec4<f32>,
     brush_pos: vec4<f32>,
     brush_dir: vec4<f32>,
+    dynamics: vec4<f32>,
 };
 
 struct ParticleGpu {
@@ -52,6 +53,7 @@ struct PairInteractionGpu {
     sw_angle: vec4<f32>,
     bond_params: vec4<f32>,
     bond_color: vec4<f32>,
+    coulomb: vec4<f32>,
 };
 
 struct SwTripletGpu {

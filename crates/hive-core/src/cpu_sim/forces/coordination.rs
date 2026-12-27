@@ -85,7 +85,12 @@ pub(super) fn pair(
     aux_j: &AuxParticleGpu,
 ) -> (f32, f32) {
     if cache.flags & PAIR_COORDINATION == 0 {
-        return eval_pairwise_entry_cached(entry, cache, r, b_i, max_force);
+        let environment = if cache.flags & PAIR_SUTTON_CHEN == 0 {
+            b_i
+        } else {
+            metal::slope(p) + metal::slope(q)
+        };
+        return eval_pairwise_entry_cached(entry, cache, r, environment, max_force);
     }
     let order = if cache.flags & PAIR_TERSOFF_SIMPLE != 0 {
         let [beta, n, _, _] = entry.tersoff_b;

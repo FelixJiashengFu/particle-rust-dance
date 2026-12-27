@@ -229,7 +229,7 @@ fn test_markdown_table_preserves_caveats_drift_err_and_provenance() {
             pressure: 1.0,
             per_species_msqv: vec![2.0],
             per_species_counts: vec![100],
-            volume: None,
+            ..Default::default()
         });
     }
     let sum = thermo_summary(&pts, 100, false, Ensemble::Nvt, 0.25).expect("thermo summary");

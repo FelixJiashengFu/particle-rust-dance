@@ -5,6 +5,7 @@ use crate::cli::{BackendChoice, RunArgs};
 mod analyze_and_render;
 mod analyze_order_gating;
 mod cmd_run_exports;
+mod dynamics;
 mod health;
 mod order_and_clusters;
 pub(super) mod outputs;

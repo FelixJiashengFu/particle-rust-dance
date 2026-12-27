@@ -1,0 +1,49 @@
+# Copper at 300 K and atmospheric pressure with the parameters of Sutton and Chen,
+# Philos. Mag. Lett. 61, 139 (1990), doi:10.1080/09500839008206493.
+#
+# Units: length in Angstrom, energy in eV, time in ps. Everything else follows from these three.
+#   mass         1 eV ps^2 / Angstrom^2 = 9648.533 u, so copper has 63.546 / 9648.533 = 0.0065861
+#   temperature  kT with k = 8.617333e-5 eV/K, so 300 K is 0.025852 and targetVelocity = 3 kT
+#   pressure     1 eV / Angstrom^3 = 160.2177 GPa, so 1 bar is 6.2415e-7
+#   velocity     1 Angstrom / ps = 100 m/s, force in eV / Angstrom
+# With masses in u the unit of time would be 10.1805 fs. Speeds would then be far below 1, where
+# the Berendsen thermostat of this program stops working.
+#
+# The model holds at 0 K: lattice constant 3.61, cohesive energy 3.50 eV (3.47 with this window).
+# It expands too much on heating and melts too early.
+#
+# On the CPU, `neighborSkin: 0.3` below `minGridSize` makes the run about three times as fast.
+name: Copper crystal at 300 K
+simulation:
+  count: 500
+  threeDimensions: true
+  size: { width: 18.05, height: 18.05, depth: 18.05 }
+  boundary: periodic
+  minGridSize: 8.67
+  dT: 0.002                  # 2 fs
+  integrator: langevin
+  langevinGamma: 2           # per ps
+  initTemperature: 0.051704  # half of it turns into potential energy of the lattice
+  targetVelocity: !param;min=0.026;max=0.4 0.077556
+  maxVelocity: 200
+  maxForce: 100000
+  barostat: cellRescale
+  targetPressure: 6.2415e-7
+  barostatTau: 0.5
+  compressibility: 1.12      # inverse of the bulk modulus, 143 GPa
+  barostatEvery: 10
+  passesPerFrame: 10
+  # A conventional fcc cell, 5 x 5 x 5 times.
+  initialCell:
+    repeat: [5, 5, 5]
+    sites:
+      - { at: [0, 0, 0] }
+      - { at: [0.5, 0.5, 0] }
+      - { at: [0.5, 0, 0.5] }
+      - { at: [0, 0.5, 0.5] }
+particles:
+  Cu: { color: "c8804a", radius: 1.28, mass: 0.0065861, distribution: 1 }
+interactions:
+  suttonChen:
+    # epsilon in eV, a in Angstrom. The window runs from 2.1 a to 2.4 a and leaves 224 neighbors.
+    Cu-Cu: { epsilon: 0.012382, a: 3.61, n: 9, m: 6, c: 39.432, switchOn: 7.58, switchOff: 8.66 }

@@ -3,14 +3,21 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::bonds::BondRule;
+use super::electrostatics::Electrostatics;
 use super::modes::{
     is_default_barostat_every, is_default_barostat_tau, is_default_compressibility,
-    is_default_pressure, BarostatMode, IntegratorMode, ThermostatMode, DEFAULT_BAROSTAT_EVERY,
-    DEFAULT_BAROSTAT_TAU, DEFAULT_COMPRESSIBILITY,
+    is_default_pressure, is_default_thermostat_tau, BarostatMode, IntegratorMode, ThermostatMode,
+    DEFAULT_BAROSTAT_EVERY, DEFAULT_BAROSTAT_TAU, DEFAULT_COMPRESSIBILITY, DEFAULT_THERMOSTAT_TAU,
 };
 use super::reflection::{normalize_ident, LiveParamSpec};
 use super::spatial::{BoundaryMode, BoxSize};
 
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+fn is_off(value: &u32) -> bool {
+    *value == 0
+}
 fn default_true() -> bool {
     true
 }
@@ -26,6 +33,11 @@ pub struct SimSettings {
     pub conversion_rate: u32,
     #[serde(alias = "minGridSize")]
     pub min_grid_size: f32,
+    /// Extra range of the stored neighbor list. Zero searches the cell grid at every step and
+    /// keeps the rounding of earlier versions. Without reactions the trajectory does not depend on
+    /// a positive value.
+    #[serde(alias = "neighborSkin", skip_serializing_if = "is_zero")]
+    pub neighbor_skin: f32,
     #[serde(alias = "dT")]
     pub dt: f32,
     #[serde(alias = "maxVelocity")]
@@ -46,6 +58,19 @@ pub struct SimSettings {
     pub thermostat: ThermostatMode,
     #[serde(alias = "langevinGamma")]
     pub langevin_gamma: f32,
+    /// Relaxation time of the kinetic energy with `thermostat: velocityRescale`.
+    #[serde(
+        alias = "thermostatTau",
+        skip_serializing_if = "is_default_thermostat_tau"
+    )]
+    pub thermostat_tau: f32,
+    /// Steps between two removals of the motion of the centre of mass. Zero never removes it.
+    #[serde(alias = "removeDrift", skip_serializing_if = "is_off")]
+    pub remove_drift: u32,
+    /// `integrator: fire` stops at the first configuration whose largest force on a particle is
+    /// not above this.
+    #[serde(alias = "forceTolerance", skip_serializing_if = "Option::is_none")]
+    pub force_tolerance: Option<f32>,
     /// Constant-pressure control. Defaults are left out of saved files, so fixed-volume
     /// configurations serialize as they did before barostats existed.
     #[serde(skip_serializing_if = "BarostatMode::is_none")]
@@ -94,6 +119,11 @@ pub struct SimSettings {
 }
 
 impl SimSettings {
+    /// Whether forces come from a neighbor list that is kept over several steps.
+    pub fn uses_neighbor_list(&self) -> bool {
+        self.neighbor_skin > 0.0
+    }
+
     pub(crate) fn lattice_side(&self) -> anyhow::Result<Option<usize>> {
         if let Some(scale) = self.initial_core_scale {
             anyhow::ensure!(
@@ -126,6 +156,7 @@ impl Default for SimSettings {
             count: 1000,
             conversion_rate: 100,
             min_grid_size: 5.0,
+            neighbor_skin: 0.0,
             dt: 0.002,
             max_velocity: 20.0,
             max_force: 100_000.0,
@@ -138,6 +169,9 @@ impl Default for SimSettings {
             integrator: IntegratorMode::default(),
             thermostat: ThermostatMode::default(),
             langevin_gamma: 1.0,
+            thermostat_tau: DEFAULT_THERMOSTAT_TAU,
+            remove_drift: 0,
+            force_tolerance: None,
             barostat: BarostatMode::default(),
             target_pressure: 0.0,
             barostat_tau: DEFAULT_BAROSTAT_TAU,
@@ -237,6 +271,8 @@ pub enum ForceKind {
     Harmonic,
     Mie,
     Gaussian,
+    /// Metals: pair repulsion and an embedding energy that depends on the density around an atom.
+    SuttonChen,
     // 1 true three-body angular potential
     StillingerWeber,
     // 5 individual / external forces
@@ -279,6 +315,7 @@ impl ForceKind {
             Self::Harmonic => "harmonic",
             Self::Mie => "mie",
             Self::Gaussian => "gaussian",
+            Self::SuttonChen => "suttonChen",
             Self::StillingerWeber => "stillinger_weber",
             Self::Gravity => "gravity",
             Self::ElectricField => "electric_field",
@@ -304,6 +341,8 @@ impl ForceKind {
         ("spring", Self::Harmonic),
         ("mie", Self::Mie),
         ("gaussian", Self::Gaussian),
+        ("suttonchen", Self::SuttonChen),
+        ("finnissinclair", Self::SuttonChen),
         ("stillingerweber", Self::StillingerWeber),
         ("sw", Self::StillingerWeber),
         ("gravity", Self::Gravity),
@@ -373,6 +412,8 @@ pub struct SimulationConfig {
     pub reactions: Vec<ReactionDef>,
     #[serde(default)]
     pub bond_rules: Vec<BondRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub electrostatics: Option<Electrostatics>,
     #[serde(default)]
     pub live_params: Vec<LiveParamSpec>,
 }

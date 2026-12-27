@@ -1,6 +1,8 @@
 //! Pressure tensor of the current configuration, evaluated separately from the force loop.
 
 use super::*;
+use crate::cpu_sim::exact;
+use crate::cpu_sim::neighbor_list::NeighborList;
 use crate::cpu_sim::ordered_sum::ordered_sum;
 use crate::stress::PressureTensor;
 
@@ -44,22 +46,53 @@ impl CpuSimulation {
         });
     }
 
+    /// `sum` with the reciprocal part of an Ewald sum.
+    fn with_far_stress(&self, mut sum: [f64; 6]) -> [f64; 6] {
+        let s = &self.effective_config.simulation;
+        if let Some(far) = &self.far_field {
+            let edges = s.size.as_array(s.three_dimensions);
+            for (total, part) in sum.iter_mut().zip(far.stress(&self.particles, edges)) {
+                *total += part;
+            }
+        }
+        sum
+    }
+
+    /// The tensor in exact arithmetic, so that it does not depend on the age of the list.
+    fn listed_pressure_tensor(&self, list: &NeighborList, volume: f64) -> PressureTensor {
+        let kinetic = exact::total(&self.particles, |p| {
+            let [x, y, z, inv_mass] = p.vel_inv_mass.map(f64::from);
+            [x * x, y * y, z * z, x * y, x * z, y * z].map(|v| v / inv_mass)
+        });
+        let tables = (self.pair_table.as_slice(), &self.pair_cache);
+        let params = self.force_params();
+        let slopes: Vec<f32> = if params.metal {
+            self.particles.iter().map(metal::slope).collect()
+        } else {
+            Vec::new()
+        };
+        let pairs = listed::stress(list, &slopes, tables, params);
+        let sum = self.with_far_stress(std::array::from_fn(|k| kinetic[k] + pairs[k]));
+        PressureTensor(sum.map(|component| component / volume))
+    }
+
     /// Instantaneous pressure tensor `(Σ m·v⊗v + Σ r⊗f)/V`.
     ///
     /// Its trace gives the scalar pressure: pair and three-body forces count, walls and external
     /// fields do not. In 2D the `z` components are zero.
     pub fn pressure_tensor(&self) -> PressureTensor {
-        let s = &self.effective_config.simulation;
-        let is_3d = s.three_dimensions;
-        let is_pbc = s.boundary == BoundaryMode::Periodic;
-        let box_arr = s.size.as_array(is_3d);
-        let inv_box = self.grid.inv_box();
-        let max_force = s.max_force.max(1e-3);
-        let n_species = self.species_gpu.len();
-        let directed = self.effective_config.requires_local_count()
-            && !self.effective_config.has_conservative_tersoff();
-        let angular = self.effective_config.has_stillinger_weber();
+        let cfg = &self.effective_config;
+        let s = &cfg.simulation;
+        let params = self.force_params();
+        let (is_3d, is_pbc, n_species) = (params.is_3d, params.is_pbc, params.n_species);
+        let max_force = params.max_force;
+        let directed = cfg.requires_local_count() && !cfg.has_conservative_tersoff();
+        let angular = cfg.has_stillinger_weber();
+        let interacting = angular || self.far_field.is_some() || !cfg.pairwise.is_empty();
         let volume = s.size.volume_f64(is_3d);
+        if let Some(list) = &self.neighbors {
+            return self.listed_pressure_tensor(list, volume);
+        }
 
         let sum = ordered_sum(
             0..self.particles.len(),
@@ -72,7 +105,7 @@ impl CpuSimulation {
                 let type_i = p.meta[0] as usize;
                 let mut acc = Symmetric::default();
                 acc.add(vel, vel, 1.0 / p.vel_inv_mass[3]);
-                if self.effective_config.pairwise.is_empty() && !angular {
+                if !interacting {
                     return acc.components();
                 }
 
@@ -104,16 +137,7 @@ impl CpuSimulation {
                     if cache.flags == 0 || !(evaluate || collect) {
                         return ControlFlow::Continue(());
                     }
-                    let other = Vec3::from_slice(&q.pos_radius);
-                    let dr = min_image_vec(
-                        pos,
-                        other,
-                        box_arr,
-                        inv_box,
-                        is_3d,
-                        is_pbc,
-                        s.compensated_drift,
-                    );
+                    let dr = params.separation(pos, Vec3::from_slice(&q.pos_radius));
                     let r2 = dr.length_squared();
                     if r2 < 1e-10 || r2 > cache.max_r_cut_sq {
                         return ControlFlow::Continue(());
@@ -149,7 +173,7 @@ impl CpuSimulation {
                 acc.components()
             },
         );
-        PressureTensor(sum.map(|component| component / volume))
+        PressureTensor(self.with_far_stress(sum).map(|sum| sum / volume))
     }
 }
 

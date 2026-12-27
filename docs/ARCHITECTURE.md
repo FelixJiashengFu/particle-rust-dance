@@ -13,12 +13,13 @@
 整个工作区划分为四个职责正交的 crate，分管仿真模型、分析算法、GPU 计算与渲染、桌面交互界面：
 
 1. **`crates/hive-core`**（纯物理配置、势能真值与 CPU 参考求解器）
-   - [config 模块](../crates/hive-core/src/config/mod.rs)：定义 `SimulationConfig`、`SimSettings`、3 种边界条件（`Periodic` / `SoftWall` / `Reflect`）、3 种积分器（`VelocityVerlet` / `Langevin` / `Minimize`）、4 种控温器（`None` / `Berendsen` / `Langevin` / `NoseHoover`）、`RuntimeOverrides`、多阶段退火 `AnnealStage`、化学反应 `ReactionDef`、动态成键规则 `BondRule`，以及将任意 `minGridSize` 自动缩放至 `MAX_GRID_CELLS = 262,144` 以内的 `effective_grid()`。
-   - [potentials 模块](../crates/hive-core/src/potentials/mod.rs)：实现 9 种两体势、3 体 `StillingerWeber` 解析梯度及 5 种外力场，采用统一符号约定 $`F(r) = -\mathrm{d}V/\mathrm{d}r`$ （沿着 $`\mathbf{x}_i - \mathbf{x}_j`$ 为正表示排斥）。
+   - [config 模块](../crates/hive-core/src/config/mod.rs)：定义 `SimulationConfig`、`SimSettings`、3 种边界条件（`Periodic` / `SoftWall` / `Reflect`）、4 种积分器（`VelocityVerlet` / `Langevin` / `Minimize` / `Fire`）、5 种控温器（`None` / `Berendsen` / `Langevin` / `NoseHoover` / `VelocityRescale`）、`RuntimeOverrides`、多阶段退火 `AnnealStage`、化学反应 `ReactionDef`、动态成键规则 `BondRule`，以及将任意 `minGridSize` 自动缩放至 `MAX_GRID_CELLS = 262,144` 以内的 `effective_grid()`。
+   - [potentials 模块](../crates/hive-core/src/potentials/mod.rs)：实现 9 种两体势、库仑作用的对项、金属的 `suttonChen` 多体势、3 体 `StillingerWeber` 解析梯度及 5 种外力场，采用统一符号约定 $`F(r) = -\mathrm{d}V/\mathrm{d}r`$ （沿着 $`\mathbf{x}_i - \mathbf{x}_j`$ 为正表示排斥）。
    - [gpu_types.rs](../crates/hive-core/src/gpu_types.rs)：定义与 WGSL 逐字节对齐的 `#[repr(C)]` `Pod + Zeroable` GPU 数据结构。
    - [yaml_compat 模块](../crates/hive-core/src/yaml_compat/mod.rs)：支持上游 `0ffz/particle-hive` 的 YAML 配置格式，支持 `!param;min=...;max=...` 标签预处理提取、UTF-8 BOM 与多语言注释、两种 `interactions` 嵌套顺序、`coulomb` 别名及语义校验。
    - [presets.rs](../crates/hive-core/src/presets.rs)：内置 28 个开箱即用的物理与材料仿真预设。
-   - [cpu_sim 模块](../crates/hive-core/src/cpu_sim/mod.rs)：基于 Rayon + 空间网格的 CPU 参考引擎 `CpuSimulation`，用于无 GPU 仿真及指定测试场景下的 CPU/GPU 数值对照。并行求和的分块只取决于粒子数（[ordered_sum.rs](../crates/hive-core/src/cpu_sim/ordered_sum.rs)、[scatter.rs](../crates/hive-core/src/cpu_sim/forces/scatter.rs)），因此任意线程数下结果逐位一致。
+   - [cpu_sim 模块](../crates/hive-core/src/cpu_sim/mod.rs)：基于 Rayon + 空间网格的 CPU 参考引擎 `CpuSimulation`，用于无 GPU 仿真及指定测试场景下的 CPU/GPU 数值对照。并行求和的分块只取决于粒子数（[ordered_sum.rs](../crates/hive-core/src/cpu_sim/ordered_sum.rs)、[scatter.rs](../crates/hive-core/src/cpu_sim/forces/scatter.rs)），因此任意线程数下结果逐位一致。邻居表（[neighbor_list.rs](../crates/hive-core/src/cpu_sim/neighbor_list.rs)）的力以整数累加（[exact.rs](../crates/hive-core/src/cpu_sim/exact.rs)），结果与求和次序无关。
+   - [electrostatics](../crates/hive-core/src/electrostatics/mod.rs)、[dynamics.rs](../crates/hive-core/src/dynamics.rs)、[fire.rs](../crates/hive-core/src/fire.rs) 与 [neighbor_range.rs](../crates/hive-core/src/neighbor_range.rs)：两个引擎共用的 Ewald 参数、控温随机数、FIRE 状态和邻居表作用范围。方法见 [ENGINE-METHODS.md](ENGINE-METHODS.md)。
    - [barostat.rs](../crates/hive-core/src/barostat.rs)：恒压体积移动的提议、接受判据、随机数与盒子下限，两个引擎共用。[stress.rs](../crates/hive-core/src/stress.rs) 定义压强张量 `PressureTensor`。
 2. **`crates/hive-analytics`**（实时统计物理与轨迹分析）
    - 提供热力学量（[thermo.rs](../crates/hive-analytics/src/thermo.rs)）、速率分布与麦克斯韦–玻尔兹曼对比（[velocity.rs](../crates/hive-analytics/src/velocity.rs)）、MIC 径向分布函数 $`g(r)`$ （[rdf.rs](../crates/hive-analytics/src/rdf.rs)）、基于 `orig_id` 的均方位移 MSD 与扩散系数（[msd.rs](../crates/hive-analytics/src/msd.rs)）、2D $`\psi_4/\psi_6`$ 与 3D Steinhardt $`q_4/q_6`$ （[order 模块](../crates/hive-analytics/src/order/mod.rs)）、通用空间网格 DBSCAN 聚类（[clustering.rs](../crates/hive-analytics/src/clustering.rs)）、MIC 成键检测（[bonds.rs](../crates/hive-analytics/src/bonds.rs)）、Extended XYZ / CSV / JSON 导出（[export 模块](../crates/hive-analytics/src/export/mod.rs)），以及恒压响应函数、Green–Kubo 黏度与自扩散（[fluid 模块](../crates/hive-analytics/src/fluid/mod.rs)）。
@@ -27,15 +28,15 @@
    - [prefix_sum.rs](../crates/hive-gpu/src/prefix_sum.rs)：零 CPU 回传的 3 级 Blelloch 排他前缀和管线（三级结构的理论容量为 $`512^3`$，实际受 GPU 缓冲区大小和调度上限限制）。
    - [renderer 模块](../crates/hive-gpu/src/renderer/mod.rs) 与 [camera.rs](../crates/hive-gpu/src/camera.rs)：渲染至自持 `Rgba8Unorm` + `Depth32Float` 离屏纹理，供 `egui_wgpu::CallbackTrait` 与无头 PNG 导出共享完全一致的渲染管线。
 4. **`crates/hive-app`**（双模式 CLI + Pro Scientific Studio 桌面前端）
-   - 二进制程序 `particle-hive-rs`（[main.rs](../crates/hive-app/src/main.rs)、[cli 模块](../crates/hive-app/src/cli/mod.rs)、[headless 模块](../crates/hive-app/src/headless/mod.rs)、[studio_app.rs](../crates/hive-app/src/studio_app.rs)）同时支持交互式 `eframe`/`egui_plot` 工作室与 20 个 CLI 子命令（`gui` / `run` / `analyze` / `sweep` / `paired-sweep` / `trajectory` / `compare` / `energy` / `fluid` / `umbrella` / `landscape` / `deepmd` / `bench` / `render` / `validate` / `lab` / `zao` / `crystal` / `presets` / `themes`）。
+   - 二进制程序 `particle-hive-rs`（[main.rs](../crates/hive-app/src/main.rs)、[cli 模块](../crates/hive-app/src/cli/mod.rs)、[headless 模块](../crates/hive-app/src/headless/mod.rs)、[studio_app.rs](../crates/hive-app/src/studio_app.rs)）同时支持交互式 `eframe`/`egui_plot` 工作室与 21 个 CLI 子命令（`gui` / `run` / `analyze` / `sweep` / `paired-sweep` / `trajectory` / `compare` / `energy` / `fluid` / `umbrella` / `landscape` / `deepmd` / `bench` / `render` / `validate` / `check-forces` / `lab` / `zao` / `crystal` / `presets` / `themes`）。
 
 ### English Overview
 The workspace separates the simulation model, analytics, GPU compute and rendering, and desktop and CLI presentation into four crates:
 
-1. **`crates/hive-core`**: Pure-Rust simulation model (`config/`), implemented force and potential formulas (`potentials/`), shared GPU ABI types (`gpu_types.rs`), `0ffz/particle-hive`-compatible UTF-8-safe YAML parser (`yaml_compat/`), deterministic initializer (`init.rs`), 28 built-in presets (`presets.rs`), the volume moves shared by both engines (`barostat.rs`), and the Rayon spatial-grid reference solver `CpuSimulation` (`cpu_sim/`). The parts of its parallel sums depend only on the number of particles ([`ordered_sum.rs`](../crates/hive-core/src/cpu_sim/ordered_sum.rs), [`scatter.rs`](../crates/hive-core/src/cpu_sim/forces/scatter.rs)), so the results are the same bits with any number of threads.
+1. **`crates/hive-core`**: Pure-Rust simulation model (`config/`), implemented force and potential formulas (`potentials/`), shared GPU ABI types (`gpu_types.rs`), `0ffz/particle-hive`-compatible UTF-8-safe YAML parser (`yaml_compat/`), deterministic initializer (`init.rs`), 28 built-in presets (`presets.rs`), the volume moves shared by both engines (`barostat.rs`), and the Rayon spatial-grid reference solver `CpuSimulation` (`cpu_sim/`). The parts of its parallel sums depend only on the number of particles ([`ordered_sum.rs`](../crates/hive-core/src/cpu_sim/ordered_sum.rs), [`scatter.rs`](../crates/hive-core/src/cpu_sim/forces/scatter.rs)), so the results are the same bits with any number of threads. Forces from the neighbor list are added as integers ([`neighbor_list.rs`](../crates/hive-core/src/cpu_sim/neighbor_list.rs), [`exact.rs`](../crates/hive-core/src/cpu_sim/exact.rs)), which makes them independent of the order. Both engines share the parameters of the Ewald sum (`electrostatics/`), the random numbers of the thermostat (`dynamics.rs`), the state of the FIRE search (`fire.rs`) and the ranges of the neighbor list (`neighbor_range.rs`). [Methods](ENGINE-METHODS.md)
 2. **`crates/hive-analytics`**: Statistical mechanics and structural post-processing (`thermo.rs`, `velocity.rs`, `rdf.rs`, `msd.rs`, `order/`, `clustering.rs`, `bonds.rs`, `export/`), constant-pressure response functions, Green–Kubo viscosity and self-diffusion (`fluid/`), backed by a dense+hash MIC spatial accelerator (`spatial/`).
 3. **`crates/hive-gpu`**: `wgpu 30` GPU simulation engine (`GpuSimulation`), multi-level Blelloch prefix sum (`PrefixSumPipeline`), 3D/2D camera & ray-sphere picking (`Camera3D`), and shared offscreen renderer (`SceneRenderer`).
-4. **`crates/hive-app`**: Binary `particle-hive-rs` exposing both the `eframe` + `egui` + `egui_plot` Scientific Studio GUI and 20 CLI `Command` subcommands (`gui`, `run`, `analyze`, `sweep`, `paired-sweep`, `trajectory`, `compare`, `energy`, `fluid`, `umbrella`, `landscape`, `deepmd`, `bench`, `render`, `validate`, `lab`, `zao`, `crystal`, `presets`, `themes`).
+4. **`crates/hive-app`**: Binary `particle-hive-rs` exposing both the `eframe` + `egui` + `egui_plot` Scientific Studio GUI and 21 CLI `Command` subcommands (`gui`, `run`, `analyze`, `sweep`, `paired-sweep`, `trajectory`, `compare`, `energy`, `fluid`, `umbrella`, `landscape`, `deepmd`, `bench`, `render`, `validate`, `check-forces`, `lab`, `zao`, `crystal`, `presets`, `themes`).
 
 ```mermaid
 flowchart LR
@@ -63,8 +64,8 @@ Rust 的共享结构体在 [gpu_types.rs](../crates/hive-core/src/gpu_types.rs) 
 | `ParticleGpu` | 64 | `pos_radius`, `vel_inv_mass`, `force_pot`, `meta [type_id, orig_id, cluster_id, dE/dz bits]` |
 | `AuxParticleGpu` | 16 | `[unwrapped_x, unwrapped_y, unwrapped_z, local_count]`（用于 MSD 与 Tersoff 配位数） |
 | `SpeciesGpu` | 144 | 物种颜色、质量/逆质量/半径/电荷、`convertTo` 规则、5 种个体外力参数 |
-| `PairInteractionGpu` | 240 | $`N_{\text{sp}} \times N_{\text{sp}}`$ 查表：径向势参数、配位导数的作用范围、Stillinger–Weber 参数与成键渲染规则 |
-| `SimUniformsGpu` | 160 | 网格维度、步数与该步的随机密钥、积分器/控温器/边界模式、时间步、控温参数、边界参数和鼠标笔刷 |
+| `PairInteractionGpu` | 256 | $`N_{\text{sp}} \times N_{\text{sp}}`$ 查表：径向势参数、配位导数的作用范围、电荷乘积、金属参数、Stillinger–Weber 参数与成键渲染规则 |
+| `SimUniformsGpu` | 176 | 网格维度、步数与该步的随机密钥、积分器/控温器/边界模式、时间步、控温参数、速度缩放的随机项、边界参数和鼠标笔刷 |
 | `GpuStatsOut` | 16 | GPU 归约输出 `[sum_v2, sum_ke, sum_pe, sum_virial]` |
 | `ReactionRuleGpu` | 32 | 临近双分子反应 `[reactant_a, reactant_b, product_a, product_b]` 与 `[cutoff, prob, barrier, 0]` |
 | `VisualUniformsGpu` | 144 | 染色模式、科学色表、手动值域、球体缩放、光照、雾化及可见性、色值和空间筛选参数 |
@@ -72,8 +73,9 @@ Rust 的共享结构体在 [gpu_types.rs](../crates/hive-core/src/gpu_types.rs) 
 | `BondInstanceGpu` | 48 | `[pos_a, radius]`, `[pos_b, bitcast(style)]`, `[r, g, b, a]` |
 | `DrawIndirectArgsGpu` | 16 | 间接绘制参数（72 顶点的 12 边圆柱，`instance_count` 记录待绘制键数） |
 | `ThermoStateGpu` | 32 | Nose–Hoover $`\xi`$ 、控温缩放因子及预留调试字段 |
+| `WaveGroupGpu` | 80 | Ewald 求和中沿一个轴相邻的八个波矢及其权重 |
 
-计算阶段按每阶段最多 8 个存储缓冲区设计。[compute 模块](../crates/hive-gpu/src/compute/mod.rs)（[compute/stages/](../crates/hive-gpu/src/compute/stages/mod.rs)）将整个计算管线拆分为 16 个独立绑定组，每个组绑定数量如下：
+计算阶段按每阶段最多 8 个存储缓冲区设计。[compute 模块](../crates/hive-gpu/src/compute/mod.rs)（[compute/stages/](../crates/hive-gpu/src/compute/stages/mod.rs)）将整个计算管线拆分为 30 个独立绑定组，每个组绑定数量如下：
 - `bgl_spatial_hash`：8 个 Storage Buffer（`particles_src`, `aux_src`, `cell_counts`, `cell_offsets`, `cell_cursor`, `particles_dst`, `aux_dst`, `cell_items`）
 - `bgl_verlet`：4 个 Storage Buffer（`particles`, `aux`, `cluster_by_orig`, `species`）
 - `bgl_local_count`：5 个 Storage Buffer，含作用参数表
@@ -83,7 +85,7 @@ Rust 的共享结构体在 [gpu_types.rs](../crates/hive-core/src/gpu_types.rs) 
 - `bgl_reduce`：5 个 Storage Buffer
 - `bgl_reactions`：7 个 Storage Buffer
 - `bgl_progress`：1 个 Storage Buffer（`progress`）
-- `bgl_trail_update`：3 个 Storage Buffer
+- `bgl_trail_update`：5 个 Storage Buffer（`particles`, `trail_meta`, `trail_positions`, `particle_colors`, `trail_style`）
 - `bgl_color`：7 个 Storage Buffer
 - `bgl_bonds`：7 个 Storage Buffer（`particles`, `pair_table`, `cell_offsets`, `cell_counts`, `bond_instances`, `bond_indirect`, `particle_colors`）
 - `bgl_pick`：3 个 Storage Buffer
@@ -91,8 +93,13 @@ Rust 的共享结构体在 [gpu_types.rs](../crates/hive-core/src/gpu_types.rs) 
 - `bgl_stress_three_body`：8 个 Storage Buffer（`particles`, `cell_offsets`, `cell_counts`, `pair_table`, `partials`, `sw_bonds`, `sw_counts`, `sw_triplets`）
 - `bgl_stress_reduce`：2 个 Storage Buffer（`partials`, `series`）
 
+以下绑定组只在用到对应功能时创建：
+- 邻居表：`bgl_list_drift`（6）、`bgl_list_sort`（8）、`bgl_list_settle`（7）、`bgl_list_rows`（5）、`bgl_list_forces`（8）、`bgl_list_density`（5）、`bgl_list_totals`（4）、`bgl_list_fire`（3）
+- Ewald 倒空间：`bgl_kspace`（5）、`bgl_kspace_forces`（4）、`bgl_kspace_seeds`（5）、`bgl_kspace_stress`（3）
+- 控温与最小化：`bgl_rescale`（4）、`bgl_fire`（4）
+
 ### English Summary
-Shared Rust/WGSL layouts use mostly four-component, 16-byte field blocks. Layout tests compare sizes and field offsets (`ParticleGpu` 64 B, `AuxParticleGpu` 16 B, `SpeciesGpu` 144 B, `PairInteractionGpu` 240 B, `SimUniformsGpu` 160 B, `GpuStatsOut` 16 B, `ReactionRuleGpu` 32 B, `VisualUniformsGpu` 144 B, `CameraUniformsGpu` 336 B, `BondInstanceGpu` 48 B, `DrawIndirectArgsGpu` 16 B, `ThermoStateGpu` 32 B). Every one of the 16 compute bind-group layouts in [compute/mod.rs](../crates/hive-gpu/src/compute/mod.rs) ([forces.rs](../crates/hive-gpu/src/compute/stages/forces.rs), [visualization.rs](../crates/hive-gpu/src/compute/stages/visualization.rs), [stress.rs](../crates/hive-gpu/src/compute/stages/stress.rs)) uses at most 8 storage buffers (`bgl_sw_eval`/`bgl_forces`/`bgl_spatial_hash`/`bgl_stress_three_body` = 8, `bgl_reactions`/`bgl_color`/`bgl_bonds` = 7, `bgl_sw_build`/`bgl_stress_pairs` = 6, `bgl_reduce`/`bgl_local_count` = 5, `bgl_verlet` = 4, `bgl_trail_update`/`bgl_pick` = 3, `bgl_stress_reduce` = 2, `bgl_progress` = 1).
+Shared Rust/WGSL layouts use mostly four-component, 16-byte field blocks. Layout tests compare sizes and field offsets (`ParticleGpu` 64 B, `AuxParticleGpu` 16 B, `SpeciesGpu` 144 B, `PairInteractionGpu` 256 B, `SimUniformsGpu` 176 B, `GpuStatsOut` 16 B, `ReactionRuleGpu` 32 B, `VisualUniformsGpu` 144 B, `CameraUniformsGpu` 336 B, `BondInstanceGpu` 48 B, `DrawIndirectArgsGpu` 16 B, `ThermoStateGpu` 32 B, `WaveGroupGpu` 80 B). Every one of the 30 compute bind-group layouts in [compute/mod.rs](../crates/hive-gpu/src/compute/mod.rs) ([forces.rs](../crates/hive-gpu/src/compute/stages/forces.rs), [visualization.rs](../crates/hive-gpu/src/compute/stages/visualization.rs), [stress.rs](../crates/hive-gpu/src/compute/stages/stress.rs)) uses at most 8 storage buffers (`bgl_sw_eval`/`bgl_forces`/`bgl_spatial_hash`/`bgl_stress_three_body` = 8, `bgl_reactions`/`bgl_color`/`bgl_bonds` = 7, `bgl_sw_build`/`bgl_stress_pairs` = 6, `bgl_reduce`/`bgl_local_count`/`bgl_trail_update` = 5, `bgl_verlet` = 4, `bgl_pick` = 3, `bgl_stress_reduce` = 2, `bgl_progress` = 1). Fourteen of them are created only for the features that need them: eight for the neighbor list (`bgl_list_*`), four for the reciprocal part of an Ewald sum (`bgl_kspace*`), and `bgl_rescale` and `bgl_fire`.
 
 
 配置上限为 1,000,000 个粒子、256 个物种、262,144 个模拟网格单元和每帧 200 步。GPU 每批最多 64 个时间步，并校验设备允许的工作组调度维度、缓冲区大小与绑定范围。缓冲区大小与存储绑定的上限取自显卡，其余限制保持 WebGPU 默认值，因此着色器仍可移植。实际可用规模取决于设备限制。
@@ -107,7 +114,7 @@ Configuration caps are 1,000,000 particles, 256 species, 262,144 simulation grid
 `GpuSimulation::step(passes)` 通过包含 64 个动态偏置槽位的 `uniform_ring`（[engine/step.rs](../crates/hive-gpu/src/engine/step.rs)）将多达 64 个连续物理步打包进单次 `wgpu::CommandEncoder` 提交，避免 CPU–GPU 频繁同步。最多两批在 GPU 上排队。[engine/pacing.rs](../crates/hive-gpu/src/engine/pacing.rs) 测量每批用时并调整批长，使一批约 0.1 秒（至少 1 步）。批长不影响轨迹。每次提交时间步或力的更新都以 `progress.wgsl` 结束，它在 GPU 上累加完成的次数。总量、整帧、记录序列与压强张量的回读核对该计数，GPU 中途停止命令缓冲时返回错误，而不是错误的数值（检视器的单粒子回读不核对）（[engine/health.rs](../crates/hive-gpu/src/engine/health.rs)）。单步执行顺序如下：
 
 1. **`verlet_half.wgsl`（前半步积分与连续坐标追踪）**：
-   - 支持 `VelocityVerlet`（半步踢 + 全步漂移）、`Langevin` BAOAB（`B -> A -> O(PCG+Box-Muller) -> A`）与 `Minimize`（最速下降）。
+   - 支持 `VelocityVerlet`（半步踢 + 全步漂移）、`Langevin` BAOAB（`B -> A -> O(PCG+Box-Muller) -> A`）与 `Minimize`（最速下降）。`Fire` 由 [`fire.wgsl`](../crates/hive-gpu/src/shaders/fire.wgsl) 代替本步。
    - 在周期包裹之前更新 `AuxParticleGpu.unwrapped_local.xyz`，用连续位移累计坐标供周期盒中的 MSD 计算使用。
    - 启用 [`compensatedDrift`](THEORY.md#compensated-drift) 时，前 N 个辅助记录之后追加 N 对盒内与连续坐标的舍入余量。两组缓冲区在分配前按实际大小检查上限。排序和检查点会一起保存余量，普通快照只读取前 N 个记录。恒压缩放在 `verlet_half.wgsl` 的 `barostat_rescale` 中处理。
    - 执行 `Periodic`、`SoftWall`（位置夹紧）或 `Reflect`（位置与速度镜面反射）。
@@ -122,6 +129,8 @@ Configuration caps are 1,000,000 particles, 256 species, 262,144 simulation grid
 3. **`local_count.wgsl`（按需局部配位数）**：
    - 含 `TersoffSimple` 或 `TersoffConservative` 时随物理步运行，检视或邻居着色可另外按需计算。遍历当前格及相邻格，在周期小网格中避免重复枚举同一单元，并将平滑截断权重 $`f_c(r)`$ 累加到 `aux_b.w`。
    - 保守模式另算每个粒子的配位能导数。着色器把类型与导数声明为独立标量，单个线程只写自身粒子的导数。导数复用 64 字节粒子记录的最后四字节，随粒子排序、检查点和体积回退一起保存。物种改变后，在重算力前更新导数。
+   - `suttonChen` 金属用同一着色器的 `compute_metal_density` 先求每个原子的电子密度与嵌入能斜率，力场通道再读取两端的斜率。
+   - 有 Ewald 求和时，[`kspace.wgsl`](../crates/hive-gpu/src/shaders/kspace.wgsl) 在力场通道之前算出倒空间的力、势能与维里，力场通道从这一结果继续累加。
 4. **[`sw_three_body.wgsl`](../crates/hive-gpu/src/shaders/sw_three_body.wgsl)（按需两阶段 Stillinger–Weber 三体计算）**：
    - 启用 3 体 Stillinger–Weber 时先于力场主通道运行：`sw_build_neighbors` 扫描 $`3^d`$ 邻域并缓存每粒子最多 32 条 `SwBondGpu` 邻居记录及总计数 `sw_counts`；`sw_eval_three_body` 分别计算顶点与臂三元组贡献（仅在 `sw_counts > 32` 时回退网格扫描），将三体 `(force.xyz, pe)` 写入 `particles_out[id].force_pot`、三体维里写入 `particles_out[id].pos_radius.x`。
 5. **[`forces_and_step.wgsl`](../crates/hive-gpu/src/shaders/forces_and_step.wgsl)（力场计算与后半步积分）**：
@@ -130,17 +139,21 @@ Configuration caps are 1,000,000 particles, 256 species, 262,144 simulation grid
    - 每次上传相互作用表时，[GPU 管线选择](../crates/hive-gpu/src/compute/stages/forces/variants.rs)检查整张表的势类型。最多两种标志且没有平滑开关时，只编译可能出现的项。各物种对使用不同势时仍读取各自的掩码，所有数值参数均来自当前粒子对表。每个引擎只保留一条额外的专用力管线。更多种势或启用平滑开关时使用通用管线。
 6. **`reduce_stats.wgsl`（树形统计归约与控温器）**：
    - 两级工作组树形归约计算出 `GpuStatsOut = [sum_v2, sum_ke, sum_pe, sum_virial]`。
-   - 对 `VelocityVerlet`，Berendsen 和 Nosé–Hoover 使用控温前的归约量计算缩放，Langevin 速度更新直接使用随机项。最后一步按调度归约更新后的状态。
+   - 对 `VelocityVerlet`，Berendsen 和 Nosé–Hoover 使用控温前的归约量计算缩放，Langevin 速度更新直接使用随机项。`velocityRescale` 与 `removeDrift` 由 [`velocity_rescale.wgsl`](../crates/hive-gpu/src/shaders/velocity_rescale.wgsl) 执行，随机数由 CPU 按步号生成。最后一步按调度归约更新后的状态。
 7. **`reactions.wgsl`（周期性反应通道）**：
    - 有反应或转化规则时，按 `conversion_rate` 调度。候选对由下标较小的粒子提出（`propose_reactions`），同一粒子收到的多个提议按哈希值比较强弱，两端都最强的一对才反应（`apply_pair_reactions`），每粒子每步最多反应一次。落选者最多再提 7 轮。结果与线程先后无关。可选能垒使用约化质量下的相对动能 $K_{\rm rel}=\lVert\mathbf v_i-\mathbf v_j\rVert^2/[2(1/m_i+1/m_j)]$。`apply_convert_to` 处理未参与双粒子反应的粒子。
    - 实际物种改变后，GPU 以间接调度刷新力、势能和维里且不再积分速度。CPU 在物种改变后也刷新这些量。位置保持原样，因此已有空间网格仍可使用。下一半步与最终统计采用更新后的状态。
 
 8. **恒压体积移动（[engine/barostat.rs](../crates/hive-gpu/src/engine/barostat.rs)，按 `barostatEvery` 触发）**：
-   - 批次在到期步结束并读回统计量，CPU 用与参考引擎相同的公式和随机数提出新盒子。粒子、辅助数据与维里先复制到备份缓冲区，再由 `reduce_stats.wgsl` 的 `barostat_rescale` 缩放位置和速度（系数在 `thermo_params[3]`），随后重建网格、重算力和统计量。
+   - 批次在到期步结束并读回统计量，CPU 用与参考引擎相同的公式和随机数提出新盒子。粒子、辅助数据与维里先复制到备份缓冲区，再由 `verlet_half.wgsl` 的 `barostat_rescale` 缩放位置和速度（系数在 `thermo_params[3]`），随后重建网格、重算力和统计量。
    - 新能量通过 Metropolis–Hastings 判据则保留，否则逐字节恢复备份。最短边不大于最长作用距离两倍的盒子直接拒绝。当前盒子保存在 `effective_config`，`base_config` 仍为配置的盒子。
 9. **[`stress.wgsl`](../crates/hive-gpu/src/shaders/stress.wgsl)（按需压强张量）**：
    - 在黏度测量、核对压强或显式请求张量时运行，管线首次使用才创建。`stress_pairs` 与 `stress_three_body` 按工作组累加动量流和维里，`stress_reduce` 把总和写入与步号对应的槽位，每批最多 64 步只读回一次。
    - 与力场通道共用 [pair_potentials.wgsl](../crates/hive-gpu/src/shaders/common/pair_potentials.wgsl) 和 [stillinger_weber.wgsl](../crates/hive-gpu/src/shaders/common/stillinger_weber.wgsl)。某粒子的 Stillinger–Weber 邻居超过 32 个时，先处理缓存内的邻居对，再按相同顺序扫描网格，补全涉及缓存外邻居的所有组合。扫描计数与建表计数不一致或张量出现非有限值时，拒绝返回该次测量。
+10. **邻居表路径（`simulation.neighborSkin` 大于 0，[engine/listed_step.rs](../crates/hive-gpu/src/engine/listed_step.rs)）**：
+   - `list_drift.wgsl` 移动粒子、写出 16 字节的紧凑坐标，并检查是否有粒子移动超过间隙的一半。需要重建时，`list_sort.wgsl`、前缀和与 `list_rows.wgsl` 重新排序并填写邻居行，否则这些调度立即返回。CPU 不参与判断，因此批次不会中断。
+   - `list_forces.wgsl` 读取邻居行求力并完成该步。每项力舍入为两段整数后累加，结果与次序无关。邻居多于行长的粒子改为搜索上次重建时的网格，结果相同，引擎随后加长邻居行。
+   - 金属先运行 `list_density.wgsl`，Ewald 先运行 `kspace.wgsl`，结果放入同一个 `seeds` 缓冲区。总量由 `list_totals.wgsl` 精确累加，FIRE 使用 `list_fire.wgsl`。
 
 ### English Pipeline Summary
 `GpuSimulation::step` packs up to 64 timesteps per `CommandEncoder` submission via a dynamically offset `uniform_ring` buffer:
@@ -171,7 +184,9 @@ At most two batches wait on the GPU. [`engine/pacing.rs`](../crates/hive-gpu/src
 
 Metal marks a command buffer that it stopped as finished, and wgpu passes that on without an error. Every submission of steps or force updates therefore ends with `progress.wgsl`, which adds them to a counter on the GPU. Readbacks of totals, frames, recorded series and the pressure tensor copy the counter, compare it with the number submitted and fail when some are missing. The single-particle readback of the inspector does not check it. A lost device and uncaptured errors of wgpu also become errors of the next readback. `GpuSimulation::fault()` then holds the first one, and the caller should build a new engine. [`engine/health.rs`](../crates/hive-gpu/src/engine/health.rs)
 
-A constant-pressure run ends its batches at the steps that are due for a volume move. The statistics are read back, the CPU proposes a box with the same formula and random draws as the reference engine, and the GPU copies its state, rescales it with `barostat_rescale`, rebuilds the grid and evaluates forces and totals. A refused move restores the copy byte for byte. The live box is part of `effective_config`, while `base_config` keeps the configured one. The pressure tensor uses three passes of `stress.wgsl`, created on first use, with one result slot per step of a batch and one readback per batch. [Volume moves](../crates/hive-gpu/src/engine/barostat.rs) · [Pressure tensor](../crates/hive-gpu/src/engine/stress.rs)
+A constant-pressure run ends its batches at the steps that are due for a volume move. The statistics are read back, the CPU proposes a box with the same formula and random draws as the reference engine, and the GPU copies its state, rescales it with `barostat_rescale`, rebuilds the grid and evaluates forces and totals. A refused move restores the copy byte for byte. The live box is part of `effective_config`, while `base_config` keeps the configured one. The pressure tensor uses three passes of `stress.wgsl`, created on first use, with one result slot per step of a batch and one readback per batch. An Ewald sum adds the pass `kspace_stress`. [Volume moves](../crates/hive-gpu/src/engine/barostat.rs) · [Pressure tensor](../crates/hive-gpu/src/engine/stress.rs)
+
+With `simulation.neighborSkin` above zero, a step takes another path. `list_drift.wgsl` moves the particles, writes compact 16-byte positions and checks whether any particle has used up half of the skin. The passes that sort the particles and fill the rows (`list_sort.wgsl`, the prefix sum, `list_rows.wgsl`) follow in every step and return at once unless a new list is needed, so the CPU never has to decide and the batch is not interrupted. `list_forces.wgsl` reads the rows, adds the forces as integers of two digits and finishes the step. A particle with more neighbors than a row holds searches the cells of the last build instead, with the same result, and the engine then makes the rows longer. `list_density.wgsl` (metals) and `kspace.wgsl` (Ewald) run before the forces and leave their results in one buffer of seeds, which keeps the force pass within eight storage buffers. `list_totals.wgsl` and `list_fire.wgsl` add the totals and the sums of a FIRE search exactly. [Steps with a list](../crates/hive-gpu/src/engine/listed_step.rs) · [Methods](ENGINE-METHODS.md)
 
 ---
 

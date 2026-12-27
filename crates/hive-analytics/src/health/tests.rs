@@ -53,7 +53,7 @@ fn steady(
             pressure: 0.0,
             per_species_msqv: Vec::new(),
             per_species_counts: Vec::new(),
-            volume: None,
+            ..Default::default()
         });
     }
     history.record_health(&last, config);
@@ -82,6 +82,56 @@ fn particles_at_a_cap_or_not_finite_are_counted_once() {
         non_finite: 3,
     };
     assert_eq!(found, expected);
+}
+
+/// A neighbor list caps the force of one potential below a `maxForce` far beyond ordinary forces.
+#[test]
+fn the_cap_of_a_neighbor_list_counts_too() {
+    let capped = |skin: f32| {
+        let yaml = format!(
+            "simulation: {{ count: 8, minGridSize: 8.5, neighborSkin: {skin} }}
+particles:
+  Ar: {{ mass: 0.004141 }}
+interactions:
+  lennardJones:
+    Ar-Ar: {{ sigma: 3.4, epsilon: 0.0104, shiftedForceCutoff: 8.5 }}"
+        );
+        let mut snap = frame(8, 0);
+        snap.forces[0] = [19_244.0, 0.0, 0.0];
+        FrameHealth::of(&snap, &hive_core::parse_yaml_config(&yaml).unwrap()).capped
+    };
+    assert_eq!((capped(0.0), capped(0.8)), (0, 1));
+}
+
+/// Fields and walls push as hard as they like below `maxForce`. The cap of a list is for pairs.
+#[test]
+fn a_field_beyond_the_cap_of_a_list_is_no_sign_of_trouble() {
+    let capped = |field: &str, force: f32| {
+        let yaml = format!(
+            "simulation: {{ count: 8, minGridSize: 2.5, neighborSkin: 0.3 }}
+particles:
+  A: {{ mass: 1.0, charge: 1.0 }}
+interactions:
+  {field}
+  lennardJones:
+    A-A: {{ sigma: 1.0, epsilon: 1.0e-6, shiftedForceCutoff: 2.5 }}"
+        );
+        let config = hive_core::parse_yaml_config(&yaml).unwrap();
+        let mut snap = frame(8, 0);
+        snap.velocities.fill([0.0, 3.0, 0.0]);
+        snap.forces.fill([0.0, force, 0.0]);
+        (
+            FrameHealth::of(&snap, &config).capped,
+            list_force_cap(&config),
+        )
+    };
+    let gravity = "gravity: { force: -10 }";
+    // The cap of one potential is 2^18 times 24 epsilon / sigma.
+    let (count, cap) = capped(gravity, -10.0);
+    assert!(count == 0 && (cap.unwrap() - 6.291_456).abs() < 1e-5);
+    assert_eq!(capped(gravity, -16.3).0, 8);
+    assert_eq!(capped("magneticField: { bz: 4 }", 12.0).0, 0);
+    assert_eq!(capped("magneticField: { bz: 0 }", 12.0).0, 8);
 }
 
 /// Frames of 100 particles, ten steps apart, with so many of them at the velocity cap.
@@ -201,6 +251,15 @@ fn every_thermostat_is_judged_by_what_it_controls() {
         assert!(!judge(&config, 1.0, 5.0));
         assert!(judge(&config, 1.2, 3.0));
     }
+    // This one leaves out the centre of mass, which a small system notices in the temperature
+    // over all dN degrees of freedom.
+    let mut canonical = config(VelocityVerlet, ThermostatMode::VelocityRescale);
+    assert!(!judge(&canonical, 1.0, 5.0) && judge(&canonical, 1.2, 3.0));
+    canonical.simulation.thermostat_tau = 0.05;
+    canonical.simulation.boundary = BoundaryMode::Periodic;
+    let small = |temperature| steady(&canonical, 20, 5000.0, 401, temperature, 3.0);
+    assert!(!off_target(&small(0.95), &canonical));
+    assert!(off_target(&small(1.0), &canonical));
     // Nothing to compare with: constant energy, no friction, no target.
     assert!(!judge(
         &config(VelocityVerlet, ThermostatMode::None),
@@ -257,7 +316,7 @@ fn warnings_name_the_cap_and_the_target() {
     assert_eq!(warnings.len(), 2);
     assert!(
         warnings[0].starts_with(
-            "the run is unstable: on average 25.00 % of the particles are held at maxVelocity or maxForce (first at step 900)"
+            "the run is unstable: on average 25.00 % of the particles are held at maxVelocity or at the force limit (first at step 900)"
         ),
         "{}",
         warnings[0]
