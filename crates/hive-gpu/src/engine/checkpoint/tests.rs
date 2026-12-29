@@ -98,6 +98,45 @@ fn cpu_frames_update_the_viewport_without_resetting_the_timeline() {
 }
 
 #[test]
+fn live_frames_keep_the_latest_cluster_overlay_by_id_until_restart() {
+    let cfg = fluid(|_| {});
+    let Ok(mut gpu) = GpuSimulation::new_headless(&cfg, 5) else {
+        eprintln!("No wgpu adapter, skipping cluster overlay test");
+        return;
+    };
+    let mut frame = gpu.engine_state().unwrap();
+    let count = frame.particles.len();
+    for (i, p) in frame.particles.iter_mut().enumerate() {
+        // Deliberately sparse IDs in reverse order and a stale solver-side assignment.
+        p.meta[1] = (2 * (count - i)) as u32;
+        p.meta[2] = 42;
+    }
+    gpu.restore_engine_state(&frame).unwrap();
+    let mut clusters = vec![-1; 2 * count + 1];
+    clusters[2 * count] = 15;
+    clusters[4] = 9;
+    for assignments in [&clusters[..], &[7, -1, 3][..], &[][..]] {
+        gpu.upload_clusters(assignments);
+        for _ in 0..2 {
+            gpu.present_engine_state(&frame).unwrap();
+            let mut displayed = gpu.engine_state().unwrap();
+            for p in &mut displayed.particles {
+                let expected = assignments
+                    .get(p.orig_id() as usize)
+                    .and_then(|&id| u32::try_from(id).ok());
+                assert_eq!(p.cluster_id(), expected, "particle {}", p.orig_id());
+                p.meta[2] = 42;
+            }
+            assert_eq!(displayed.to_bytes(), frame.to_bytes());
+        }
+    }
+    gpu.upload_clusters(&clusters);
+    gpu.restore_engine_state(&frame).unwrap();
+    gpu.present_engine_state(&frame).unwrap();
+    assert_eq!(gpu.engine_state().unwrap().to_bytes(), frame.to_bytes());
+}
+
+#[test]
 fn a_restored_run_keeps_the_energy_and_the_trajectory() {
     let cfg = fluid(|cfg| cfg.simulation.thermostat = ThermostatMode::None);
     let Some([mut whole, mut continued]) = restored(&cfg, 200) else {

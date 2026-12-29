@@ -157,6 +157,8 @@ pub(super) struct VisualCacheState {
     pub(super) visual_uniforms_bytes: Option<[u8; VISUAL_UNIFORMS_SIZE]>,
     pub(super) color_key: Option<ColorPassKey>,
     pub(super) bond_key: Option<BondPassKey>,
+    /// Even an empty upload supersedes assignments in a cached solver frame.
+    has_cluster_upload: bool,
 }
 
 /// Test-only counters tracking uniform uploads and compute dispatches inside
@@ -174,14 +176,15 @@ pub struct VisualPassStats {
 }
 
 impl GpuSimulation {
-    /// Marks cached GPU color and bond compute outputs stale. Pass `clear_visual_uniforms = true`
-    /// whenever the `visual_uniforms` buffer was replaced or simulation state was fully reloaded.
-    pub(super) fn invalidate_visual_cache(&mut self, clear_visual_uniforms: bool) {
+    /// Invalidate color and bond outputs. Reset the uniforms and the active cluster
+    /// overlay when replacing buffers, starting a new run or changing the particle set.
+    pub(super) fn invalidate_visual_cache(&mut self, reset_visual_state: bool) {
         self.visual_cache.data_version = self.visual_cache.data_version.wrapping_add(1);
         self.visual_cache.color_key = None;
         self.visual_cache.bond_key = None;
-        if clear_visual_uniforms {
+        if reset_visual_state {
             self.visual_cache.visual_uniforms_bytes = None;
+            self.visual_cache.has_cluster_upload = false;
         }
     }
 
@@ -421,7 +424,17 @@ impl GpuSimulation {
         let u = self.build_step_uniforms(self.step_count);
         self.queue
             .write_buffer(&self.buffers.uniform_ring, 0, bytemuck::bytes_of(&u));
+        self.visual_cache.has_cluster_upload = true;
+        self.apply_uploaded_clusters();
+        self.invalidate_visual_cache(false);
+    }
 
+    /// Apply the current run's ID-indexed overlay to the latest primary particle buffer.
+    /// The caller has already written the current uniforms to ring slot zero.
+    pub(super) fn apply_uploaded_clusters(&self) {
+        if !self.visual_cache.has_cluster_upload {
+            return;
+        }
         let part_wg = self.particle_count.div_ceil(64).max(1);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
@@ -434,7 +447,6 @@ impl GpuSimulation {
             cpass.dispatch_workgroups(part_wg, 1, 1);
         }
         self.queue.submit(Some(encoder.finish()));
-        self.invalidate_visual_cache(false);
     }
 
     /// Uploads per-particle order parameters (`psi4`/`psi6`/`q4`/`q6`) indexed by `orig_id`.
