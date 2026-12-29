@@ -963,48 +963,47 @@ impl AnalyticsController {
         state: &StudioState,
         action: AnalyticsAction,
     ) -> Option<DialogKind> {
+        let c = &self.cache;
         match action {
-            AnalyticsAction::SaveMaterialsCsv => self
-                .cache
+            AnalyticsAction::SaveMaterialsCsv => c
                 .materials
                 .as_ref()
                 .filter(|r| r.options == state.analytics_sim.materials)
                 .map(|_| DialogKind::ExportMaterialsCsv),
-            AnalyticsAction::SaveMixingCsv => (!self.cache.mixing_history.is_empty()
-                || matches!(&self.cache.mixing, Some(Ok(_))))
+            AnalyticsAction::SaveMixingCsv => (!c.mixing_history.is_empty()
+                || matches!(&c.mixing, Some(Ok(_))))
             .then_some(DialogKind::ExportMixingCsv),
-            AnalyticsAction::SaveClustersCsv => self
-                .cache
+            AnalyticsAction::SaveClustersCsv => c
                 .clusters
                 .is_some()
                 .then_some(DialogKind::ExportClustersCsv),
             AnalyticsAction::SaveThermoCsv => {
-                (!self.cache.thermo_history.is_empty()).then_some(DialogKind::ExportCsv)
+                (!c.thermo_history.is_empty()).then_some(DialogKind::ExportCsv)
             }
-            AnalyticsAction::SaveSpeedsCsv => self
-                .cache
+            AnalyticsAction::SaveSpeedsCsv => c
                 .velocity_hist
                 .is_some()
                 .then_some(DialogKind::ExportSpeedsCsv),
-            AnalyticsAction::SaveRdfCsv => {
-                self.cache.rdf.is_some().then_some(DialogKind::ExportRdfCsv)
-            }
+            AnalyticsAction::SaveRdfCsv => c.rdf.is_some().then_some(DialogKind::ExportRdfCsv),
             AnalyticsAction::SaveMsdCsv => {
-                (!self.cache.msd_tracker.history().is_empty()).then_some(DialogKind::ExportMsdCsv)
+                (!c.msd_tracker.history().is_empty()).then_some(DialogKind::ExportMsdCsv)
             }
             AnalyticsAction::SaveOrderHistoryCsv => {
-                (!self.cache.order_history.is_empty()).then_some(DialogKind::ExportOrderHistoryCsv)
+                (!c.order_history.is_empty()).then_some(DialogKind::ExportOrderHistoryCsv)
             }
-            AnalyticsAction::SaveStructureFactorCsv => self
-                .cache
+            AnalyticsAction::SaveStructureFactorCsv => c
                 .structure
                 .is_some()
                 .then_some(DialogKind::ExportStructureFactorCsv),
-            AnalyticsAction::SaveDensityProfileCsv => self
-                .cache
+            AnalyticsAction::SaveDensityProfileCsv => c
                 .density
                 .is_some()
                 .then_some(DialogKind::ExportDensityProfileCsv),
+            AnalyticsAction::SaveSweepSummaryCsv => c
+                .bundle
+                .as_deref()
+                .is_some_and(|b| !b.sweep_rows.is_empty())
+                .then_some(DialogKind::ExportSweepSummaryCsv),
             _ => None,
         }
     }

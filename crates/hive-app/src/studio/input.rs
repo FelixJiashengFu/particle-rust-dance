@@ -998,7 +998,7 @@ pub fn apply_panel_events<B: SimulationBackend>(
         other => {
             if let Some(kind) = analytics.handle_analytics_action(state, sim, other) {
                 if io.open_dialog(kind, ctx, state.chrome.lang) {
-                    io.stage_export_snapshot(kind, &analytics.cache, state);
+                    io.stage_export_snapshot(kind, ctx, &analytics.cache, state);
                 }
             }
         }

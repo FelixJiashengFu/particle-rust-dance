@@ -194,6 +194,10 @@ pub enum ExportTask {
         path: PathBuf,
         morphology: MaterialMorphology,
     },
+    ExportSweepSummaryCsv {
+        path: PathBuf,
+        snapshot: crate::studio::bundle::SweepSummaryExportSnapshot,
+    },
 }
 
 pub struct ExportJob {
@@ -440,6 +444,12 @@ fn run_export_job(job: ExportJob) -> ExportOutcome {
             sim_epoch,
             path.clone(),
             hive_analytics::export::write_materials_csv(&path, &morphology),
+        ),
+        ExportTask::ExportSweepSummaryCsv { path, snapshot } => simple_file_outcome(
+            kind,
+            sim_epoch,
+            path.clone(),
+            crate::studio::bundle::write_sweep_summary_csv(&path, &snapshot),
         ),
     }
 }

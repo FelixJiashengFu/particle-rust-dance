@@ -195,9 +195,21 @@ pub(crate) fn apply_analytics_bundle(
 ) {
     let lang = state.chrome.lang;
     let study_name = prepared.bundle.study_name.clone();
+    if let Some(count) = prepared
+        .bundle
+        .saved_run_summary
+        .as_ref()
+        .map(|s| s.particle_count)
+        .filter(|&n| n > 0)
+    {
+        analytics.cache.n_particles = count;
+    }
     analytics
         .cache
         .apply_analytics_bundle(prepared.thermo_history, prepared.bundle);
+    if let Some(curves) = prepared.curves {
+        analytics.cache.apply_hydrated_run_curves(*curves);
+    }
     state.sim.pause();
     state.notify(
         format!("{}: {study_name}", lang.tr(Msg::BundleLoadedAnalyticsOnly)),

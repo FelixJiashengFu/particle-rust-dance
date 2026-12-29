@@ -2,6 +2,8 @@
 mod fixtures;
 #[path = "large_sweep_tests.rs"]
 mod large_sweep_tests;
+#[path = "run_summary_tests.rs"]
+mod run_summary_tests;
 #[path = "ui_tests.rs"]
 mod ui_tests;
 
