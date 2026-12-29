@@ -73,6 +73,83 @@ impl StudioApp {
         }
         true
     }
+
+    /// Entering the lab freezes the live tip. Only an explicit load replaces the GPU buffers.
+    pub(super) fn show_laboratory(&mut self, ui: &mut egui::Ui) {
+        use crate::lab::view::Action;
+        let ctx = ui.ctx().clone();
+        let has_pending_bundle = self.pending_lab_bundle.is_some();
+        if !self.lab_was_open {
+            self.lab_focus.on_open(&ctx);
+            crate::lab::view::open_or_sync_from_studio(
+                &mut self.laboratory,
+                &mut self.session,
+                &ctx,
+                std::mem::take(&mut self.lab_demo),
+                has_pending_bundle,
+            );
+            self.lab_was_open = true;
+        }
+        let lab = ensure_laboratory(
+            &mut self.laboratory,
+            &mut self.session,
+            &ctx,
+            &mut self.lab_demo,
+            has_pending_bundle,
+        );
+        if let Some(path) = self.pending_lab_bundle.take() {
+            lab.start_load_study_path(path, &ctx);
+        }
+        let old_lang = self.session.state.chrome.lang;
+        let action = lab.show(
+            ui,
+            &mut self.session.state.chrome.lang,
+            self.session.state.yaml.is_dirty(),
+            self.lab_focus.take_pending(),
+        );
+        if self.session.state.chrome.lang != old_lang {
+            ctx.send_viewport_cmd(ViewportCommand::Title(
+                studio_window_title(self.session.state.chrome.lang).into(),
+            ));
+        }
+        if !lab.busy() {
+            self.session.state.timing.bump_frame_count();
+            self.automation.handle_automated_exit_and_screenshot(
+                &ctx,
+                self.session.state.timing.frame_count(),
+                |_, _| anyhow::bail!("Laboratory window screenshot unavailable"),
+            );
+        }
+        if let Action::Load(yaml, seed) = &action {
+            if self.session.state.yaml.is_dirty() {
+                return;
+            }
+            let prev = std::mem::replace(&mut self.session.state.sim.seed, *seed);
+            if !crate::studio::input::reload_simulation_from_yaml(
+                &mut self.session,
+                yaml,
+                None,
+                None,
+                true,
+            ) {
+                self.session.state.sim.seed = prev;
+                lab.load_failed(self.session.state.chrome.lang);
+                return;
+            }
+            self.session.io.invalidate_trajectory_loads();
+            lab.mark_studio_synced(
+                self.session.state.sim.effective_config(),
+                self.session.state.sim.active_preset_id.as_deref(),
+            );
+        }
+        if !matches!(action, Action::Stay) {
+            self.session.state.runtime.lab_open = false;
+            self.lab_was_open = false;
+            self.session.state.timing.reset_frame_timer();
+            self.lab_focus.on_close(&ctx);
+            ctx.request_repaint();
+        }
+    }
 }
 
 /// Closing Materials Lab keeps the session (study, reference frame, view state) so it can be
@@ -93,6 +170,7 @@ pub(super) fn ensure_laboratory<'a, B: SimulationBackend>(
     session: &mut StudioSession<B>,
     ctx: &egui::Context,
     lab_demo: &mut bool,
+    skip_prepare: bool,
 ) -> &'a mut crate::lab::view::Laboratory {
     if laboratory.is_none() {
         crate::lab::view::open_or_sync_from_studio(
@@ -100,6 +178,7 @@ pub(super) fn ensure_laboratory<'a, B: SimulationBackend>(
             session,
             ctx,
             std::mem::take(lab_demo),
+            skip_prepare,
         );
     }
     laboratory

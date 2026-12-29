@@ -10,6 +10,7 @@ pub(crate) fn open_or_sync_from_studio<S: SimulationBackend>(
     session: &mut StudioSession<S>,
     ctx: &egui::Context,
     demo: bool,
+    skip_prepare: bool,
 ) {
     if session.state.runtime.is_recording() {
         session.io.stop_recording(&mut session.state);
@@ -36,7 +37,9 @@ pub(crate) fn open_or_sync_from_studio<S: SimulationBackend>(
         lab.sync_from_studio(cfg, preset_id, live, reference, seed);
     } else {
         let mut lab = Laboratory::new(cfg, preset_id, live, reference, seed);
-        lab.prepare(ctx, session.state.chrome.lang, demo);
+        if !skip_prepare {
+            lab.prepare(ctx, session.state.chrome.lang, demo);
+        }
         *laboratory = Some(lab);
     }
 }
