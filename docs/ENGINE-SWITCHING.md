@@ -38,6 +38,12 @@ Windows 用户可先把 ZIP 完整解压到有写入权限的文件夹。`Studio
 - 外部引擎不接收其他势、外场、反应、退火、静电、控温控压、去漂移、补偿漂移或磁场旋转。编辑物理模型、重置、替换帧、生成粒子或使用施力工具会让外部计算返回原生引擎并提示。
 - 成功切换会保留粒子身份、位置、速度、未折回位移、步数、时间和时间线。目标引擎拒绝交接时，原模拟不变。外部运行中断时会暂停在最后一个已确认帧，可用原生引擎继续。浮点求和、作用范围和限幅策略可能不同。记录切换步数与引擎版本，定量比较时建议从同一个初始帧分别运行。
 
+**v0.23.0 性能与复测**　小网格可在一个 GPU 工作组中完成分箱。稀疏 CPU 索引按占用位图定位非空网格。外部引擎在传输数值时保留双精度位置、单精度速度和受力，工作室继续核对每帧的力和势能。自动播放时，如果外部引擎单步尚未返回，工作室可先显示上一个完整帧。暂停期间的单步会接收等待中的那一步。显式手动单步和快速引擎的多步批次仍可能等待计算完成。
+
+从终端运行 `particle-dance engine-bench --engine native --side 10 --steps 1000 --batch 4`，然后只改变引擎参数。单次输出为包含交回帧和统计回读的模拟吞吐量。完整测试协议和原始数据见[六引擎同任务对比](https://github.com/FelixJiashengFu/particle-rust-dance/blob/v0.23.0/benchmarks/v0.23.0/README.md)。
+
+**离线对比图**　双击解压目录下的 `docs/Engine-Comparison.zh-CN.html`，可以按规模和交帧频率查看六种选择的性能、五次实测范围和能量变化。
+
 ## English
 
 **Particle/Dance · GPU is first in the list and starts every normal Studio session.** Find **Engine** below the Workbench tabs. Click **…** for details. To compare engines pause with Space, switch, step with `.`, then press Space to continue. Leave replay before switching. Studio always uses wgpu to draw the scene.
@@ -49,6 +55,10 @@ The four built-in engines are GPU (`native`), the parallel CPU cell grid (`cpu`)
 Both adapters accept 1–8,192 particles in periodic 2D or 3D NVE dynamics with fixed volume and velocity Verlet. Every species pair needs a force-shifted LJ interaction (`shiftedForceCutoff`) or WCA. Each cutoff must fit `minGridSize` and be less than half the shortest active box edge. Imported positions must be in the box, IDs unique and masses consistent with species. Use z = 0 for a plane. External runs exclude other potentials, fields, reactions, annealing, electrostatics, thermostats, barostats, drift removal, compensated drift and magnetic rotation. Changing the physical model, resetting, replacing a frame, spawning or actuating a brush returns external runs to Particle/Dance with a notice.
 
 Switches retain particle identities, positions, full-step velocities, unwrapped displacement, step, time and timeline. An unsuccessful switch keeps the current solver. A worker failure pauses at the last accepted frame, ready to resume on the native engine. Rounding, force limits and interaction ranges can differ. Record the switch step and versions, and use separate runs from one initial frame for quantitative comparisons.
+
+**Performance in v0.23.0.** Small grids can bin particles in one GPU workgroup. The sparse CPU index uses occupancy bits to locate nonempty ranges. The Studio bridge streams float64 positions and float32 velocities and forces, retaining the force and energy checks. If an external single step is slow, automatic playback can show the last committed frame while waiting. A manual step consumes an outstanding step exactly once. Explicit manual steps and fast-provider multi-step batches can still wait for the provider.
+
+Run `particle-dance engine-bench --engine native --side 10 --steps 1000 --batch 4` and vary only the engine to compare completed simulation steps including frame delivery and statistics readback. See the [protocol and measurements](https://github.com/FelixJiashengFu/particle-rust-dance/blob/v0.23.0/benchmarks/v0.23.0/README.md).
 
 ## Setup
 
