@@ -40,7 +40,7 @@ Windows 用户可先把 ZIP 完整解压到有写入权限的文件夹。`Studio
 
 **v0.23.0 性能与复测**　小网格可在一个 GPU 工作组中完成分箱。稀疏 CPU 索引按占用位图定位非空网格。外部引擎在传输数值时保留双精度位置、单精度速度和受力，工作室继续核对每帧的力和势能。自动播放时，如果外部引擎单步尚未返回，工作室可先显示上一个完整帧。暂停期间的单步会接收等待中的那一步。显式手动单步和快速引擎的多步批次仍可能等待计算完成。
 
-从终端运行 `particle-dance engine-bench --engine native --side 10 --steps 1000 --batch 4`，然后只改变引擎参数。单次输出为包含交回帧和统计回读的模拟吞吐量。完整测试协议和原始数据见[六引擎同任务对比](https://github.com/FelixJiashengFu/particle-rust-dance/blob/v0.23.0/benchmarks/v0.23.0/README.md)。
+从终端运行 `particle-dance engine-bench --engine native --side 10 --steps 1000 --batch 4`，然后只改变引擎参数。单次输出为包含交回帧和统计回读的模拟吞吐量。[六引擎实测说明](release-notes/v0.23.0.md)列出了复测命令，完整协议和逐次记录见[原始数据包](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-Engine-Data.zip)。
 
 **离线对比图**　双击解压目录下的 `docs/Engine-Comparison.zh-CN.html`，可以按规模和交帧频率查看六种选择的性能、五次实测范围和能量变化。
 
@@ -58,7 +58,7 @@ Switches retain particle identities, positions, full-step velocities, unwrapped 
 
 **Performance in v0.23.0.** Small grids can bin particles in one GPU workgroup. The sparse CPU index uses occupancy bits to locate nonempty ranges. The Studio bridge streams float64 positions and float32 velocities and forces, retaining the force and energy checks. If an external single step is slow, automatic playback can show the last committed frame while waiting. A manual step consumes an outstanding step exactly once. Explicit manual steps and fast-provider multi-step batches can still wait for the provider.
 
-Run `particle-dance engine-bench --engine native --side 10 --steps 1000 --batch 4` and vary only the engine to compare completed simulation steps including frame delivery and statistics readback. See the [protocol and measurements](https://github.com/FelixJiashengFu/particle-rust-dance/blob/v0.23.0/benchmarks/v0.23.0/README.md).
+Run `particle-dance engine-bench --engine native --side 10 --steps 1000 --batch 4` and vary only the engine to compare completed simulation steps including frame delivery and statistics readback. See the [six-engine study notes](release-notes/v0.23.0.md) for examples and the [data archive](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-Engine-Data.zip) for the full protocol and individual trials.
 
 ## Setup
 
