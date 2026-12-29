@@ -140,6 +140,7 @@ fn main() -> anyhow::Result<()> {
         Some(Command::Umbrella(args)) => umbrella::run(args),
         Some(Command::Landscape(args)) => landscape::run(*args),
         Some(Command::Bench(args)) => headless::cmd_bench(args),
+        Some(Command::EngineBench(args)) => headless::engine_bench::run(args),
         Some(Command::Render(args)) => headless::cmd_render(args),
         Some(Command::Validate(args)) => config_io::cmd_validate(&args.configs),
         Some(Command::CheckForces(args)) => headless::cmd_check_forces(*args),
