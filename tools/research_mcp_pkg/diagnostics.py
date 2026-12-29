@@ -90,10 +90,39 @@ def _parse_observables_map(raw_obs: dict[str, Any], seeds: list[int]) -> dict[st
     return observables
 
 
+def _available_v1_columns(primary: str, raw_obs: dict[str, Any] | None) -> list[str]:
+    cols = {primary}
+    if raw_obs is not None:
+        cols.update(k for k in raw_obs if isinstance(k, str) and COLUMN_RE.fullmatch(k))
+    return sorted(cols)
+
+
+def _available_v2_columns(
+    primary: str, raw_obs: dict[str, Any] | None, conditions: list[dict[str, Any]]
+) -> list[str]:
+    cols = {primary}
+    if raw_obs is not None:
+        cols.update(k for k in raw_obs if isinstance(k, str) and COLUMN_RE.fullmatch(k))
+    if conditions and all(isinstance(c.get("observables"), dict) for c in conditions):
+        cols.update(set.intersection(*(set(c["observables"]) for c in conditions)))
+    return sorted(cols)
+
+
+def _require_available_column(column: str, primary: str, available: list[str]) -> None:
+    if column != primary:
+        listed = ", ".join(available)
+        raise QueryValidationError(
+            f"observable column {column!r} is not available in diagnostics; available columns: {listed}"
+        )
+
+
 def _sampling_diagnostics_v1(
     directory: int, study: str, meta: dict[str, Any], column: str | None
 ) -> dict[str, Any]:
     data = _json(directory, "diagnostics.json", MAX_STUDY_JSON)
+    primary_col = data.get("column")
+    _require(isinstance(primary_col, str) and COLUMN_RE.fullmatch(primary_col))
+    assert isinstance(primary_col, str)
     sk_start = data.get("sk_start_step")
     _require(sk_start is None or (type(sk_start) is int and 0 <= sk_start < 2**64))
     sk_mode = data.get("sk_window_mode")
@@ -106,7 +135,7 @@ def _sampling_diagnostics_v1(
         if raw_obs is not None and column in raw_obs:
             _, parsed = _parse_observable_entry(raw_obs[column], meta["seeds"])
         else:
-            _require(column == data.get("column"))
+            _require_available_column(column, primary_col, _available_v1_columns(primary_col, raw_obs))
             parsed = _parse_observable_diag(data, meta["seeds"], ".csv")
         return dict(
             study=study,
@@ -318,7 +347,9 @@ def _sampling_diagnostics_v2(
                 conditions=[_cut_condition(c) for c in projected],
                 **extra_meta,
             )
-        _require(column == data.get("column"))
+        _require_available_column(
+            column, data["column"], _available_v2_columns(data["column"], raw_obs, conditions)
+        )
         return dict(
             study=study,
             study_kind=meta["study_kind"],

@@ -12,7 +12,8 @@ from typing import Any
 import numpy as np
 
 MIN_SAMPLES = 8
-THERMO_COLUMNS = ("potential_energy", "temperature", "pressure", "kinetic_energy")
+THERMO_COLUMNS = ("potential_energy", "temperature", "pressure", "kinetic_energy", "volume")
+OPTIONAL_THERMO_COLUMNS = frozenset({"volume"})
 ORDER_COLUMNS_2D = ("mean_abs_psi6", "global_psi6")
 ORDER_COLUMNS_3D = ("mean_q6", "global_q6")
 
@@ -389,6 +390,38 @@ def _order_columns_for(path):
     raise ValueError(f"{Path(path).name}: unrecognized bond-order columns")
 
 
+def _is_finite_cell(raw: str) -> bool:
+    if raw == "":
+        return False
+    try:
+        return math.isfinite(float(raw))
+    except ValueError:
+        return False
+
+
+def _row_in_window(step: int, start: int, stop: int | None) -> bool:
+    return step >= start and (stop is None or step <= stop)
+
+
+def _file_has_complete_column(path: Path, column: str, start: int, stop: int | None) -> bool:
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        rows = csv.reader((line for line in f if not line.startswith("#")), strict=True)
+        header = next(rows, [])
+        if column not in header or "step" not in header:
+            return False
+        i_step, i_col = header.index("step"), header.index(column)
+        for row in rows:
+            if len(row) != len(header):
+                return False
+            try:
+                step = int(row[i_step])
+            except ValueError:
+                return False
+            if _row_in_window(step, start, stop) and not _is_finite_cell(row[i_col]):
+                return False
+    return True
+
+
 def diagnose_bundle(
     thermo_paths,
     order_paths=None,
@@ -404,6 +437,11 @@ def diagnose_bundle(
         raise ValueError("thermo_columns must include potential_energy")
     observables = {}
     for col in thermo_columns:
+        if col in OPTIONAL_THERMO_COLUMNS and (
+            not thermo_paths
+            or not all(_file_has_complete_column(p, col, start_step, stop_step) for p in thermo_paths)
+        ):
+            continue
         diag = diagnose(thermo_paths, col, start_step=start_step, stop_step=stop_step, detect=detect)
         observables[col] = dict(
             column=diag["column"],
