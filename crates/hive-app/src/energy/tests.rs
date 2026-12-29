@@ -43,12 +43,14 @@ fn embedded_examples_export_even_without_source_tree() {
         let html = fs::read_to_string(first.join("index.html")).unwrap();
         assert!(!html.contains("__ENERGY_DATA__"));
         assert!(html.contains(result["source_sha256"].as_str().unwrap()));
+        assert!(first.join("manifest.json").is_file());
+        assert!(first.join("ro-crate-metadata.json").is_file());
         assert_eq!(
             fs::read_to_string(first.join("SHA256SUMS.txt"))
                 .unwrap()
                 .lines()
                 .count(),
-            4
+            6
         );
     }
 }

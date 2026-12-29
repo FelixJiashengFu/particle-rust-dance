@@ -129,7 +129,7 @@ def verify(directory):  # noqa: C901 - legacy function predating C901 gate
     elif schema == SCHEMA_V2:
         meta, conditions = validate_manifest_v2(manifest)
         required = required_v2_files(meta["study_kind"], manifest)
-        config_hash = meta.get("config_sha256") if meta["study_kind"] in ("research", "sweep") else None
+        config_hash = meta.get("config_sha256") if "config.yml" in entries else None
         if meta["study_kind"] in ("research", "sweep"):
             required |= {c["config_file"] for c in conditions if c["config_file"]}
         if meta["study_kind"] == "zao" and "molecule.json" in entries:
@@ -179,9 +179,9 @@ def diagnose_bundle(  # noqa: C901 - legacy function predating C901 gate
     if manifest.get("schema") != SCHEMA_V2:
         raise ValueError("diagnose requires a hive-study/2 bundle")
     kind = manifest.get("study_kind")
-    if kind == "zao":
+    if kind not in ("research", "sweep", "lab"):
         raise ValueError(
-            "PyMBAR time-series diagnostics apply only to MD and lab studies, not zao conformer bundles"
+            f"PyMBAR time-series diagnostics apply only to MD and lab studies, not {kind!r} bundles"
         )
     seeds = manifest.get("seeds")
     conditions = manifest.get("conditions")

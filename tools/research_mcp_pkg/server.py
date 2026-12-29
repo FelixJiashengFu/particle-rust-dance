@@ -7,22 +7,25 @@ from pathlib import Path
 from typing import Any
 
 from research_mcp_pkg.curves import _thermo_curve, order_curve_data, structure_factor_data
+from research_mcp_pkg.deepmd import deepmd_summary_data
 from research_mcp_pkg.diagnostics import order_summary_data, sampling_diagnostics_data
+from research_mcp_pkg.energy import energy_summary_data
+from research_mcp_pkg.fluid import fluid_summary_data
 from research_mcp_pkg.io import _directory
+from research_mcp_pkg.landscape import landscape_summary_data
 from research_mcp_pkg.paired import paired_comparison_data
 from research_mcp_pkg.projections import qm_results_data
 from research_mcp_pkg.studies import list_studies_data, seed_summary_data, study_conditions_data
+from research_mcp_pkg.umbrella import umbrella_summary_data
 from research_mcp_pkg.zao import zao_conformer_summary_data
 
-CLI_DESCRIPTION = (
-    "Serve completed HIVE research, sweep, lab, and zao bundles over read-only MCP stdio (macOS/Linux)."
-)
+CLI_DESCRIPTION = "Serve completed HIVE hive-study/2 bundles over read-only MCP stdio (macOS/Linux)."
 
 
 def _register_discovery_tools(mcp: Any, root: int, read_only: Any) -> None:
     @mcp.tool(annotations=read_only)
     def list_studies(offset: int = 0, limit: int = 10) -> dict[str, object]:
-        """List research, sweep, lab, and zao studies with seeds, kind, units, and OpenMM status, and name skipped folders with a reason. Limit 1..50."""
+        """List hive-study/2 studies (research, sweep, lab, zao, energy, deepmd, umbrella, landscape, fluid) with seeds, kind, units, and OpenMM status, and name skipped folders with a reason. Limit 1..50."""
         return list_studies_data(root, offset=offset, limit=limit)
 
     @mcp.tool(annotations=read_only)
@@ -204,6 +207,31 @@ def _register_summary_tools(mcp: Any, root: int, read_only: Any) -> None:
     def zao_conformer_summary(study: str) -> dict[str, object]:
         """Read allowlisted ZAO molecule metadata, conformer energies, and embedding dims, or unavailable status."""
         return zao_conformer_summary_data(root, study)
+
+    @mcp.tool(annotations=read_only)
+    def energy_summary(study: str) -> dict[str, object]:
+        """Read allowlisted particle-energy/1 metrics, provenance SHA-256, synthetic flag, and warnings, or unavailable status."""
+        return energy_summary_data(root, study)
+
+    @mcp.tool(annotations=read_only)
+    def deepmd_summary(study: str) -> dict[str, object]:
+        """Read allowlisted cyclohexane-se-a/1 domain caveat, model SHA-256, units, and observables summary, or unavailable status."""
+        return deepmd_summary_data(root, study)
+
+    @mcp.tool(annotations=read_only)
+    def umbrella_summary(study: str) -> dict[str, object]:
+        """Read allowlisted particle-umbrella/1 WHAM profile stats, overlap, bootstrap summary, and warnings, or unavailable status."""
+        return umbrella_summary_data(root, study)
+
+    @mcp.tool(annotations=read_only)
+    def landscape_summary(study: str) -> dict[str, object]:
+        """Read allowlisted particle-landscape/1 surface stats, Kish ESS, region delta F, and sampling warnings, or unavailable status."""
+        return landscape_summary_data(root, study)
+
+    @mcp.tool(annotations=read_only)
+    def fluid_summary(study: str) -> dict[str, object]:
+        """Read allowlisted particle-fluid-state/1 or particle-fluid-viscosity/1 observables, runs, and scientific warnings, or unavailable status."""
+        return fluid_summary_data(root, study)
 
 
 def server(root: int) -> Any:

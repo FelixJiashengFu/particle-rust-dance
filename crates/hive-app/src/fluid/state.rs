@@ -9,7 +9,7 @@ use hive_analytics::fluid::response::{
 use hive_core::{BarostatCounts, BarostatMode, SimulationConfig, StatsSample};
 use serde::Serialize;
 
-use super::export::Stage;
+use super::export::{FluidBundleMeta, Stage};
 use super::setup::{dimensions, target_temperature, Common};
 use crate::headless::SimBackend;
 
@@ -133,7 +133,16 @@ pub fn run(args: &Args) -> Result<()> {
     study.write_samples(&stage)?;
     let report = study.report();
     report.print();
-    stage.finish(&cfg, &study.summary(&report), &report)
+    let meta = FluidBundleMeta {
+        mode: "state",
+        backend: study.backend,
+        seeds: &args.common.seeds,
+        steps: u64::from(args.common.steps),
+        samples_csv: Some("samples.csv"),
+        viscosity_csv: None,
+        displacement_csv: None,
+    };
+    stage.finish(&cfg, &study.summary(&report), &report, &meta)
 }
 
 /// Samples one equilibrated run and saves its last frame.

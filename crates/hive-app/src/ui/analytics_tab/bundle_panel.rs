@@ -68,6 +68,11 @@ fn kind_label(kind: StudyKind, lang: UiLang) -> &'static str {
         StudyKind::Sweep => lang.tr(Msg::BundleKindSweep),
         StudyKind::Lab => lang.tr(Msg::LabName),
         StudyKind::Zao => lang.tr(Msg::ZaoOpen),
+        StudyKind::Energy => "Energy",
+        StudyKind::Deepmd => "DeePMD",
+        StudyKind::Umbrella => "Umbrella",
+        StudyKind::Landscape => "Landscape",
+        StudyKind::Fluid => "Fluid",
     }
 }
 

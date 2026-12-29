@@ -1,6 +1,9 @@
 use super::{Regions, Selection, Study};
-use crate::study_bundle::{sha256_file, sha256_hex};
-use anyhow::{ensure, Context, Result};
+use crate::study_bundle::{
+    publish_staged_dir, seal_bundle, sha256_hex, validate_output_dir, write_manifest_json,
+    DiagnosticsStatus, StudyArtifacts, StudyKind, StudyManifestV2, STUDY_SCHEMA_V2,
+};
+use anyhow::{ensure, Result};
 use hive_analytics::landscape::{Cell, Surface};
 use serde::Serialize;
 use serde_json::Value;
@@ -140,10 +143,7 @@ fn tables(dir: &Path, study: &Study) -> Result<()> {
 }
 
 pub(super) fn write(study: &Study, out: &Path, check: Option<&Value>) -> Result<()> {
-    ensure!(
-        out.symlink_metadata().is_err(),
-        "Choose a new output folder"
-    );
+    validate_output_dir(out, false)?;
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -174,21 +174,56 @@ pub(super) fn write(study: &Study, out: &Path, check: Option<&Value>) -> Result<
         )?;
     }
     tables(&stage, study)?;
-    let mut paths = fs::read_dir(&stage)?
-        .map(|e| e.map(|e| e.path()))
-        .collect::<std::io::Result<Vec<_>>>()?;
-    paths.sort();
-    let mut sums = String::new();
-    for p in paths {
-        let name = p.file_name().context("Missing filename")?.to_string_lossy();
-        sums.push_str(&format!("{}  {name}\n", sha256_file(&p)?));
-    }
-    fs::write(stage.join("SHA256SUMS.txt"), sums)?;
-    ensure!(
-        out.symlink_metadata().is_err(),
-        "Output directory already exists"
-    );
-    fs::rename(stage, out)?;
+    let preset = study
+        .data
+        .metadata
+        .get("source")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .map(str::to_string);
+    let manifest = StudyManifestV2 {
+        schema: STUDY_SCHEMA_V2.to_string(),
+        study_kind: StudyKind::Landscape,
+        name: "Particle/Dance · Free-Energy Landscape".to_string(),
+        preset,
+        backend: "landscape".to_string(),
+        seeds: vec![0],
+        steps: 0,
+        units: "reduced".to_string(),
+        length_unit: None,
+        energy_unit: None,
+        binary_version: env!("CARGO_PKG_VERSION").to_string(),
+        config_sha256: None,
+        parameter_axes: Vec::new(),
+        conditions: Vec::new(),
+        artifacts: StudyArtifacts {
+            landscape_json: Some("landscape.json".to_string()),
+            paired_csv: Some("paired.csv".to_string()),
+            cells_csv: Some("cells.csv".to_string()),
+            marginals_csv: Some("marginals.csv".to_string()),
+            paired_metadata_json: study
+                .data
+                .sidecar
+                .as_ref()
+                .map(|_| "paired.csv.json".to_string()),
+            benchmark_json: check.map(|_| "benchmark.json".to_string()),
+            report_html: Some("index.html".to_string()),
+            diagnostics: None,
+            ro_crate: "ro-crate-metadata.json".to_string(),
+            ..Default::default()
+        },
+        diagnostics: DiagnosticsStatus::unavailable(),
+        openmm_passed: None,
+        failed_runs: Vec::new(),
+        execution: None,
+    };
+    write_manifest_json(&stage, &manifest)?;
+    seal_bundle(
+        &stage,
+        "Particle/Dance · Free-Energy Landscape",
+        "2D equilibrium probability and free-energy landscape (particle-landscape/1).",
+    )?;
+    publish_staged_dir(&stage, out, false)?;
     Ok(())
 }
 

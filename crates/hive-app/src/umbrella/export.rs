@@ -1,5 +1,8 @@
 use super::{bootstrap::Bootstrap, Args, Input};
-use crate::study_bundle::{sha256_file, sha256_hex};
+use crate::study_bundle::{
+    publish_staged_dir, seal_bundle, sha256_hex, validate_output_dir, write_manifest_json,
+    DiagnosticsStatus, StudyArtifacts, StudyKind, StudyManifestV2, STUDY_SCHEMA_V2,
+};
 use anyhow::{ensure, Result};
 use hive_analytics::umbrella::Profile;
 use serde::Serialize;
@@ -176,6 +179,7 @@ pub(super) fn write(
         warnings: &warnings,
     };
     let out = &args.out;
+    validate_output_dir(out, false)?;
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -191,12 +195,45 @@ pub(super) fn write(
         HTML.replace("__WHAM_DATA__", &payload.replace('<', "\\u003c")),
     )?;
     fs::write(stage.join("profile.json"), payload)?;
-    let mut hashes = String::new();
-    for name in ["profile.json", "index.html", "profile.csv", "overlap.csv"] {
-        hashes.push_str(&format!("{}  {name}\n", sha256_file(&stage.join(name))?));
-    }
-    fs::write(stage.join("SHA256SUMS.txt"), hashes)?;
-    ensure!(out.symlink_metadata().is_err(), "output already exists");
-    fs::rename(stage, out)?;
+    let (units, length_unit, energy_unit) = match args.unit.as_str() {
+        "nm" | "angstrom" => ("physical", Some(args.unit.clone()), Some("kBT".to_string())),
+        _ => ("reduced", None, None),
+    };
+    let manifest = StudyManifestV2 {
+        schema: STUDY_SCHEMA_V2.to_string(),
+        study_kind: StudyKind::Umbrella,
+        name: "Particle/Dance · Umbrella WHAM".to_string(),
+        preset: None,
+        backend: "umbrella".to_string(),
+        seeds: vec![args.seed],
+        steps: 0,
+        units: units.to_string(),
+        length_unit,
+        energy_unit,
+        binary_version: env!("CARGO_PKG_VERSION").to_string(),
+        config_sha256: None,
+        parameter_axes: Vec::new(),
+        conditions: Vec::new(),
+        artifacts: StudyArtifacts {
+            profile_json: Some("profile.json".to_string()),
+            profile_csv: Some("profile.csv".to_string()),
+            overlap_csv: Some("overlap.csv".to_string()),
+            report_html: Some("index.html".to_string()),
+            diagnostics: None,
+            ro_crate: "ro-crate-metadata.json".to_string(),
+            ..Default::default()
+        },
+        diagnostics: DiagnosticsStatus::unavailable(),
+        openmm_passed: None,
+        failed_runs: Vec::new(),
+        execution: None,
+    };
+    write_manifest_json(&stage, &manifest)?;
+    seal_bundle(
+        &stage,
+        "Particle/Dance · Umbrella WHAM",
+        "Harmonic umbrella WHAM free-energy profile (particle-umbrella/1).",
+    )?;
+    publish_staged_dir(&stage, out, false)?;
     Ok(warnings)
 }

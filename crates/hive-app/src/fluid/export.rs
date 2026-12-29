@@ -10,7 +10,10 @@ use serde::Serialize;
 
 use crate::export_helpers::save_xyz;
 use crate::headless::SimBackend;
-use crate::study_bundle::{publish_staged_dir, seal_bundle};
+use crate::study_bundle::{
+    publish_staged_dir, seal_bundle, sha256_hex, write_manifest_json, DiagnosticsStatus,
+    StudyArtifacts, StudyKind, StudyManifestV2, STUDY_SCHEMA_V2,
+};
 
 const HTML: &str = include_str!("report.html");
 
@@ -123,6 +126,17 @@ pub fn thinned(x: &[f64], y: &[f64], limit: usize) -> (Vec<f64>, Vec<f64>) {
     (mean(x), mean(y))
 }
 
+/// Metadata needed to emit a `hive-study/2` manifest for a fluid study.
+pub struct FluidBundleMeta<'a> {
+    pub mode: &'static str,
+    pub backend: &'a str,
+    pub seeds: &'a [u64],
+    pub steps: u64,
+    pub samples_csv: Option<&'static str>,
+    pub viscosity_csv: Option<&'static str>,
+    pub displacement_csv: Option<&'static str>,
+}
+
 /// Files of a study, collected next to the final directory and moved there when complete.
 pub struct Stage {
     dir: tempfile::TempDir,
@@ -171,22 +185,62 @@ impl Stage {
         Ok(())
     }
 
-    /// Adds the summary, the configuration and the report, then publishes the directory.
+    /// Adds the summary, the configuration, the report, and `manifest.json`, then publishes the directory.
     pub fn finish(
         self,
         cfg: &SimulationConfig,
         summary: &impl Serialize,
         report: &Report,
+        meta: &FluidBundleMeta<'_>,
     ) -> Result<()> {
         let mut json = serde_json::to_string_pretty(summary)?;
         json.push('\n');
         fs::write(self.path("summary.json"), json)?;
-        fs::write(self.path("config.yml"), serialize_yaml_config(cfg)?)?;
+        let config_yml = serialize_yaml_config(cfg)?;
+        let config_sha256 = sha256_hex(config_yml.as_bytes());
+        fs::write(self.path("config.yml"), config_yml)?;
         let payload = serde_json::to_string(report)?.replace('<', "\\u003c");
         fs::write(
             self.path("index.html"),
             HTML.replace("__REPORT__", &payload),
         )?;
+        let name = if cfg.name.is_empty() {
+            report.title.en.clone()
+        } else {
+            cfg.name.clone()
+        };
+        let manifest = StudyManifestV2 {
+            schema: STUDY_SCHEMA_V2.to_string(),
+            study_kind: StudyKind::Fluid,
+            name,
+            preset: Some(meta.mode.to_string()),
+            backend: meta.backend.to_string(),
+            seeds: meta.seeds.to_vec(),
+            steps: meta.steps,
+            units: "reduced".to_string(),
+            length_unit: None,
+            energy_unit: None,
+            binary_version: env!("CARGO_PKG_VERSION").to_string(),
+            config_sha256: Some(config_sha256),
+            parameter_axes: Vec::new(),
+            conditions: Vec::new(),
+            artifacts: StudyArtifacts {
+                summary_json: Some("summary.json".to_string()),
+                config_yml: Some("config.yml".to_string()),
+                samples_csv: meta.samples_csv.map(str::to_string),
+                viscosity_csv: meta.viscosity_csv.map(str::to_string),
+                displacement_csv: meta.displacement_csv.map(str::to_string),
+                report_html: Some("index.html".to_string()),
+                diagnostics: None,
+                ro_crate: "ro-crate-metadata.json".to_string(),
+                ..Default::default()
+            },
+            diagnostics: DiagnosticsStatus::unavailable(),
+            openmm_passed: None,
+            failed_runs: Vec::new(),
+            execution: None,
+        };
+        write_manifest_json(self.dir.path(), &manifest)?;
         seal_bundle(self.dir.path(), &report.title.en, &report.subtitle)?;
         publish_staged_dir(self.dir.path(), &self.out, false)?;
         println!("Report: {}", self.out.join("index.html").display());
