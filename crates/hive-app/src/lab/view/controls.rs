@@ -101,9 +101,11 @@ impl Laboratory {
             match parse_yaml_config(p.yaml) {
                 Ok(cfg) => {
                     let studio_fp = self.studio_fingerprint.clone();
+                    let dismissed_fp = self.dismissed_studio_fingerprint.take();
                     let pending = self.pending_studio_sync.take();
                     *self = Self::new(cfg, Some(p.id.to_string()), None, None, self.seed);
                     self.studio_fingerprint = studio_fp;
+                    self.dismissed_studio_fingerprint = dismissed_fp;
                     self.pending_studio_sync = pending;
                     self.preview(ui.ctx(), l);
                 }
@@ -441,6 +443,7 @@ impl Laboratory {
             let scan = self.scan;
             let last = self.last.clone();
             let studio_fp = self.studio_fingerprint.clone();
+            let dismissed_fp = self.dismissed_studio_fingerprint.take();
             let pending = self.pending_studio_sync.take();
             *self = Self::new(
                 self.cfg.clone(),
@@ -450,6 +453,7 @@ impl Laboratory {
                 42,
             );
             self.studio_fingerprint = studio_fp;
+            self.dismissed_studio_fingerprint = dismissed_fp;
             self.pending_studio_sync = pending;
             self.scan = scan;
             self.last = last;

@@ -240,7 +240,7 @@ fn switching_to_yaml_capture_preview_or_study_clears_trajectory_buffer() {
     // 2. Switching to Studio Capture clears trajectory.
     let mut lab = load_lab_with_trajectory(&path, &cfg);
     let snap = Arc::new(CpuSimulation::new(&cfg, 9).snapshot());
-    lab.sync_from_studio(cfg.clone(), None, Some(snap), None, 9);
+    lab.sync_from_studio(cfg.clone(), Some("21_graphene".into()), Some(snap), None, 9);
     lab.start(&ctx, Work::Capture, UiLang::En).unwrap();
     wait_job(&mut lab);
     assert!(!lab.trajectory.is_active());
