@@ -1,8 +1,10 @@
 # Particle/Dance
 
-[English](README.md) · **简体中文** · [下载 v0.22.1](https://github.com/FelixJiashengFu/particle-rust-dance/releases/tag/v0.22.1) · [中英文双语 PDF 使用手册](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.22.1/Particle-Dance-User-Guide.pdf) · [使用指南](docs/USER-GUIDE.zh-CN.md) · [技术参考](docs/REFERENCE.zh-CN.md)
+[English](README.md) · **简体中文** · [下载 v0.23.0](https://github.com/FelixJiashengFu/particle-rust-dance/releases/tag/v0.23.0) · [中英文双语 PDF 使用手册](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-User-Guide.pdf) · [使用指南](docs/USER-GUIDE.zh-CN.md) · [技术参考](docs/REFERENCE.zh-CN.md)
 
 Particle/Dance 是一款在本机运行的**分子动力学与电化学研究软件**。你可以在 GPU 上模拟粒子运动、回放轨迹，也可以直接在工作室的**能源实验室（Energy Lab）**里分析电解水制氢、电池容量衰减和电荷输运。
+
+**v0.23.0 · 同任务对比六种引擎**　每次启动仍默认使用 **Particle/Dance · GPU**。工作台支持三种 CPU 搜索方式及本地 OpenMM、LAMMPS。用 `engine-bench` 在相同初始条件下复测六种选择，逐帧记录耗时与能量。对比报告另附进程内存采样。 [中文对比报告](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-Engine-Comparison-zh-CN.pdf) · [原始数据和复现脚本](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-Engine-Data.zip) · [版本说明](docs/release-notes/v0.23.0.md)
 
 **v0.22.1 · 切换模拟引擎**　每次正常打开都先使用 **Particle/Dance · GPU**。在工作台标签下方的「引擎」菜单中，可选 CPU 常规网格、稀疏网格、逐对计算，也可为兼容的周期性 NVE 体系接入本地 OpenMM 或 LAMMPS。点击旁边的「…」即可载入 216 粒子的对比示例。[配置与使用说明](docs/ENGINE-SWITCHING.md) · [发布说明与升级提示](docs/release-notes/v0.22.1.md)
 
@@ -69,12 +71,12 @@ B0005 的第一次放电容量为 1.85649 Ah。以该值的 80% 为阈值，电�
 
 | 平台 | 压缩包 | 启动入口 |
 | --- | --- | --- |
-| Windows x86-64 | [ZIP](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.22.1/Particle-Dance-v0.22.1-windows-x86_64.zip) | `particle-dance.exe` |
-| macOS Apple Silicon | [TAR.GZ](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.22.1/Particle-Dance-v0.22.1-macos-aarch64.tar.gz) | `Particle-Dance.app` |
-| macOS Intel | [TAR.GZ](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.22.1/Particle-Dance-v0.22.1-macos-x86_64.tar.gz) | `Particle-Dance.app` |
-| Linux x86-64 · glibc 2.39+ | [TAR.GZ](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.22.1/Particle-Dance-v0.22.1-linux-x86_64.tar.gz) | `./particle-dance` |
+| Windows x86-64 | [ZIP](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-windows-x86_64.zip) | `particle-dance.exe` |
+| macOS Apple Silicon | [TAR.GZ](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-macos-aarch64.tar.gz) | `Particle-Dance.app` |
+| macOS Intel | [TAR.GZ](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-macos-x86_64.tar.gz) | `Particle-Dance.app` |
+| Linux x86-64 · glibc 2.39+ | [TAR.GZ](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-linux-x86_64.tar.gz) | `./particle-dance` |
 
-运行前请核对 [SHA-256 校验值](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.22.1/SHA256SUMS.txt)。Windows 程序未签名，macOS 应用使用临时签名，未经 Apple 公证。图形界面需要兼容的显卡和驱动，精简版 Ubuntu 桌面可能还需安装 `libxkbcommon-x11-0`。
+运行前请核对 [SHA-256 校验值](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/SHA256SUMS.txt)。Windows 程序未签名，macOS 应用使用临时签名，未经 Apple 公证。图形界面需要兼容的显卡和驱动，精简版 Ubuntu 桌面可能还需安装 `libxkbcommon-x11-0`。
 
 ## 用命令行复现
 
@@ -88,7 +90,7 @@ B0005 的第一次放电容量为 1.85649 Ah。以该值的 80% 为阈值，电�
 ./particle-dance energy transport tools/examples/energy/transport.csv --start 1 --stop 4 --lang zh --out out/ions
 ```
 
-从源码构建请运行 `cargo build --release --locked -p hive-app`，生成的二进制为 `target/release/particle-hive-rs`。[构建依赖](docs/REFERENCE.zh-CN.md#build) · [Python 分析与报告校验](docs/ENERGY.md) · [新版说明](docs/release-notes/v0.22.1.md)
+从源码构建请运行 `cargo build --release --locked -p hive-app`，生成的二进制为 `target/release/particle-hive-rs`。[构建依赖](docs/REFERENCE.zh-CN.md#build) · [Python 分析与报告校验](docs/ENERGY.md) · [新版说明](docs/release-notes/v0.23.0.md)
 
 ## 更多模拟与分析工具
 

@@ -4,6 +4,7 @@ mod bench;
 mod check_forces;
 mod checkpoint;
 mod driver;
+pub(crate) mod engine_bench;
 mod export;
 mod frame_analysis;
 mod json_report;

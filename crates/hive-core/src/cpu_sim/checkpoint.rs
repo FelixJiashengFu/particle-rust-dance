@@ -102,6 +102,22 @@ impl CpuSimulation {
         self.rebuild_grid();
         Ok(())
     }
+
+    /// Evaluate another frame of the same fixed-volume model, reusing the cell
+    /// index and force scratch. No integration step is taken. Incoming forces
+    /// are discarded so an external provider can be checked independently.
+    pub fn evaluate_live_frame(&mut self, state: &EngineState) -> anyhow::Result<EngineState> {
+        anyhow::ensure!(
+            state.box_size == self.effective_config.simulation.size,
+            "The frame has a different box"
+        );
+        self.restore_engine_state(state)?;
+        if !self.particles.is_empty() {
+            self.compute_local_counts();
+            self.last_virial = self.compute_all_forces();
+        }
+        Ok(self.engine_state())
+    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-# Particle/Dance v0.22.1 user guide
+# Particle/Dance v0.23.0 user guide
 
 [Research workflows, cross-checks and agent tools](RESEARCH.md)
 
@@ -1013,6 +1013,24 @@ For magnetic dynamics use `simulation.magneticRotation: true` to integrate the f
 ```
 
 `--config FILE` preserves the file's particle count, box and initialization and cannot be combined with `--preset` or `--counts`. Repeats restore the same warmed state and compare the final state digests. Any disagreement stops the benchmark. The table gives the median. The new JSON file records all timings, seed, system, input and state digests. Initialization, restoring checkpoints and digest calculation are outside the timed interval.
+
+### `engine-bench` on the shared Studio workload
+
+Open `docs/Engine-Comparison.zh-CN.html` in the extracted package to explore the published timings and energy traces offline in Chinese. Use the command below to measure your own computer.
+
+Each invocation runs the periodic 3D LJ example on one of `native` (default), `cpu`, `cpu-sparse`, `cpu-direct`, `openmm` or `lammps`. Use `--python` or `PARTICLE_DANCE_PYTHON` with the absolute path to a trusted interpreter for either external engine. All modes create a wgpu device.
+
+```sh
+./particle-dance engine-bench --engine native --side 10 \
+  --seed 42 --warmup 20 --steps 1000 --batch 4 \
+  --coordinates --out-json native-1000.json
+```
+
+`--side` is 5 to 20 (default 6, maximum 16 for all-pairs). The particle count is its cube. Box edges scale to keep density fixed. Defaults use 20 warmup steps, then 400 timed steps in batches of 4 with a shorter final batch if needed. The example takes 1,020 steps in total. For each comparison change only the engine and output path.
+
+Device setup and activation are timed separately. The main timer covers integration, frame delivery, external validation and a blocking GPU statistics readback. It excludes drawing, window events, warmup and file output. JSON records each batch, energies and endpoint digests.
+
+Use `--coordinates` to export unwrapped positions and velocities in ID order at both endpoints. Steps per second and display FPS are different metrics.
 
 ### `render [CONFIG_YML]`
 

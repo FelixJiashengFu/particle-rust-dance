@@ -1,5 +1,7 @@
 mod barostat;
 mod checkpoint;
+#[cfg(test)]
+mod compact_grid_tests;
 mod config;
 mod device;
 mod dynamics;
@@ -93,6 +95,8 @@ pub struct GpuSimulation {
     list_pipelines: Option<ListPipelines>,
     fixed_row_capacity: Option<u32>,
     visual_cache: VisualCacheState,
+    #[cfg(test)]
+    general_grid_only: bool,
     #[cfg(test)]
     visual_pass_stats: VisualPassStats,
     #[cfg(test)]
@@ -260,6 +264,8 @@ impl GpuSimulation {
             list_pipelines: None,
             fixed_row_capacity: None,
             visual_cache: VisualCacheState::default(),
+            #[cfg(test)]
+            general_grid_only: false,
             #[cfg(test)]
             visual_pass_stats: VisualPassStats::default(),
             #[cfg(test)]

@@ -525,6 +525,9 @@ jobs:
           python3 .github/manual/check_archives.py --tag "$TAG" --guide release-guide \
             --archives release-assets --digest "$EXPECTED"
 
+      - name: Check and stage the matching engine study when available
+        run: python3 .github/scripts/verify-engine-report.py --stage release-assets
+
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets
         run: |

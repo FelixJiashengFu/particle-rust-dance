@@ -222,11 +222,31 @@ impl Live {
         Ok(())
     }
 
+    fn recover(&mut self, err: &anyhow::Error) {
+        self.failure = Some(format!("{} · {err:#}", self.provider()));
+        self.solver = Solver::Gpu;
+        self.gpu.resume_gpu();
+    }
+
+    pub fn interactive_external(&mut self, passes: u32) -> u32 {
+        let Solver::External(ext) = &mut self.solver else {
+            return 0;
+        };
+        if passes == 0 {
+            return 0;
+        }
+        match ext.interactive(&mut self.gpu, passes) {
+            Ok(completed) => completed,
+            Err(err) => {
+                self.recover(&err);
+                0
+            }
+        }
+    }
+
     pub fn step_or_pause(&mut self, passes: u32) -> Result<()> {
         if let Err(err) = self.step(passes) {
-            self.failure = Some(format!("{} · {err:#}", self.provider()));
-            self.solver = Solver::Gpu;
-            self.gpu.resume_gpu();
+            self.recover(&err);
             return Err(err);
         }
         Ok(())
