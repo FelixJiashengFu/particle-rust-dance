@@ -54,6 +54,22 @@ fn compact_grid_produces_the_same_records_on_both_sides_of_group_boundaries() {
 }
 
 #[test]
+fn compact_grid_at_both_limits_computes_its_own_offsets() {
+    let cfg = model(4096, 16, false);
+    let Ok(mut gpu) = GpuSimulation::new_headless(&cfg, 42) else {
+        eprintln!("No GPU adapter");
+        return;
+    };
+    assert_eq!(gpu.buffers.total_cells, 256);
+    // Make any accidental dispatch of the general scan fail. The compact
+    // kernel has its own workgroup scan and must not depend on this plan.
+    gpu.buffers.prefix_sum_dispatch.num_l2 = u32::MAX;
+    gpu.step(3);
+    assert_eq!(gpu.step_count(), 3);
+    assert_eq!(gpu.engine_state().unwrap().step, 3);
+}
+
+#[test]
 #[ignore = "manual A/B throughput measurement on the current GPU"]
 fn measure_compact_grid() {
     let mut gpu = GpuSimulation::new_headless(&model(216, 3, true), 42).unwrap();
