@@ -1,4 +1,7 @@
-use super::{study::UNITS, tr, Panel, Picker, Source};
+use super::{
+    study::{DiscardMode, UNITS},
+    tr, Panel, Picker, Source,
+};
 use crate::ui::{
     i18n::{Msg, UiLang},
     theme,
@@ -91,8 +94,9 @@ impl Panel {
         let Some(data) = &self.data else { return };
         ui.heading(l.tr(Msg::EnergyOptions));
         ui.add_space(6.);
-        let defaults = data.settings;
+        let defaults = data.settings.clone();
         Self::grid(ui, l, &mut self.draft, data.meta.is_none());
+        Self::subset(ui, l, &mut self.draft, &data.window_labels);
         Self::bootstrap(ui, l, &mut self.draft);
         Self::solver(ui, l, &mut self.draft);
         ui.add_space(8.);
@@ -172,6 +176,90 @@ impl Panel {
             tr(l, "Bins", "分箱数", "Classes", "Klassen", "Інтервали"),
             DragValue::new(&mut s.bins).range(2..=16384),
         );
+    }
+
+    fn subset(ui: &mut Ui, l: UiLang, s: &mut super::Settings, labels: &[String]) {
+        ui.add_space(5.);
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(tr(
+                l,
+                "Equilibration discard",
+                "平衡期丢弃",
+                "Équilibration ignorée",
+                "Äquilibrierung verwerfen",
+                "Відкинути еквілібрацію",
+            ));
+            ui.selectable_value(
+                &mut s.discard_mode,
+                DiscardMode::Rows,
+                tr(l, "Rows", "行数", "Lignes", "Zeilen", "Рядки"),
+            );
+            ui.selectable_value(&mut s.discard_mode, DiscardMode::Percent, "%");
+        });
+        match s.discard_mode {
+            DiscardMode::Rows => number(
+                ui,
+                tr(
+                    l,
+                    "Initial rows / window",
+                    "每窗口丢弃前 N 行",
+                    "Lignes / fenêtre",
+                    "Zeilen / Fenster",
+                    "Рядків / вікно",
+                ),
+                DragValue::new(&mut s.discard_rows).range(0..=100_000),
+            ),
+            DiscardMode::Percent => number(
+                ui,
+                tr(
+                    l,
+                    "Initial % / window",
+                    "每窗口丢弃百分比",
+                    "% initial / fenêtre",
+                    "Anfangs-% / Fenster",
+                    "Початковий % / вікно",
+                ),
+                DragValue::new(&mut s.discard_percent)
+                    .range(0..=90)
+                    .suffix("%"),
+            ),
+        }
+        if !s.excluded.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                let excl = tr(
+                    l,
+                    "Excluded windows",
+                    "已排除窗口",
+                    "Fenêtres exclues",
+                    "Ausgeschlossene Fenster",
+                    "Виключені вікна",
+                );
+                ui.colored_label(theme::amber(), format!("{excl}: {}", s.excluded.len()));
+                if ui
+                    .small_button(tr(
+                        l,
+                        "Restore all",
+                        "全部恢复",
+                        "Tout rétablir",
+                        "Alle aktivieren",
+                        "Відновити всі",
+                    ))
+                    .clicked()
+                {
+                    s.excluded.clear();
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for label in labels {
+                    if !s.excluded.contains(label) {
+                        continue;
+                    }
+                    if ui.small_button(format!("+ {label}")).clicked() {
+                        s.excluded.remove(label);
+                    }
+                }
+            });
+        }
     }
 
     fn bootstrap(ui: &mut Ui, l: UiLang, s: &mut super::Settings) {
