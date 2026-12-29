@@ -636,11 +636,13 @@ particle-cv --topology fresh/rotors.pdb --trajectory fresh/rotors.xtc \
 ```sh
 ./particle-dance lab --preset 21 --sweep strain-x \
   --values=0,1,2 --baseline 0 --seeds 17,42 \
-  --steps 24 --discard 12 --samples 3 \
+  --steps 24 --discard 12 --samples 3 --plane xy \
   --export-seed 42 --export-step 20 --out strain-test
 ```
 
-采样步为 16、20 和 24。`--baseline 0` 指定首个条件作为配对基线。`--export-seed` 和 `--export-step` 从已采样的帧中选择一帧写入 `sites.csv` 和 `modes.csv`。用 `--center`、`--neighbor`、`--cutoff`、`--target` 和 `--angle` 定义近邻条件。用 `--plane`、`--order` 和 `--scatter-species` 指定倒空间截面。运行 `gui --bundle strain-test` 可重新打开研究包。
+采样步为 16、20 和 24。`--baseline 0` 指定首个条件作为配对基线。`--export-seed` 和 `--export-step` 从已采样的帧中选择一帧写入 `sites.csv` 和 `modes.csv`。
+
+用 `--center`、`--neighbor`、`--cutoff`、`--target` 和 `--angle` 定义近邻条件。示例选择 xy 倒空间截面。用 `--plane` 可切换到 xz 或 yz，用 `--order` 设置指数范围，用 `--scatter-species` 筛选物种。运行 `gui --bundle strain-test` 可重新打开研究包。
 
 ## 多组分接触与混合度
 

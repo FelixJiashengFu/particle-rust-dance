@@ -636,11 +636,13 @@ Use `lab --sweep` to compare `strain-x`, `strain-y`, `strain-z`, `strain-iso` or
 ```sh
 ./particle-dance lab --preset 21 --sweep strain-x \
   --values=0,1,2 --baseline 0 --seeds 17,42 \
-  --steps 24 --discard 12 --samples 3 \
+  --steps 24 --discard 12 --samples 3 --plane xy \
   --export-seed 42 --export-step 20 --out strain-test
 ```
 
-The retained steps are 16, 20 and 24. `--baseline 0` selects the first condition for paired differences. `--export-seed` and `--export-step` choose one of the retained frames for `sites.csv` and `modes.csv`. Use `--center`, `--neighbor`, `--cutoff`, `--target` and `--angle` to define the shell. `--plane`, `--order` and `--scatter-species` select the reciprocal section. Open the saved study with `gui --bundle strain-test`.
+The retained steps are 16, 20 and 24. `--baseline 0` selects the first condition for paired differences. `--export-seed` and `--export-step` choose one retained frame for `sites.csv` and `modes.csv`.
+
+Define the shell with `--center`, `--neighbor`, `--cutoff`, `--target` and `--angle`. The example uses the xy reciprocal section. Choose xz or yz with `--plane`, set the index range with `--order` and filter with `--scatter-species`. Open the saved study with `gui --bundle strain-test`.
 
 ## Contact mixing across species
 
