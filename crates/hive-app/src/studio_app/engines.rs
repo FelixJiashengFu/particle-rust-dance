@@ -185,14 +185,23 @@ impl StudioApp {
                         passes.min(self.engines.batch_limit.max(1))
                     };
                     let start = std::time::Instant::now();
-                    match self.session.sim.step(passes) {
-                        Ok(()) => {
+                    let external = self.session.state.chrome.engine.active.external();
+                    let result = if external {
+                        self.session.sim.interactive_external(passes)
+                    } else {
+                        self.session.sim.step(passes).map(|()| passes)
+                    };
+                    match result {
+                        Ok(0) => self.engines.batch_limit = 1,
+                        Ok(completed) => {
                             if !native {
-                                let target = passes as f64 * 0.025 / start.elapsed().as_secs_f64();
+                                let budget = if external { 0.012 } else { 0.025 };
+                                let target =
+                                    completed as f64 * budget / start.elapsed().as_secs_f64();
                                 self.engines.batch_limit = (target as u32)
-                                    .clamp(1, (passes * 2).min(MAX_PASSES_PER_FRAME));
+                                    .clamp(1, (completed * 2).min(MAX_PASSES_PER_FRAME));
                             }
-                            passes_executed = passes;
+                            passes_executed = completed;
                         }
                         Err(err) => self
                             .session

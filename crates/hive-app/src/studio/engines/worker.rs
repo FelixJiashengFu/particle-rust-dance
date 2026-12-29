@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
@@ -12,6 +12,7 @@ use crate::python::interpreter;
 
 #[derive(Debug)]
 pub(super) struct Frame {
+    pub received: Instant,
     pub step: u64,
     pub provider: String,
     pub positions: Vec<[f64; 3]>,
@@ -60,6 +61,7 @@ fn read_frame(input: &mut impl BufRead, expected: usize) -> Result<Frame> {
             }
         };
     let mut frame = Frame {
+        received: Instant::now(),
         step,
         provider,
         energy,
@@ -94,6 +96,7 @@ fn read_frame(input: &mut impl BufRead, expected: usize) -> Result<Frame> {
                 .all(|v| v.is_finite()),
         "Non-finite engine frame"
     );
+    frame.received = Instant::now();
     Ok(frame)
 }
 
@@ -171,6 +174,14 @@ impl Worker {
         self.frames
             .recv_timeout(Duration::from_secs(20))
             .context("Engine stopped responding")?
+    }
+
+    pub fn receive_within(&self, limit: Duration) -> Result<Option<Frame>> {
+        match self.frames.recv_timeout(limit) {
+            Ok(value) => value.map(Some),
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(mpsc::RecvTimeoutError::Disconnected) => bail!("Engine exited"),
+        }
     }
 
     pub fn exchange(&self, request: Vec<u8>) -> Result<Frame> {
