@@ -412,7 +412,7 @@ impl Laboratory {
             glass::a11y_name(&r, l.tr(Msg::LabCurve));
             if ui
                 .add_enabled(
-                    !self.busy(),
+                    !self.ui_busy(),
                     egui::Button::new(l.tr(Msg::LabExport))
                         .fill(accent_dim())
                         .stroke(Stroke::new(1., accent())),
@@ -481,7 +481,7 @@ impl Laboratory {
             }
             if ui
                 .add_enabled(
-                    !dirty && !self.busy(),
+                    !dirty && !self.ui_busy(),
                     egui::Button::new(l.tr(Msg::LabApply)),
                 )
                 .clicked()

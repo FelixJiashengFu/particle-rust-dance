@@ -295,7 +295,7 @@ impl Laboratory {
     }
 
     pub(super) fn export_observables(&mut self, ui: &Ui) -> Result<()> {
-        if self.busy() {
+        if self.ui_busy() {
             return Ok(());
         }
         let input = self.build_observable_export_input()?;
@@ -312,7 +312,7 @@ impl Laboratory {
     }
 
     pub(super) fn save(&mut self, ui: &Ui, study: Option<Arc<Study>>) -> Result<()> {
-        if self.busy() {
+        if self.ui_busy() {
             return Ok(());
         }
         if let Some(study) = study {
@@ -391,9 +391,9 @@ impl Laboratory {
         let mut action = Action::Stay;
         ui.spacing_mut().item_spacing.y = 5.;
         ui.spacing_mut().slider_width = 105.;
-        let was_idle = !self.busy();
+        let was_idle = !self.ui_busy();
         self.choose(ui, l);
-        if was_idle && self.busy() {
+        if was_idle && self.ui_busy() {
             return Action::Stay;
         }
 
