@@ -688,23 +688,23 @@ impl AnalyticsController {
         }
     }
 
-    fn apply_worker_result(
+    pub(crate) fn apply_worker_result(
         &mut self,
         state: &mut StudioState,
         sim: &dyn SimulationBackend,
         res: crate::analytics_worker::AnalyticsWorkerResult,
     ) {
-        if let Some(snap) = &res.snapshot {
-            if Self::is_live(state)
+        let stale_step = res.snapshot.as_ref().is_some_and(|snap| {
+            Self::is_live(state)
                 && self
                     .last_committed_step
                     .is_some_and(|committed| snap.step <= committed)
-            {
-                if res.materials.is_some() && self.cache.materials_pending == Some(res.sim_epoch) {
-                    self.cache.materials_pending = None;
-                }
-                return;
+        });
+        if self.cache.is_analytics_only_bundle() || stale_step {
+            if res.materials.is_some() && self.cache.materials_pending == Some(res.sim_epoch) {
+                self.cache.materials_pending = None;
             }
+            return;
         }
         if let Some(snap) = res.snapshot {
             if Self::is_live(state) {
@@ -1150,11 +1150,7 @@ impl AnalyticsController {
             } else {
                 self.replay_temperature
             },
-            energy_drift: if nve && live {
-                self.cache.energy_drift()
-            } else {
-                None
-            },
+            energy_drift: (nve && live).then(|| self.cache.energy_drift()).flatten(),
             timeline: TimelineInfo {
                 mode: state.sim.playback_mode(),
                 frame_index: self.history.cursor(),
@@ -1162,6 +1158,7 @@ impl AnalyticsController {
                 bytes_used: self.history.bytes_used(),
                 max_bytes: self.history.max_bytes(),
                 capture_stride: self.history.stride(),
+                analytics_only_bundle: self.cache.is_analytics_only_bundle(),
             },
         }
     }
