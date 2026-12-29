@@ -161,10 +161,16 @@ fn native_switches_follow_the_same_live_frame_time_and_identity() {
                 .collect::<Vec<_>>()
         };
         assert_eq!(ordered(before), ordered(after));
+        let cluster = 1 + steps as i32;
+        live.gpu.upload_clusters(&[cluster; 216]);
         live.step(3).unwrap();
         steps += 3;
         assert_eq!(live.gpu.step_count(), steps);
         assert_eq!(live.gpu.particle_count(), 216);
+        let frame = live.gpu.engine_state().unwrap();
+        for p in frame.particles {
+            assert_eq!(p.cluster_id(), Some(cluster as u32));
+        }
     }
 }
 
@@ -194,6 +200,8 @@ fn the_example_runs_on_both_installed_providers_and_hands_back_to_gpu() {
         live.select(choice, Some(Path::new(&path))).unwrap();
         assert_eq!(live.current(), choice);
         println!("Using {:?}", live.provider());
+        let cluster = live.gpu.step_count() as i32;
+        live.gpu.upload_clusters(&[cluster; 216]);
         live.step(3).unwrap();
         reference.step(3);
         let mut actual = live.gpu.engine_state().unwrap();
@@ -203,6 +211,7 @@ fn the_example_runs_on_both_installed_providers_and_hands_back_to_gpu() {
         expected.particles.sort_by_key(|p| p.orig_id());
         for (p, q) in actual.particles.iter().zip(&expected.particles) {
             assert_eq!(p.orig_id(), q.orig_id());
+            assert_eq!(p.cluster_id(), Some(cluster as u32));
             for k in 0..3 {
                 assert!((p.pos_radius[k] - q.pos_radius[k]).abs() < 1e-4);
                 assert!((p.vel_inv_mass[k] - q.vel_inv_mass[k]).abs() < 1e-4);

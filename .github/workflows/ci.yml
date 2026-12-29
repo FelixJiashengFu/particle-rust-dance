@@ -120,8 +120,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Test the same isolated provider environment used by Studio on Unix.
+          # The following Windows step checks its dedicated venv installer.
+          if [[ "$RUNNER_OS" != "Windows" ]]; then
+            python -m venv "$RUNNER_TEMP/engine-env"
+            source "$RUNNER_TEMP/engine-env/bin/activate"
+          fi
           python -m pip install ".[engines]"
-          python crates/hive-app/src/studio/engines/worker_test.py
+          python -I crates/hive-app/src/studio/engines/worker_test.py
 
       - name: Check the clean Windows setup and its isolated interpreter
         if: runner.os == 'Windows'

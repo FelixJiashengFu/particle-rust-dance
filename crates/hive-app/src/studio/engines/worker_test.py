@@ -1,11 +1,17 @@
 """Numerical tests for the two optional local dynamics providers."""
 
+import ctypes
 import json
 import math
+import os
+import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 WORKER = Path(__file__).with_name("worker.py")
 REQUEST = {
@@ -37,6 +43,44 @@ def run(engine, data=REQUEST):
     if not rows or "error" in rows[-1]:
         raise AssertionError(rows or reply.stderr)
     return rows
+
+
+class TestMpiStartup(unittest.TestCase):
+    def test_only_the_selected_interpreters_missing_mpich_library_is_preloaded(self):
+        start = runpy.run_path(str(WORKER))["open_lammps"]
+        for platform, library in [("linux", "libmpi.so.12"), ("darwin", "libmpi.12.dylib")]:
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as prefix:
+                mpi = Path(prefix) / "lib" / library
+                mpi.parent.mkdir()
+                mpi.touch()
+                constructor = Mock(side_effect=[OSError(f"{library}: unavailable"), "connected"])
+                with (
+                    patch.object(sys, "platform", platform),
+                    patch.object(sys, "prefix", prefix),
+                    patch.dict(sys.modules, lammps=SimpleNamespace(lammps=constructor)),
+                    patch.dict(os.environ),
+                    patch.object(ctypes, "CDLL") as load,
+                ):
+                    os.environ.pop("UCX_TLS", None)
+                    self.assertEqual(start(), "connected")
+                    self.assertEqual(Path(load.call_args.args[0]), mpi)
+                    self.assertEqual(load.call_count, 1)
+                    self.assertEqual(os.getenv("UCX_TLS"), "self,sm,tcp" if platform == "linux" else None)
+
+    def test_does_not_replace_configured_transports_or_mask_other_load_errors(self):
+        start = runpy.run_path(str(WORKER))["open_lammps"]
+        constructor = Mock(side_effect=OSError("libother.so: unavailable"))
+        with (
+            patch.object(sys, "platform", "linux"),
+            patch.dict(sys.modules, lammps=SimpleNamespace(lammps=constructor)),
+            patch.dict(os.environ, UCX_TLS="self"),
+            patch.object(ctypes, "CDLL") as load,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "libother.so"):
+                start()
+            self.assertEqual(os.getenv("UCX_TLS"), "self")
+            constructor.assert_called_once()
+            load.assert_not_called()
 
 
 class TestLocalEngines(unittest.TestCase):

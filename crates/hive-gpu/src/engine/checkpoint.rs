@@ -53,7 +53,10 @@ impl GpuSimulation {
     /// history, analysis jobs, selection and particle IDs alive across frame boundaries.
     pub fn present_engine_state(&mut self, state: &EngineState) -> anyhow::Result<()> {
         self.health.ensure_sound()?;
-        self.write_engine_state(state, false)
+        self.write_engine_state(state, false)?;
+        // Analytics can update cluster membership after this solver took its copy.
+        self.apply_uploaded_clusters();
+        Ok(())
     }
 
     /// A direct pair search can have different tails than the GPU's cell stencil.

@@ -28,6 +28,8 @@ Windows 用户可先把 ZIP 完整解压到有写入权限的文件夹。`Studio
 3. 若当前模型不兼容，可点击「载入 LJ 示例 · 216 个粒子」。**载入示例会替换当前模拟和历史记录。** 如需保留数据，请先导出。尚有 YAML 修改或正在录制时，载入按钮会禁用。
 4. 选择 OpenMM 或 LAMMPS。核对第一帧期间可以取消。切换成功后菜单显示实际引擎，详细设置中可看到提供程序与版本。之后可直接从菜单换回 Particle/Dance。
 
+**Linux 与 macOS**　如果系统找不到指定版本的 MPICH 动态库，工作室会在你选的 Python 环境的 `lib` 目录中查找它。无需修改系统库路径。Linux 上的 LAMMPS 进程只使用一个 MPI 进程，默认将 [UCX 通信方式](https://openucx.readthedocs.io/en/master/faq.html)限制为 `self,sm,tcp`，保留已有的 `UCX_TLS` 设置。
+
 **兼容范围与实验记录**
 
 - 工作室始终需要支持 wgpu 的图形设备。CPU 和外部引擎会根据上一批耗时调低每帧步数上限，以便响应操作。积分步长 `dT` 保持不变。
@@ -55,6 +57,8 @@ The [LAMMPS Python wheel](https://pypi.org/project/lammps/2025.7.22.4.0/) on Win
 On Windows, extract the entire ZIP to a writable folder. `Try-Engines.cmd` opens the comparison example and engine settings with Particle/Dance active. `Studio-zh.cmd` starts Studio in Chinese. The optional `Install-Engines.cmd` uses 64-bit Python 3.12 to download pinned NumPy, OpenMM and LAMMPS wheels into a dedicated `.engine-env` next to the executable. Both launchers recognize that environment. When starting `particle-dance.exe` directly, choose `.engine-env\Scripts\python.exe` in the engine settings.
 
 The four native engines need no Python packages. The optional engines use a local Python child process only after explicit selection. Install one or both providers with NumPy. LAMMPS needs the EXTRA-PAIR package.
+
+On Linux and macOS, if the loader cannot find the required MPICH library, Studio checks the selected Python environment's `lib` folder. System library paths stay unchanged. The single-rank Linux worker defaults to [UCX transports](https://openucx.readthedocs.io/en/master/faq.html) `self,sm,tcp` and respects an existing `UCX_TLS` setting.
 
 ```powershell
 # Windows, PowerShell

@@ -1,6 +1,6 @@
 # 可复现的粒子模拟 · Reproducible particle simulations
 
-[切换模拟引擎 · Switching dynamics engines](ENGINE-SWITCHING.md) · v0.22.0 · native GPU, CPU pair searches, optional OpenMM and LAMMPS
+[切换模拟引擎 · Switching dynamics engines](ENGINE-SWITCHING.md) · v0.22.1 · native GPU, CPU pair searches, optional OpenMM and LAMMPS
 
 [长轨迹与数据精度 · Long trajectories and data precision](release-notes/v0.21.0.md) · v0.21.0 · selected frames, replica checks, numeric precision and reaction cutoffs
 
