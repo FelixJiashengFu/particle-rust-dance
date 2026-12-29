@@ -68,7 +68,7 @@ pub(super) fn parse_frame_selector(s: &str) -> Result<FrameSelector, String> {
 pub enum BackendChoice {
     Gpu,
     Cpu,
-    /// CPU spatial hash storing only occupied cells.
+    /// CPU occupancy bitmaps with ranges only for nonempty cells.
     CpuSparse,
     /// Quadratic pair search, including the full tails of uncut interactions.
     CpuDirect,
