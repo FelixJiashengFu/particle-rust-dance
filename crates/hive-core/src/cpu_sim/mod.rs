@@ -34,6 +34,18 @@ use self::spatial_grid::SpatialGrid;
 pub use self::recording::StatsSample;
 pub(crate) use self::spatial_grid::pos_to_cell_id;
 
+/// How a CPU run finds particle pairs. All three share the force laws and integrators.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CpuEngine {
+    /// Dense cell tables, the historical CPU implementation.
+    #[default]
+    Grid,
+    /// Sort the occupied cells and index only those cells.
+    Sparse,
+    /// Visit every pair, including distant pairs of potentials without a cutoff.
+    Direct,
+}
+
 /// Rayon-parallel CPU molecular dynamics reference simulator.
 pub struct CpuSimulation {
     base_config: SimulationConfig,
@@ -72,8 +84,21 @@ impl CpuSimulation {
 
     /// Creates a `CpuSimulation` while enforcing particle/species limits and fallible allocations.
     pub fn try_new(config: &SimulationConfig, seed: u64) -> anyhow::Result<Self> {
+        Self::try_new_with_engine(config, seed, CpuEngine::Grid)
+    }
+
+    /// Start on the selected engine, including the force evaluation at step zero.
+    pub fn try_new_with_engine(
+        config: &SimulationConfig,
+        seed: u64,
+        engine: CpuEngine,
+    ) -> anyhow::Result<Self> {
         let init = try_init_particles(config, seed)?;
-        Self::try_from_particles(config, init.particles, init.aux, seed)
+        Self::try_from_particles(config, init.particles, init.aux, seed, engine)
+    }
+
+    pub fn engine(&self) -> CpuEngine {
+        self.grid.engine
     }
 
     /// Creates a `CpuSimulation` from explicit particle buffers (deterministic test setups).
@@ -83,7 +108,8 @@ impl CpuSimulation {
         aux: Vec<AuxParticleGpu>,
         seed: u64,
     ) -> Self {
-        Self::try_from_particles(config, particles, aux, seed).unwrap_or_else(|e| panic!("{e}"))
+        Self::try_from_particles(config, particles, aux, seed, CpuEngine::Grid)
+            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// Continues from `snapshot`: its particles, box, step and time, with forces evaluated anew.
@@ -93,12 +119,22 @@ impl CpuSimulation {
         snapshot: &ParticleSnapshot,
         seed: u64,
     ) -> anyhow::Result<Self> {
+        Self::from_snapshot_with_engine(config, snapshot, seed, CpuEngine::Grid)
+    }
+
+    /// As in [`Self::from_snapshot`], with explicit pair search.
+    pub fn from_snapshot_with_engine(
+        config: &SimulationConfig,
+        snapshot: &ParticleSnapshot,
+        seed: u64,
+        engine: CpuEngine,
+    ) -> anyhow::Result<Self> {
         let (particles, aux, _) = pack_snapshot_particles(config, snapshot);
         let mut live = config.clone();
         if let Some(size) = snapshot.live_box(config) {
             live.simulation.size = size;
         }
-        let mut sim = Self::try_from_particles(&live, particles, aux, seed)?;
+        let mut sim = Self::try_from_particles(&live, particles, aux, seed, engine)?;
         sim.base_config = config.clone();
         sim.step = snapshot.step;
         sim.sim_time = snapshot.sim_time;
@@ -110,6 +146,7 @@ impl CpuSimulation {
         particles: Vec<ParticleGpu>,
         mut aux: Vec<AuxParticleGpu>,
         seed: u64,
+        engine: CpuEngine,
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(
             aux.len() == particles.len(),
@@ -129,7 +166,7 @@ impl CpuSimulation {
             overrides: RuntimeOverrides::default(),
             particles,
             aux,
-            grid: SpatialGrid::new(),
+            grid: SpatialGrid::for_engine(engine),
             force_scratch: Vec::new(),
             chunk_scratch: Vec::new(),
             neighbors,

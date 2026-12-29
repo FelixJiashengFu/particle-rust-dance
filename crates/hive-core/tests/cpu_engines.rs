@@ -1,0 +1,109 @@
+use hive_core::{parse_yaml_config, CpuEngine, CpuSimulation, SimulationConfig};
+
+fn fluid() -> SimulationConfig {
+    parse_yaml_config(
+        r#"
+simulation:
+  count: 121
+  initialLattice: true
+  initTemperature: 0.4
+  threeDimensions: false
+  boundary: periodic
+  integrator: velocityVerlet
+  thermostat: noseHoover
+  targetVelocity: 1.2
+  targetVelocityStrength: 1.0
+  dT: 0.002
+  minGridSize: 2.5
+  size: { width: 16, height: 14 }
+particles:
+  A: { mass: 1.0, distribution: 1 }
+interactions:
+  lennardJones:
+    A-A: { sigma: 1.0, epsilon: 1.0, shiftedForceCutoff: 2.5 }
+"#,
+    )
+    .unwrap()
+}
+
+#[test]
+fn sparse_cells_keep_grid_order_and_checkpoint_resume() {
+    for skin in [0.0, 0.4] {
+        let mut cfg = fluid();
+        cfg.simulation.neighbor_skin = skin;
+        cfg.simulation.compensated_drift = true;
+        let mut dense = CpuSimulation::new(&cfg, 17);
+        let mut sparse = CpuSimulation::try_new_with_engine(&cfg, 17, CpuEngine::Sparse).unwrap();
+        assert_eq!(sparse.engine(), CpuEngine::Sparse);
+        dense.step(9);
+        sparse.step(9);
+        assert!(dense.engine_state().to_bytes() == sparse.engine_state().to_bytes());
+        let middle = sparse.engine_state();
+        sparse.step(6);
+        let end = sparse.engine_state();
+        sparse.restore_engine_state(&middle).unwrap();
+        sparse.step(6);
+        assert!(sparse.engine_state().to_bytes() == end.to_bytes());
+    }
+}
+
+#[test]
+fn direct_includes_distant_pairs_across_empty_cells() {
+    let mut cfg = fluid();
+    cfg.simulation.count = 2;
+    cfg.simulation.initial_lattice = false;
+    cfg.simulation.size.width = 10.0;
+    cfg.simulation.size.height = 10.0;
+    cfg.simulation.min_grid_size = 1.0;
+    let mut snap = CpuSimulation::new(&cfg, 9).snapshot();
+    snap.positions[0] = [1.0, 4.0, 0.0];
+    snap.positions[1] = [3.0, 4.0, 0.0];
+    let direct =
+        CpuSimulation::from_snapshot_with_engine(&cfg, &snap, 9, CpuEngine::Direct).unwrap();
+    let mut wide = cfg.clone();
+    wide.simulation.min_grid_size = 10.0;
+    let reference = CpuSimulation::from_snapshot(&wide, &snap, 9).unwrap();
+    assert!(direct.stats().sum_pe < -0.01);
+    assert_eq!(direct.stats().sum_pe, reference.stats().sum_pe);
+    assert_eq!(direct.stats().sum_virial, reference.stats().sum_virial);
+    assert_eq!(
+        CpuSimulation::from_snapshot(&cfg, &snap, 9)
+            .unwrap()
+            .stats()
+            .sum_pe,
+        0.0
+    );
+}
+
+#[test]
+fn all_searches_agree_on_finite_range_dynamics_and_keep_their_engine_at_reset() {
+    for skin in [0.0, 0.3] {
+        let mut cfg = fluid();
+        cfg.simulation.neighbor_skin = skin;
+        cfg.simulation.compensated_drift = true;
+        cfg.simulation.three_dimensions = true;
+        cfg.simulation.size.depth = 10.0;
+        cfg.simulation.count = 216;
+        let mut reference = CpuSimulation::new(&cfg, 23);
+        reference.step(8);
+        let mut expected = reference.engine_state().particles;
+        expected.sort_by_key(|p| p.orig_id());
+        for engine in [CpuEngine::Sparse, CpuEngine::Direct] {
+            let mut sim = CpuSimulation::try_new_with_engine(&cfg, 17, engine).unwrap();
+            sim.try_reload_config(&cfg, 23).unwrap();
+            assert_eq!(sim.engine(), engine);
+            sim.step(8);
+            let mut actual = sim.engine_state().particles;
+            actual.sort_by_key(|p| p.orig_id());
+            for (p, q) in actual.iter().zip(&expected) {
+                assert_eq!(p.orig_id(), q.orig_id());
+                for (x, y) in p.pos_radius.iter().zip(q.pos_radius) {
+                    assert!((x - y).abs() < 1e-5, "{engine:?}: {x} {y}");
+                }
+                for (x, y) in p.force_pot.iter().zip(q.force_pot) {
+                    assert!((x - y).abs() < 2e-5, "{engine:?}: {x} {y}");
+                }
+            }
+        }
+    }
+}
