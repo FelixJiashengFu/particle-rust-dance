@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::studio::engines::{EngineChoice, Live, DEMO};
 use crate::study_bundle::sha256_hex;
 
-#[derive(Debug, clap::Args)]
+#[derive(Debug, Clone, clap::Args)]
 pub struct Args {
     /// Dynamics provider under test. Every choice uses the same wgpu display buffers.
     #[arg(long, value_enum, default_value_t)]
@@ -122,6 +122,34 @@ struct Batch {
     energy: f64,
 }
 
+// Serialize the trace directly. Expanding every sample and coordinate into
+// serde_json::Value first can cost several hundred MB for a long run.
+#[derive(Serialize)]
+struct Report<'a> {
+    schema: &'static str,
+    version: &'static str,
+    engine: &'a str,
+    provider: &'a str,
+    adapter: &'a str,
+    seed: u64,
+    side: u32,
+    count: u32,
+    box_edge: f32,
+    dt: f32,
+    threads: usize,
+    batch: u32,
+    warmup: u32,
+    steps: u32,
+    device_ms: f64,
+    activation_ms: f64,
+    elapsed_ms: f64,
+    steps_per_second: f64,
+    initial: Endpoint,
+    #[serde(rename = "final")]
+    final_state: Endpoint,
+    batches: Vec<Batch>,
+}
+
 fn milliseconds(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1e3
 }
@@ -188,13 +216,21 @@ pub fn run(args: Args) -> Result<()> {
         warm -= steps;
     }
     let mut remaining = args.steps;
-    let mut batches = Vec::with_capacity(args.steps.div_ceil(args.batch) as usize);
+    let frame_count = args.steps.div_ceil(args.batch);
+    let mut batches = Vec::new();
+    if args.out_json.is_some() {
+        batches.reserve(frame_count as usize);
+    }
+    let mut elapsed_ms = 0.;
     while remaining > 0 {
         let steps = remaining.min(args.batch);
-        batches.push(run_batch(&mut live, steps)?);
+        let sample = run_batch(&mut live, steps)?;
+        elapsed_ms += sample.elapsed_ms;
+        if args.out_json.is_some() {
+            batches.push(sample);
+        }
         remaining -= steps;
     }
-    let elapsed_ms = batches.iter().map(|b| b.elapsed_ms).sum::<f64>();
     let final_state = endpoint(&live.gpu.engine_state()?, args.coordinates)?;
     ensure!(
         elapsed_ms > 0.
@@ -209,7 +245,7 @@ pub fn run(args: Args) -> Result<()> {
         engine.get_name(),
         s.count,
         args.steps,
-        batches.len(),
+        frame_count,
         elapsed_ms,
         rate,
         live.provider()
@@ -217,14 +253,29 @@ pub fn run(args: Args) -> Result<()> {
     if let Some(path) = args.out_json {
         super::json_report::publish(
             &path,
-            &serde_json::json!({
-                "schema":"particle-dance.engine-bench.v1", "version":env!("CARGO_PKG_VERSION"),
-                "engine":engine.get_name(),"provider":live.provider(),"adapter":live.gpu.adapter_name(),
-                "seed":args.seed,"side":args.side,"count":s.count,"box_edge":s.size.width,"dt":s.dt,
-                "threads":rayon::current_num_threads(),"batch":args.batch,"warmup":args.warmup,"steps":args.steps,
-                "device_ms":device_ms,"activation_ms":activation_ms,"elapsed_ms":elapsed_ms,"steps_per_second":rate,
-                "initial":initial,"final":final_state,"batches":batches
-            }),
+            &Report {
+                schema: "particle-dance.engine-bench.v1",
+                version: env!("CARGO_PKG_VERSION"),
+                engine: engine.get_name(),
+                provider: live.provider(),
+                adapter: live.gpu.adapter_name(),
+                seed: args.seed,
+                side: args.side,
+                count: s.count,
+                box_edge: s.size.width,
+                dt: s.dt,
+                threads: rayon::current_num_threads(),
+                batch: args.batch,
+                warmup: args.warmup,
+                steps: args.steps,
+                device_ms,
+                activation_ms,
+                elapsed_ms,
+                steps_per_second: rate,
+                initial,
+                final_state,
+                batches,
+            },
         )?;
     }
     Ok(())
@@ -274,6 +325,99 @@ mod tests {
                     engine != EngineChoice::Direct || edge <= 16
                 );
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "manual Studio scheduling measurement with HIVE_ENGINE_TEST_PYTHON"]
+    fn measure_external_ui_wait() {
+        let Some(path) = std::env::var_os("HIVE_ENGINE_TEST_PYTHON") else {
+            eprintln!("Set HIVE_ENGINE_TEST_PYTHON to measure external stepping");
+            return;
+        };
+        let cfg = demo(16).unwrap();
+        let mut end = None;
+        for interactive in [false, true, true, false] {
+            let mut live = Live::new(GpuSimulation::new_headless(&cfg, 42).unwrap());
+            live.select(EngineChoice::Openmm, Some(std::path::Path::new(&path)))
+                .unwrap();
+            live.step(4).unwrap();
+            let mut times = vec![];
+            let mut completed = 0;
+            let begin = Instant::now();
+            while completed < 24 {
+                let t = Instant::now();
+                let done = if interactive {
+                    live.interactive_external(1)
+                } else {
+                    live.step(1).unwrap();
+                    1
+                };
+                times.push(milliseconds(t));
+                assert!(live.failure.is_none(), "{:?}", live.failure);
+                assert!(
+                    begin.elapsed().as_secs() < 120,
+                    "provider did not make progress"
+                );
+                completed += done;
+                if done == 0 {
+                    // Model an event loop that returns to the provider every 8 ms.
+                    std::thread::sleep(std::time::Duration::from_millis(8));
+                }
+            }
+            let elapsed = milliseconds(begin);
+            let final_state = endpoint(&live.gpu.engine_state().unwrap(), false).unwrap();
+            assert_eq!(final_state.step, 28);
+            assert_eq!(
+                end.get_or_insert_with(|| final_state.phase_sha256.clone()),
+                &final_state.phase_sha256
+            );
+            times.sort_by(f64::total_cmp);
+            println!("interactive={interactive} calls={} wall_ms={elapsed:.3} busy_ms={:.3} p95_ms={:.3} max_ms={:.3}",times.len(),times.iter().sum::<f64>(),times[(times.len()*95).div_ceil(100)-1],times.last().unwrap());
+        }
+    }
+
+    #[test]
+    fn partial_final_batches_include_only_completed_steps_and_preserve_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("engine.json");
+        let mut args = Args {
+            engine: EngineChoice::Direct,
+            side: 17,
+            seed: 42,
+            warmup: 2,
+            steps: 9,
+            batch: 4,
+            python: None,
+            coordinates: true,
+            out_json: Some(path.clone()),
+        };
+        assert!(run(args.clone()).is_err());
+        assert!(!path.exists());
+        args.side = 6;
+        if GpuSimulation::new_headless(&demo(6).unwrap(), 42).is_err() {
+            return;
+        }
+        for engine in [
+            EngineChoice::Native,
+            EngineChoice::Cpu,
+            EngineChoice::Sparse,
+            EngineChoice::Direct,
+        ] {
+            args.engine = engine;
+            let dest = dir.path().join(format!("{engine:?}.json"));
+            args.out_json = Some(dest.clone());
+            run(args.clone()).unwrap();
+            let bytes = std::fs::read(&dest).unwrap();
+            let d: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(d["initial"]["step"], 0);
+            assert_eq!(d["final"]["step"], 11);
+            assert_eq!(d["batches"][2]["steps"], 1);
+            assert_eq!(d["batches"][0]["step"], 6);
+            assert_eq!(d["final"]["particles"].as_array().unwrap().len(), 216);
+            assert!(d["steps_per_second"].as_f64().unwrap() > 0.);
+            assert!(run(args.clone()).is_err());
+            assert_eq!(std::fs::read(dest).unwrap(), bytes);
         }
     }
 }
