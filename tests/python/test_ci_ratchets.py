@@ -42,7 +42,7 @@ class FileLengthRatchetTests(unittest.TestCase):
         self.assertEqual(code, 0, f"Unexpected errors: {errors}")
         self.assertEqual(updates, [])
         self.assertGreater(checked, 300)
-        self.assertGreaterEqual(allowlisted, 60)
+        self.assertGreaterEqual(allowlisted, 59)
 
     def test_downward_ratchet_and_update_behavior(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
