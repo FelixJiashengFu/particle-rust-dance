@@ -34,12 +34,16 @@ pub enum ExportSnapshotSource {
 }
 
 impl ExportSnapshotSource {
-    fn into_snapshot(self, cfg: &SimulationConfig) -> (Arc<ParticleSnapshot>, Option<GpuStatsOut>) {
+    fn into_snapshot(
+        self,
+        cfg: &SimulationConfig,
+    ) -> (Arc<ParticleSnapshot>, Option<(u64, GpuStatsOut)>) {
         match self {
             Self::Snapshot(snap) => (snap, None),
             Self::Raw(raw) => {
+                let step = raw.step;
                 let stats = raw.stats;
-                (Arc::new(raw.into_snapshot(cfg)), Some(stats))
+                (Arc::new(raw.into_snapshot(cfg)), Some((step, stats)))
             }
         }
     }
@@ -224,7 +228,7 @@ pub struct ExportOutcome {
     pub sim_epoch: u64,
     pub path: PathBuf,
     pub empty_selection_warning: bool,
-    pub stats: Option<GpuStatsOut>,
+    pub stats: Option<(u64, GpuStatsOut)>,
     pub refreshed_bundle: Option<RefreshedBundleCache>,
     pub result: std::result::Result<ExportSuccess, ExportError>,
 }

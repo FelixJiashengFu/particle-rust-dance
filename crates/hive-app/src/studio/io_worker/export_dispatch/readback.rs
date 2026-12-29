@@ -111,6 +111,46 @@ pub(in crate::studio::io_worker) fn error_msg_for_kind(kind: DialogKind) -> Msg 
     }
 }
 
+fn hydrate_live_export_analytics(
+    stats: Option<(u64, hive_gpu::GpuStatsOut)>,
+    refreshed_bundle: Option<crate::studio::export_worker::RefreshedBundleCache>,
+    analytics: &mut AnalyticsController,
+) {
+    let committed_step = analytics.last_committed_step();
+    let live_watermark = committed_step
+        .into_iter()
+        .chain(analytics.cache.last_heavy_step)
+        .max();
+    if let Some((stats_step, stats)) = stats {
+        if committed_step.is_none_or(|committed| stats_step >= committed) {
+            analytics.last_stats = stats;
+        }
+    }
+    if let Some(refreshed) = refreshed_bundle {
+        if live_watermark.is_none_or(|watermark| refreshed.snapshot.step >= watermark) {
+            let cache = &mut analytics.cache;
+            cache.set_velocity_hist(Some(refreshed.velocity_hist));
+            if let Some(rdf) = refreshed.rdf {
+                cache.set_rdf(rdf, &refreshed.snapshot);
+            }
+            if let Some(density) = refreshed.density_profile {
+                cache.set_density_profile(Some(density));
+            }
+            if let Some(ord) = refreshed.order {
+                cache.set_order(ord, &refreshed.snapshot);
+            }
+            if let Some(cl) = refreshed.clusters {
+                cache.set_clusters(Some(cl));
+            }
+            if let Some(mat) = refreshed.materials {
+                cache.materials = Some(mat);
+                cache.materials_error = None;
+            }
+            cache.last_heavy_step = Some(refreshed.snapshot.step);
+        }
+    }
+}
+
 pub(in crate::studio::io_worker) fn apply_export_outcome<B: SimulationBackend>(
     outcome: ExportOutcome,
     state: &mut StudioState,
@@ -121,33 +161,8 @@ pub(in crate::studio::io_worker) fn apply_export_outcome<B: SimulationBackend>(
     let epoch_matches = sim
         .sim_epoch()
         .is_ok_and(|epoch| epoch == outcome.sim_epoch);
-    if epoch_matches {
-        if let Some(stats) = outcome.stats {
-            analytics.last_stats = stats;
-        }
-        if let Some(refreshed) = outcome.refreshed_bundle {
-            if state.sim.is_live() {
-                let cache = &mut analytics.cache;
-                cache.set_velocity_hist(Some(refreshed.velocity_hist));
-                if let Some(rdf) = refreshed.rdf {
-                    cache.set_rdf(rdf, &refreshed.snapshot);
-                }
-                if let Some(density) = refreshed.density_profile {
-                    cache.set_density_profile(Some(density));
-                }
-                if let Some(ord) = refreshed.order {
-                    cache.set_order(ord, &refreshed.snapshot);
-                }
-                if let Some(cl) = refreshed.clusters {
-                    cache.set_clusters(Some(cl));
-                }
-                if let Some(mat) = refreshed.materials {
-                    cache.materials = Some(mat);
-                    cache.materials_error = None;
-                }
-                cache.last_heavy_step = Some(refreshed.snapshot.step);
-            }
-        }
+    if epoch_matches && state.sim.is_live() {
+        hydrate_live_export_analytics(outcome.stats, outcome.refreshed_bundle, analytics);
     }
     if outcome.empty_selection_warning {
         state.notify(

@@ -8,8 +8,6 @@ use crate::analytics_worker::{
     AnalyticsJob, AnalyticsJobOptions, AnalyticsWorker, AnalyticsWorkerPoll, DistributionDebouncer,
     TargetedFlags, SLIDER_DEBOUNCE_WINDOW,
 };
-use crate::ui::i18n::Msg;
-
 use crate::app_state::{RightTab, StudioState};
 use crate::choices::ColorModeChoice;
 #[cfg(test)]
@@ -20,6 +18,7 @@ use crate::studio::sim_backend::SimulationBackend;
 use crate::studio::viewport_controller::ViewportController;
 use crate::ui::analytics_tab::{heavy_analytics_paused, AnalyticsAction, AnalyticsCache};
 use crate::ui::dock::{Telemetry, TimelineInfo};
+use crate::ui::i18n::Msg;
 use crate::ui::visuals_tab::LegendRange;
 
 /// Cached CPU particle counts derived from `cached_snapshot` without GPU readbacks.
@@ -225,24 +224,25 @@ impl AnalyticsController {
             return;
         }
         self.worker_fault_notified = Some(notice);
-        let msg = if unavailable {
-            let p = state
-                .chrome
-                .lang
-                .tr(Msg::AnalyticsWorkerUnavailableResetToRetry);
-            detail
-                .filter(|s| !s.is_empty())
-                .map_or_else(|| p.to_string(), |d| format!("{p} ({d})"))
+        let (key, parens) = if unavailable {
+            (Msg::AnalyticsWorkerUnavailableResetToRetry, true)
         } else {
-            let p = state.chrome.lang.tr(Msg::AnalyticsWorkerJobFailed);
-            detail
-                .filter(|s| !s.is_empty())
-                .map_or_else(|| p.to_string(), |d| format!("{p}: {d}"))
+            (Msg::AnalyticsWorkerJobFailed, false)
+        };
+        let p = state.chrome.lang.tr(key);
+        let msg = match detail.filter(|s| !s.is_empty()) {
+            Some(d) if parens => format!("{p} ({d})"),
+            Some(d) => format!("{p}: {d}"),
+            None => p.to_string(),
         };
         log::error!("Background analytics worker fault: {msg}");
         state.set_status(msg, true);
     }
 
+    /// Highest simulation step committed in the active live epoch.
+    pub fn last_committed_step(&self) -> Option<u64> {
+        self.last_committed_step
+    }
     /// Advances the active live epoch's committed step watermark monotonically.
     pub fn record_committed_step(&mut self, step: u64) {
         self.last_committed_step =
