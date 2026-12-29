@@ -88,13 +88,29 @@ impl Worker {
         Ok(worker)
     }
 
-    pub fn exchange(&self, request: Vec<u8>) -> Result<Frame> {
+    pub fn submit(&self, request: Vec<u8>) -> Result<()> {
         self.requests
             .send(request)
-            .map_err(|_| anyhow::anyhow!("Engine exited"))?;
+            .map_err(|_| anyhow::anyhow!("Engine exited"))
+    }
+
+    pub fn poll(&self) -> Result<Option<Frame>> {
+        match self.frames.try_recv() {
+            Ok(result) => result.map(Some),
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => bail!("Engine exited"),
+        }
+    }
+
+    pub fn receive(&self) -> Result<Frame> {
         self.frames
             .recv_timeout(Duration::from_secs(20))
             .context("Engine stopped responding")?
+    }
+
+    pub fn exchange(&self, request: Vec<u8>) -> Result<Frame> {
+        self.submit(request)?;
+        self.receive()
     }
 }
 

@@ -58,8 +58,7 @@ fn load_app_icon() -> Result<egui::IconData> {
 /// Interactive `eframe` + `wgpu` Liquid Glass Studio application shell.
 pub struct StudioApp {
     session: StudioSession<GpuSimHandle>,
-    engine_dialog: crate::ui::file_dialog::AsyncDialogRunner<()>,
-    batch_limit: u32,
+    engines: engines::Controls,
     laboratory: Option<crate::lab::view::Laboratory>,
     pending_lab_bundle: Option<PathBuf>,
     lab_focus: ModalFocusState,
@@ -220,8 +219,7 @@ impl StudioApp {
         let mut io = IoWorker::new();
         io.attach_render_state(rs.clone());
         Ok(Self {
-            engine_dialog: Default::default(),
-            batch_limit: 1,
+            engines: Default::default(),
             session: StudioSession {
                 sim,
                 state,
@@ -513,7 +511,7 @@ impl eframe::App for StudioApp {
         // click should not pass through to a particle or to the active brush.
         let modal_was_open = self.session.palette.open || self.session.state.runtime.help_open;
         self.render_panels_and_dock(&ctx, &layout, counters, action, dt);
-        self.handle_engine_picker(&ctx);
+        self.engines.handle(&ctx, &mut self.session);
         let modal_owns_input = modal_was_open
             || self.session.palette.open
             || self.session.state.runtime.help_open

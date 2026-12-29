@@ -20,7 +20,7 @@
 1. 在可信的本地 Python 环境中安装所需软件包。若已有对应环境，可直接进入下一步。[安装命令](#setup)
 2. 点击「引擎」旁的「…」，选取该环境中的 Python 解释器。也可在启动前把环境变量 `PARTICLE_DANCE_PYTHON` 设为解释器的绝对路径。常规启动不会导入外部引擎。
 3. 若当前模型不兼容，可点击「载入 LJ 示例 · 216 个粒子」。**载入示例会替换当前模拟和历史记录。** 如需保留数据，请先导出。尚有 YAML 修改或正在录制时，载入按钮会禁用。
-4. 选择 OpenMM 或 LAMMPS。切换成功后菜单显示实际引擎，详细设置中可看到提供程序与版本。之后可直接从菜单换回 Particle/Dance。
+4. 选择 OpenMM 或 LAMMPS。核对第一帧期间可以取消。切换成功后菜单显示实际引擎，详细设置中可看到提供程序与版本。之后可直接从菜单换回 Particle/Dance。
 
 **兼容范围与实验记录**
 
@@ -34,9 +34,9 @@
 
 **Particle/Dance · GPU is first in the list and starts every normal Studio session.** Find **Engine** below the Workbench tabs. Click **…** for details. To compare engines pause with Space, switch, step with `.`, then press Space to continue. Leave replay before switching. Studio always uses wgpu to draw the scene.
 
-The four built-in engines are GPU (`native`), the parallel CPU cell grid (`cpu`), an occupied-cell index (`cpu-sparse`) and a quadratic reference search (`cpu-direct`, up to 4,096 particles in Studio). The two grid searches share a stencil. All pairs also includes distant interactions when no cutoff was defined, so forces and energy can change. With a positive `neighborSkin`, the chosen search builds the reusable list. CPU and external runs adapt their batch sizes to keep the interface responsive without changing the integration time step.
+The four built-in engines are GPU (`native`), the parallel CPU cell grid (`cpu`), an occupied-cell index (`cpu-sparse`) and a quadratic reference search (`cpu-direct`, up to 4,096 particles in Studio). The two grid searches share a stencil. The all-pairs search also includes distant interactions when no cutoff was defined, so forces and energy can change. With a positive `neighborSkin`, the chosen search builds the reusable list. CPU and external runs adapt their batch sizes to keep the interface responsive without changing the integration time step.
 
-**OpenMM and LAMMPS.** Choose the Python interpreter in **…** or set `PARTICLE_DANCE_PYTHON` to its absolute path before launch. Open the compatible 216-particle example if needed. **Loading the example replaces the simulation and timeline.** Export valuable data first. Studio blocks this action during recording or with unapplied YAML edits. Select the engine. Go back to **Particle/Dance · GPU** from the same menu at any time.
+**OpenMM and LAMMPS.** Choose the Python interpreter in **…** or set `PARTICLE_DANCE_PYTHON` to its absolute path before launch. Open the compatible 216-particle example if needed. **Loading the example replaces the simulation and timeline.** Export valuable data first. Studio blocks this action during recording or with unapplied YAML edits. Select the engine. You can cancel while Studio checks the first frame. Go back to **Particle/Dance · GPU** from the same menu at any time.
 
 Both adapters accept 1–8,192 particles in periodic 2D or 3D NVE dynamics with fixed volume and velocity Verlet. Every species pair needs a force-shifted LJ interaction (`shiftedForceCutoff`) or WCA. Each cutoff must fit `minGridSize` and be less than half the shortest active box edge. Imported positions must be in the box, IDs unique and masses consistent with species. Use z = 0 for a plane. External runs exclude other potentials, fields, reactions, annealing, electrostatics, thermostats, barostats, drift removal, compensated drift and magnetic rotation. Changing the physical model, resetting, replacing a frame, spawning or actuating a brush returns external runs to Particle/Dance with a notice.
 
@@ -48,7 +48,7 @@ The four native engines need no Python packages. The optional engines use a loca
 
 ```powershell
 # Windows, PowerShell
-py -3.12 -m venv .engine-env
+python -m venv .engine-env
 .\.engine-env\Scripts\python.exe -m pip install numpy openmm lammps
 $env:PARTICLE_DANCE_PYTHON = (Resolve-Path .\.engine-env\Scripts\python.exe).Path
 .\particle-dance.exe gui --lang zh --config tools/examples/engine-switch.yml

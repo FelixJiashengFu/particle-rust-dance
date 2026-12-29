@@ -7,6 +7,9 @@ use crate::ui::engine_picker::{self, label};
 use hive_core::{GpuStatsOut, ParticleSnapshot};
 use hive_gpu::GpuSimulation;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) fn startup(
     state: &mut StudioState,
     gpu: GpuSimulation,
@@ -53,15 +56,26 @@ impl StudioApp {
             return true;
         }
         if active != previous {
-            self.batch_limit = 1;
+            self.engines.batch_limit = 1;
             state.set_status(lang.tr(Msg::EngineRestored), false);
         }
         false
     }
+}
 
-    pub(super) fn handle_engine_picker(&mut self, ctx: &egui::Context) {
-        let session = &mut self.session;
-        engine_picker::settings(ctx, &mut session.state, &mut self.engine_dialog);
+#[derive(Default)]
+pub(super) struct Controls {
+    dialogs: crate::ui::file_dialog::AsyncDialogRunner<()>,
+    batch_limit: u32,
+}
+
+impl Controls {
+    pub(super) fn handle(
+        &mut self,
+        ctx: &egui::Context,
+        session: &mut StudioSession<GpuSimHandle>,
+    ) {
+        engine_picker::settings(ctx, &mut session.state, &mut self.dialogs);
         if std::mem::take(&mut session.state.chrome.engine.demo)
             && !session.state.yaml.is_dirty()
             && !session.state.runtime.is_recording()
@@ -73,16 +87,34 @@ impl StudioApp {
             ctx.request_repaint();
         }
         let state = &mut session.state;
-        let Some(choice) = state.chrome.engine.requested.take() else {
+        let picker = &mut state.chrome.engine;
+        let pending = picker.connecting.take();
+        let Some(choice) = pending.or_else(|| picker.requested.take()) else {
             return;
         };
-        if state.sim.is_replaying() || state.runtime.has_gpu_fault() {
+        if (pending.is_some() && !picker.open)
+            || state.sim.is_replaying()
+            || state.runtime.has_gpu_fault()
+        {
+            if let Err(err) = session.sim.cancel_connection() {
+                session.sim.report_lock_error(state, &err);
+            }
+            ctx.request_repaint();
             return;
         }
         let lang = state.chrome.lang;
         let panel = &mut state.chrome.engine;
-        match session.sim.select_engine(choice, panel.python.as_deref()) {
-            Ok(()) => {
+        match session
+            .sim
+            .select_interactive(choice, panel.python.as_deref())
+        {
+            Ok(false) => {
+                panel.connecting = Some(choice);
+                panel.open = true;
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+                return;
+            }
+            Ok(true) => {
                 panel.active = choice;
                 panel.open = false;
                 panel.target = None;
@@ -120,7 +152,9 @@ impl StudioApp {
         }
         ctx.request_repaint();
     }
+}
 
+impl StudioApp {
     pub(super) fn step_simulation(&mut self, ctx: &egui::Context) -> (u64, f64, usize) {
         let mut passes_executed = 0u32;
         self.sync_engine();
@@ -148,14 +182,14 @@ impl StudioApp {
                     let passes = if native {
                         passes
                     } else {
-                        passes.min(self.batch_limit)
+                        passes.min(self.engines.batch_limit.max(1))
                     };
                     let start = std::time::Instant::now();
                     match self.session.sim.step(passes) {
                         Ok(()) => {
                             if !native {
                                 let target = passes as f64 * 0.025 / start.elapsed().as_secs_f64();
-                                self.batch_limit = (target as u32)
+                                self.engines.batch_limit = (target as u32)
                                     .clamp(1, (passes * 2).min(MAX_PASSES_PER_FRAME));
                             }
                             passes_executed = passes;

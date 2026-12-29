@@ -89,6 +89,7 @@ enum Solver {
 pub(crate) struct Live {
     pub gpu: GpuSimulation,
     solver: Solver,
+    pending: Option<Box<external::Connection>>,
     brush: BrushState,
     pub failure: Option<String>,
 }
@@ -115,6 +116,7 @@ impl Live {
         Self {
             gpu,
             solver: Solver::Gpu,
+            pending: None,
             brush: BrushState::default(),
             failure: None,
         }
@@ -136,9 +138,42 @@ impl Live {
         }
     }
 
+    pub fn cancel_connection(&mut self) {
+        self.pending = None;
+    }
+
+    /// Keep rendering the current solver while a Python package imports and prepares
+    /// its first frame. A cancelled or failed worker never becomes the active engine.
+    pub fn select_interactive(
+        &mut self,
+        choice: EngineChoice,
+        python: Option<&Path>,
+    ) -> Result<bool> {
+        if !choice.external() || choice == self.current() {
+            self.select(choice, python)?;
+            return Ok(true);
+        }
+        if let Some(mut pending) = self.pending.take().filter(|p| p.engine.choice == choice) {
+            if pending.ready(&self.gpu, false)? {
+                self.solver = Solver::External(pending.engine);
+                self.failure = None;
+                return Ok(true);
+            }
+            self.pending = Some(pending);
+        } else {
+            let path = python
+                .context("Select a Python interpreter with the requested engine installed.")?;
+            self.pending = Some(Box::new(external::Connection::start(
+                &self.gpu, choice, path,
+            )?));
+        }
+        Ok(false)
+    }
+
     /// Only commit after the destination accepts the actual frame, including any
     /// spawned particles. On error the old solver is still attached and runnable.
     pub fn select(&mut self, choice: EngineChoice, python: Option<&Path>) -> Result<()> {
+        self.cancel_connection();
         if self.current() == choice {
             return Ok(());
         }
@@ -152,8 +187,9 @@ impl Live {
             EngineChoice::Openmm | EngineChoice::Lammps => {
                 let path = python
                     .context("Select a Python interpreter with the requested engine installed.")?;
-                let ext = external::External::new(gpu, choice, path)?;
-                Solver::External(Box::new(ext))
+                let mut opening = external::Connection::start(gpu, choice, path)?;
+                opening.ready(gpu, true)?;
+                Solver::External(opening.engine)
             }
             _ => {
                 let cpu = transfer(gpu, choice, self.brush)?;

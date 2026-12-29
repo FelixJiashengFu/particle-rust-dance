@@ -6,6 +6,40 @@ fn example() -> SimulationConfig {
 }
 
 #[test]
+fn a_pending_handover_can_be_cancelled_without_losing_the_live_solver() {
+    let Some(path) = std::env::var_os("HIVE_ENGINE_TEST_PYTHON") else {
+        return;
+    };
+    let cfg = example();
+    let mut live = Live::new(GpuSimulation::new_headless(&cfg, 123).unwrap());
+    let path = Some(Path::new(&path));
+    live.select(EngineChoice::Sparse, None).unwrap();
+    live.step(2).unwrap();
+    let start = live.gpu.engine_state().unwrap();
+    assert!(!live.select_interactive(EngineChoice::Openmm, path).unwrap());
+    live.cancel_connection();
+    assert_eq!(live.current(), EngineChoice::Sparse);
+    assert!(live.gpu.engine_state().unwrap().to_bytes() == start.to_bytes());
+    live.step(2).unwrap();
+    assert_eq!(live.gpu.step_count(), 4);
+    // Reject an out-of-date candidate even if its own initialization succeeds.
+    assert!(!live.select_interactive(EngineChoice::Openmm, path).unwrap());
+    live.step(1).unwrap();
+    assert!(live.select_interactive(EngineChoice::Openmm, path).is_err());
+    assert_eq!(live.current(), EngineChoice::Sparse);
+    assert_eq!(live.gpu.step_count(), 5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    while !live.select_interactive(EngineChoice::Lammps, path).unwrap() {
+        assert!(std::time::Instant::now() < deadline);
+        assert_eq!(live.current(), EngineChoice::Sparse);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(live.current(), EngineChoice::Lammps);
+    live.step(3).unwrap();
+    assert_eq!(live.gpu.step_count(), 8);
+}
+
+#[test]
 fn external_2d_wca_crossing_keeps_ids_and_unwrapped_positions() {
     let Some(path) = std::env::var_os("HIVE_ENGINE_TEST_PYTHON") else {
         return;

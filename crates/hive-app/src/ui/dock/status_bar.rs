@@ -321,7 +321,7 @@ fn timeline_row(
             glass::accessible_popover_text(
                 ui,
                 &resume_resp,
-                lang.tr(Msg::ContinueLiveGpuSimulationFromThisFrame),
+                lang.tr(Msg::ContinueLiveSimulationFromThisFrame),
             );
             if resume_resp.clicked() {
                 *action = StudioAction::ReturnToLive;

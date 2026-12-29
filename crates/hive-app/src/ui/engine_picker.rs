@@ -15,6 +15,7 @@ pub(crate) struct EnginePanel {
     pub active: EngineChoice,
     pub provider: String,
     pub requested: Option<EngineChoice>,
+    pub connecting: Option<EngineChoice>,
     pub python: Option<PathBuf>,
     pub open: bool,
     pub demo: bool,
@@ -205,6 +206,24 @@ fn external_options(ui: &mut Ui, picker: &mut EnginePanel, lang: UiLang, enabled
     });
 }
 
+fn connecting(ctx: &egui::Context, picker: &mut EnginePanel, choice: EngineChoice, lang: UiLang) {
+    let response = egui::Modal::new(egui::Id::unique("connecting_engine")).show(ctx, |ui| {
+        ui.set_width(320.);
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.strong(label(choice, lang));
+        });
+        ui.label(lang.tr(Msg::EngineConnecting));
+        if ui.button(lang.tr(Msg::LabStop)).clicked() {
+            ui.close();
+        }
+    });
+    if response.should_close() {
+        picker.open = false;
+        picker.target = None;
+    }
+}
+
 pub(crate) fn settings(
     ctx: &egui::Context,
     state: &mut StudioState,
@@ -219,6 +238,10 @@ pub(crate) fn settings(
         }
     }
     if !picker.open {
+        return;
+    }
+    if let Some(choice) = picker.connecting {
+        connecting(ctx, picker, choice, lang);
         return;
     }
     let current = picker.active;

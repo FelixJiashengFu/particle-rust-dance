@@ -141,8 +141,19 @@ pub(super) struct External {
     elapsed: u64,
 }
 
-impl External {
-    pub fn new(gpu: &GpuSimulation, choice: EngineChoice, path: &Path) -> Result<Self> {
+/// A worker that has not yet accepted the initial frame. Dropping it cancels the
+/// handover, without involving the current solver.
+pub(super) struct Connection {
+    pub engine: Box<External>,
+    expected: &'static str,
+    epoch: u64,
+    config: SimulationConfig,
+    started: std::time::Instant,
+}
+
+impl Connection {
+    pub fn start(gpu: &GpuSimulation, choice: EngineChoice, path: &Path) -> Result<Self> {
+        choice.check(gpu.config(), gpu.particle_count())?;
         let start = gpu.engine_state()?;
         let n = start.particles.len();
         ensure!(n > 0, "The current frame is empty.");
@@ -158,28 +169,59 @@ impl External {
         );
         let request = Request::new(gpu.config(), &start, choice)?;
         let worker = Worker::start(path, n)?;
-        let frame = worker.exchange(serde_json::to_vec(&request)?)?;
-        ensure!(
-            frame
-                .provider
-                .to_ascii_lowercase()
-                .starts_with(request.engine),
-            "Unexpected engine identifier"
-        );
-        let ext = Self {
+        worker.submit(serde_json::to_vec(&request)?)?;
+        let engine = Box::new(External {
             worker,
             choice,
-            provider: frame.provider.clone(),
+            provider: String::new(),
             start,
             indices,
             edges: request.edges,
             elapsed: 0,
-        };
-        // Before leaving the old solver, verify the full step-zero reply.
-        ext.translate(gpu, frame, 0)?;
-        Ok(ext)
+        });
+        Ok(Self {
+            engine,
+            expected: request.engine,
+            epoch: gpu.sim_epoch(),
+            config: gpu.config().clone(),
+            started: std::time::Instant::now(),
+        })
     }
 
+    pub fn ready(&mut self, gpu: &GpuSimulation, wait: bool) -> Result<bool> {
+        let ext = &mut self.engine;
+        ensure!(
+            self.epoch == gpu.sim_epoch()
+                && ext.start.step == gpu.step_count()
+                && ext.start.particles.len() == gpu.particle_count() as usize
+                && self.config == *gpu.config(),
+            "The simulation changed while the engine was loading"
+        );
+        let frame = if wait {
+            ext.worker.receive()?
+        } else if let Some(frame) = ext.worker.poll()? {
+            frame
+        } else {
+            ensure!(
+                self.started.elapsed() < std::time::Duration::from_secs(20),
+                "Engine startup timed out"
+            );
+            return Ok(false);
+        };
+        ensure!(
+            frame
+                .provider
+                .to_ascii_lowercase()
+                .starts_with(self.expected),
+            "Unexpected engine identifier"
+        );
+        ext.provider.clone_from(&frame.provider);
+        ext.translate(gpu, frame, 0)?;
+        Ok(true)
+    }
+}
+
+impl External {
     pub fn advance(&mut self, gpu: &mut GpuSimulation, passes: u32) -> Result<()> {
         let next = self
             .elapsed
@@ -218,6 +260,12 @@ impl External {
             );
             for k in 0..3 {
                 let x = frame.positions[i][k];
+                if step == 0 {
+                    ensure!(
+                        x as f32 == p.pos_radius[k] && frame.velocities[i][k] == p.vel_inv_mass[k],
+                        "The engine changed the starting frame"
+                    );
+                }
                 let unwrapped =
                     (f64::from(a.unwrapped_local[k]) + (x - f64::from(p.pos_radius[k]))) as f32;
                 ensure!(unwrapped.is_finite(), "Invalid external coordinate");

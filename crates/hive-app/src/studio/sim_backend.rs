@@ -134,6 +134,20 @@ impl GpuSimHandle {
             .with_sim("switch engine", |live| live.select(choice, python))?
     }
 
+    pub fn select_interactive(
+        &self,
+        choice: EngineChoice,
+        python: Option<&std::path::Path>,
+    ) -> anyhow::Result<bool> {
+        self.0.with_sim("prepare engine", |live| {
+            live.select_interactive(choice, python)
+        })?
+    }
+
+    pub fn cancel_connection(&self) -> Result<(), SimLockError> {
+        self.0.with_sim("cancel engine", Live::cancel_connection)
+    }
+
     pub fn engine_status(&self) -> Result<(EngineChoice, String, Option<String>), SimLockError> {
         self.0.with_sim("active engine", |live| {
             (
