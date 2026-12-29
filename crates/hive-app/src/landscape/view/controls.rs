@@ -1,7 +1,56 @@
-use super::{theme, tr, Action, Page, Picker, Settings, UiLang};
+use super::{theme, tr, Action, FrameTarget, Page, Picker, Settings, UiLang};
 use crate::ui::i18n::Msg;
 use egui::{Button, DragValue, RichText, Ui};
 use hive_analytics::landscape::{Axis, Region};
+
+pub(super) fn rescale_region_axis(
+    start: usize,
+    end: usize,
+    old_bins: usize,
+    new_bins: usize,
+) -> (usize, usize) {
+    if old_bins == 0 || new_bins == 0 || old_bins == new_bins {
+        return (
+            start.min(new_bins.saturating_sub(1)),
+            end.min(new_bins.saturating_sub(1)),
+        );
+    }
+    let scale_lo = |idx: usize| -> usize {
+        ((idx as f64 * new_bins as f64) / old_bins as f64)
+            .floor()
+            .clamp(0.0, (new_bins - 1) as f64) as usize
+    };
+    let scale_hi = |idx: usize| -> usize {
+        (((idx + 1) as f64 * new_bins as f64) / old_bins as f64)
+            .ceil()
+            .clamp(1.0, new_bins as f64) as usize
+            - 1
+    };
+    let new_start = scale_lo(start);
+    let new_end = scale_hi(end);
+    if start > end && new_start <= new_end + 1 {
+        (0, new_bins - 1)
+    } else {
+        (new_start, new_end)
+    }
+}
+
+pub(super) fn rescale_regions(s: &mut Settings, old_x: usize, old_y: usize) {
+    if s.x.bins != old_x {
+        for r in [&mut s.a, &mut s.b] {
+            let (x0, x1) = rescale_region_axis(r.x_start, r.x_end, old_x, s.x.bins);
+            r.x_start = x0;
+            r.x_end = x1;
+        }
+    }
+    if s.y.bins != old_y {
+        for r in [&mut s.a, &mut s.b] {
+            let (y0, y1) = rescale_region_axis(r.y_start, r.y_end, old_y, s.y.bins);
+            r.y_start = y0;
+            r.y_end = y1;
+        }
+    }
+}
 
 fn axis(ui: &mut Ui, l: UiLang, key: &str, a: &mut Axis, locked: bool) {
     let speed = (a.max - a.min).abs().clamp(1e-9, 1e9) / 500.;
@@ -56,7 +105,8 @@ fn region(ui: &mut Ui, key: &str, r: &mut Region, nx: usize, ny: usize) {
     });
 }
 
-fn sampling(ui: &mut Ui, l: UiLang, s: &mut Settings, n: usize, locked: bool) {
+fn sampling(ui: &mut Ui, l: UiLang, s: &mut Settings, times: &[f64], indexed: bool, locked: bool) {
+    let n = times.len();
     ui.collapsing(
         tr(
             l,
@@ -67,8 +117,11 @@ fn sampling(ui: &mut Ui, l: UiLang, s: &mut Settings, n: usize, locked: bool) {
             "Сітка та вибірка",
         ),
         |ui| {
+            let old_x = s.x.bins;
+            let old_y = s.y.bins;
             axis(ui, l, "X", &mut s.x, locked);
             axis(ui, l, "Y", &mut s.y, locked);
+            rescale_regions(s, old_x, old_y);
             ui.horizontal_wrapped(|ui| {
                 interval(
                     ui,
@@ -85,6 +138,19 @@ fn sampling(ui: &mut Ui, l: UiLang, s: &mut Settings, n: usize, locked: bool) {
                     n,
                 );
             });
+            if n >= 2 {
+                let t0 = times[s.first.min(n - 1)];
+                let t1 = times[s.last.min(n - 1)];
+                let label = if indexed {
+                    format!("{t0:.0} → {t1:.0}")
+                } else {
+                    format!("{t0:.2} → {t1:.2} ps")
+                };
+                ui.weak(format!(
+                    "{}  {label}",
+                    tr(l, "Time", "时间", "Temps", "Zeit", "Час")
+                ));
+            }
         },
     );
     ui.add_space(4.);
@@ -252,7 +318,8 @@ impl Page {
         ui.heading(l.tr(Msg::EnergyOptions));
         ui.add_space(5.);
         let initial = Settings::initial(data);
-        sampling(ui, l, s, data.observations.len(), data.sidecar.is_some());
+        let indexed = data.metadata["time_kind"] == "index";
+        sampling(ui, l, s, &data.times, indexed, data.sidecar.is_some());
         ui.add_space(7.);
         let run = ui
             .add_sized(
@@ -279,6 +346,71 @@ impl Page {
         }
     }
 
+    fn export_controls(&mut self, ui: &mut Ui, l: UiLang, valid: bool) {
+        let active = self.active.as_ref();
+        let has_traj =
+            active.is_some_and(|a| a.study.data.metadata["trajectory_sha256"].is_string());
+        let frame_a = active.and_then(|a| a.study.regions.as_ref()?.frames.a);
+        let frame_b = active.and_then(|a| a.study.regions.as_ref()?.frames.b);
+        let cell_target = active.and_then(|a| {
+            let (ix, iy) = self.chart.cursor()?;
+            let frame = a.study.cell_representative(ix, iy)?;
+            Some(FrameTarget::Cell { ix, iy, frame })
+        });
+        let btn = |ui: &mut Ui, enabled: bool, label: &str| {
+            ui.add_enabled(enabled, Button::new(label)).clicked()
+        };
+        ui.horizontal_wrapped(|ui| {
+            let ab = tr(
+                l,
+                "Export A/B…",
+                "导出 A/B 构象…",
+                "Exporter A/B…",
+                "A/B exportieren…",
+                "Експорт A/B…",
+            );
+            if btn(
+                ui,
+                valid && has_traj && frame_a.is_some() && frame_b.is_some(),
+                ab,
+            ) {
+                self.next = Some(Action::Frames(FrameTarget::Pair));
+            }
+            let a_lbl = tr(l, "Export A…", "导出 A…", "Exporter A…", "A…", "Експорт A…");
+            if btn(ui, valid && has_traj && frame_a.is_some(), a_lbl) {
+                self.next = Some(Action::Frames(FrameTarget::RegionA));
+            }
+            let b_lbl = tr(l, "Export B…", "导出 B…", "Exporter B…", "B…", "Експорт B…");
+            if btn(ui, valid && has_traj && frame_b.is_some(), b_lbl) {
+                self.next = Some(Action::Frames(FrameTarget::RegionB));
+            }
+            let cell_lbl = tr(
+                l,
+                "Export cell…",
+                "导出当前格…",
+                "Cellule…",
+                "Zelle…",
+                "Клітинка…",
+            );
+            if btn(ui, valid && has_traj && cell_target.is_some(), cell_lbl) {
+                if let Some(target) = cell_target {
+                    self.next = Some(Action::Frames(target));
+                }
+            }
+            let bench_lbl = tr(
+                l,
+                "Check rotors…",
+                "转子解析验证…",
+                "Vérifier les rotors…",
+                "Rotoren prüfen…",
+                "Перевірка роторів…",
+            );
+            if btn(ui, valid, bench_lbl) {
+                self.next = Some(Action::Benchmark);
+            }
+        });
+    }
+
     pub(super) fn controls(&mut self, ui: &mut Ui, l: UiLang) {
         ui.add_enabled_ui(!self.busy(), |ui| {
             theme::card_frame(false).show(ui, |ui| {
@@ -303,47 +435,7 @@ impl Page {
                 self.open(ui.ctx(), Picker::Folder);
             }
             ui.add_space(5.);
-            let available = self.active.as_ref().is_some_and(|a| {
-                a.study
-                    .regions
-                    .as_ref()
-                    .is_some_and(|r| r.frames.a.is_some() && r.frames.b.is_some())
-                    && a.study.data.metadata["trajectory_sha256"].is_string()
-            });
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(
-                        valid && available,
-                        Button::new(tr(
-                            l,
-                            "Export A/B PDB…",
-                            "导出 A/B 构象…",
-                            "Exporter A/B…",
-                            "PDB A/B…",
-                            "Експорт A/B…",
-                        )),
-                    )
-                    .clicked()
-                {
-                    self.next = Some(Action::Frames);
-                }
-                if ui
-                    .add_enabled(
-                        valid,
-                        Button::new(tr(
-                            l,
-                            "Check rotors…",
-                            "转子解析验证…",
-                            "Vérifier les rotors…",
-                            "Rotoren prüfen…",
-                            "Перевірка роторів…",
-                        )),
-                    )
-                    .clicked()
-                {
-                    self.next = Some(Action::Benchmark);
-                }
-            });
+            self.export_controls(ui, l, valid);
         });
         if let Some(path) = &self.saved {
             ui.colored_label(theme::emerald(), path.display().to_string());

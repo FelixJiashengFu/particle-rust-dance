@@ -15,7 +15,7 @@ impl Panel {
             None => return,
             Some(Action::Import) => self.tools.choose_trajectory(),
             Some(Action::Benchmark) => self.tools.choose_check(),
-            Some(Action::Frames) => self.tools.choose_frames(),
+            Some(Action::Frames(target)) => self.tools.choose_frames_target(target),
         }
         self.tab = Tab::Tools;
         ui.ctx().request_repaint();

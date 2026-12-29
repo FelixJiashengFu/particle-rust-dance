@@ -1,5 +1,7 @@
 //! Form and command construction for two-dimensional free-energy workflows.
+mod form;
 use super::{runner::source, tr, Path, PathBuf, Picker, Task, Tools, Ui, UiLang};
+use crate::landscape::FrameTarget;
 use anyhow::{ensure, Context, Result};
 use egui::DragValue;
 use std::{fs::File, io::Write, process::Command};
@@ -12,6 +14,7 @@ pub(super) struct Surface {
     pub pdb: String,
     pub trajectory: String,
     pub profile: Option<PathBuf>,
+    pub frame_target: FrameTarget,
     bundled: bool,
     axes: [String; 2],
     interval: String,
@@ -33,6 +36,7 @@ impl Default for Surface {
             pdb: String::new(),
             trajectory: String::new(),
             profile: None,
+            frame_target: FrameTarget::Pair,
             bundled: false,
             axes: ["1,2,3,4".into(), "2,3,4,5".into()],
             interval: String::new(),
@@ -213,6 +217,7 @@ impl Surface {
                 let profile = self.profile()?;
                 self.inputs(cmd, dir)?;
                 cmd.arg("--profile").arg(profile).arg("--out").arg(&out);
+                form::append_frame_target(cmd, self.frame_target);
                 Ok(out.join("frames.json"))
             }
             _ => unreachable!(),
@@ -355,7 +360,7 @@ impl Tools {
         let files = s.bundled || (!s.pdb.is_empty() && !s.trajectory.is_empty());
         match task {
             Task::Coverage => {
-                coverage(ui, l, s);
+                form::coverage(ui, l, s);
                 true
             }
             Task::External => s.external(ui, l) && files,
@@ -403,64 +408,12 @@ impl Tools {
                 current(ui, l, s)
             }
             Task::Frames => {
-                ui.label(tr(l,"Use the original files for the current 2D profile. Select populated regions A and B first.","使用当前二维结果对应的原始文件。请先选中有样本的 A、B 区域。","Utilisez les fichiers d’origine et deux régions A et B peuplées.","Originaldateien und zwei belegte Bereiche A und B verwenden.","Використайте вихідні файли та дві заповнені області A і B."));
-                ui.weak("A.pdb  +  B.pdb  +  frames.json");
+                form::frames_target_ui(ui, l, s);
                 current(ui, l, s) && files
             }
             _ => unreachable!(),
         }
     }
-}
-
-fn coverage(ui: &mut Ui, l: UiLang, s: &mut Surface) {
-    ui.label(tr(l,"Run independent rotor ensembles. Count how often the 95% bootstrap interval contains the known ΔF.",
-        "独立抽取多组转子构型，统计 95% 自助法置信区间覆盖理论 ΔF 的次数。",
-        "Simuler des ensembles de rotors indépendants. Compter les intervalles bootstrap à 95 % contenant le ΔF théorique.",
-        "Unabhängige Rotorstichproben erzeugen. Wie oft liegt das bekannte ΔF im 95-%-Bootstrap-Intervall?",
-        "Згенерувати незалежні ансамблі роторів і підрахувати 95% бутстреп-інтервали, що містять теоретичну ΔF."));
-    integer(
-        ui,
-        tr(
-            l,
-            "Independent seeds",
-            "独立种子数",
-            "Graines indépendantes",
-            "Unabhängige Startwerte",
-            "Незалежні зерна",
-        ),
-        &mut s.seeds,
-        1,
-        100,
-    );
-    integer(
-        ui,
-        tr(
-            l,
-            "Frames per seed",
-            "每个种子的构型数",
-            "Images par graine",
-            "Bilder je Lauf",
-            "Кадрів на запуск",
-        ),
-        &mut s.study_frames,
-        1000,
-        200000,
-    );
-    integer(
-        ui,
-        tr(
-            l,
-            "Bootstrap replicates",
-            "自助重采样次数",
-            "Réplications bootstrap",
-            "Bootstrap-Wiederholungen",
-            "Бутстреп-повтори",
-        ),
-        &mut s.bootstrap,
-        50,
-        1000,
-    );
-    ui.weak("coverage.json  +  seeds.csv  +  protocol.json");
 }
 
 fn current(ui: &mut Ui, l: UiLang, s: &Surface) -> bool {

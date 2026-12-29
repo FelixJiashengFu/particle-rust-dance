@@ -9,6 +9,56 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const MAX_SERIALIZED_HALF_CELLS: usize = 16_384;
+
+#[derive(Serialize)]
+struct SurfaceExport<'a> {
+    x: hive_analytics::landscape::Axis,
+    y: hive_analytics::landscape::Axis,
+    cells: &'a [Cell],
+    marginal_x: &'a [Cell],
+    marginal_y: &'a [Cell],
+    count: usize,
+    positive_count: usize,
+    kish_ess: f64,
+    split_tv: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    half1_probability: Option<&'a [f64]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    half2_probability: Option<&'a [f64]>,
+    occupied_cells: usize,
+    components: usize,
+    low_ess_mass: f64,
+    max_weight_fraction: f64,
+}
+
+impl<'a> SurfaceExport<'a> {
+    fn from_surface(s: &'a Surface) -> Self {
+        let include_halves = s.cells.len() <= MAX_SERIALIZED_HALF_CELLS;
+        Self {
+            x: s.x,
+            y: s.y,
+            cells: &s.cells,
+            marginal_x: &s.marginal_x,
+            marginal_y: &s.marginal_y,
+            count: s.count,
+            positive_count: s.positive_count,
+            kish_ess: s.kish_ess,
+            split_tv: s.split_tv,
+            half1_probability: include_halves
+                .then_some(s.half1_probability.as_deref())
+                .flatten(),
+            half2_probability: include_halves
+                .then_some(s.half2_probability.as_deref())
+                .flatten(),
+            occupied_cells: s.occupied_cells,
+            components: s.components,
+            low_ess_mass: s.low_ess_mass,
+            max_weight_fraction: s.max_weight_fraction,
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct Report<'a> {
     schema: &'static str,
@@ -17,7 +67,7 @@ struct Report<'a> {
     metadata_sha256: Option<String>,
     metadata: &'a Value,
     selection: &'a Selection,
-    surface: &'a Surface,
+    surface: SurfaceExport<'a>,
     regions: &'a Option<Regions>,
     warnings: Vec<&'static str>,
 }
@@ -59,7 +109,7 @@ pub(super) fn json(study: &Study) -> Result<Vec<u8>> {
         metadata_sha256: study.data.sidecar.as_deref().map(sha256_hex),
         metadata: &study.data.metadata,
         selection: &study.selection,
-        surface: &study.surface,
+        surface: SurfaceExport::from_surface(&study.surface),
         regions: &study.regions,
         warnings: warnings(study),
     })?)

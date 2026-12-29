@@ -1,7 +1,86 @@
-use super::{theme, tr, Study, UiLang};
+use super::{preview::grid_preview, theme, tr, Settings, Study, UiLang};
 use crate::landscape::Regions;
 use egui::{RichText, Ui};
 use serde_json::Value;
+
+fn live_preview(ui: &mut Ui, l: UiLang, study: &Study, draft: &Settings) {
+    let p = grid_preview(&study.surface, draft.a, draft.b);
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(
+            theme::amber(),
+            RichText::new(tr(
+                l,
+                "Live grid preview · unapplied",
+                "实时网格预览 · 未应用",
+                "Aperçu grille · non appliqué",
+                "Live-Vorschau · nicht übernommen",
+                "Попередній перегляд · не застосовано",
+            ))
+            .strong(),
+        );
+    });
+    if !p.valid {
+        ui.colored_label(
+            theme::amber(),
+            tr(
+                l,
+                "Adjust region bounds inside the grid.",
+                "请将区域范围调整到网格内。",
+                "Ajustez les bornes dans la grille.",
+                "Bereichsgrenzen im Gitter wählen.",
+                "Налаштуйте межі в межах сітки.",
+            ),
+        );
+        return;
+    }
+    if p.overlap {
+        ui.colored_label(
+            theme::rose(),
+            tr(
+                l,
+                "Regions A and B overlap.",
+                "A 与 B 区域重叠。",
+                "Les régions A et B se chevauchent.",
+                "Bereiche A und B überlappen.",
+                "Ділянки A та B перетинаються.",
+            ),
+        );
+    }
+    for (label, prob, count, color) in [
+        ("A", p.p_a, p.count_a, theme::accent()),
+        ("B", p.p_b, p.count_b, theme::amber()),
+    ] {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(color, RichText::new(label).strong());
+            ui.strong(format!("{:.3}%", 100. * prob));
+            ui.weak(format!("N {count}"));
+        });
+    }
+    ui.weak("ΔF = −ln(PB / PA) · kBT");
+    if let Some(delta) = p.delta_f_kbt {
+        ui.label(RichText::new(format!("{delta:+.4} kBT")).size(20.).strong());
+    } else if !p.overlap {
+        ui.colored_label(
+            theme::amber(),
+            tr(
+                l,
+                "Insufficient support",
+                "选区有效样本不足",
+                "Données insuffisantes",
+                "Zu wenig Daten",
+                "Недостатньо даних",
+            ),
+        );
+    }
+    ui.small(tr(
+        l,
+        "Grid sum only. Click Apply for representative frames & bootstrap CI.",
+        "仅为网格求和估计。点击应用以计算代表帧与自助置信区间。",
+        "Somme de grille uniquement. Appliquez pour les images et l’IC bootstrap.",
+        "Nur Gittersumme. Anwenden für repräsentative Frames & Bootstrap-KI.",
+        "Лише сума по сітці. Застосуйте для типових кадрів та бутстреп-ДІ.",
+    ));
+}
 
 fn metric(ui: &mut Ui, label: &str, value: impl ToString) {
     ui.horizontal_wrapped(|ui| {
@@ -176,10 +255,113 @@ fn sampling(ui: &mut Ui, l: UiLang, study: &Study) {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, l: UiLang, study: &Study, check: Option<&Value>) {
+fn benchmark_card(ui: &mut Ui, l: UiLang, study: &Study, doc: &Value) {
+    let (label, colour) = if doc["passed"] == true {
+        (
+            tr(l, "Passed", "通过", "Réussi", "Bestanden", "Пройдено"),
+            theme::emerald(),
+        )
+    } else {
+        (
+            tr(l, "Failed", "未通过", "Échec", "Fehlgeschlagen", "Помилка"),
+            theme::rose(),
+        )
+    };
+    ui.colored_label(
+        colour,
+        format!(
+            "{} · {}",
+            tr(l, "Rotors", "转子解析验证", "Rotors", "Rotoren", "Ротори"),
+            label
+        ),
+    );
+    if let Some(tv) = doc["total_variation"].as_f64() {
+        metric(ui, "TV", format!("{tv:.5}"));
+    }
+    if let Some(expected) = doc["regions"]["expected_delta_f_kbt"].as_f64() {
+        metric(
+            ui,
+            tr(
+                l,
+                "Exact ΔF",
+                "理论 ΔF",
+                "ΔF exact",
+                "Exaktes ΔF",
+                "Точне ΔF",
+            ),
+            format!("{expected:+.4} kBT"),
+        );
+        let ci = study
+            .regions
+            .as_ref()
+            .and_then(|r| r.comparison.interval)
+            .and_then(|v| v.lower_kbt.zip(v.upper_kbt));
+        if ci.is_some_and(|(lo, hi)| expected < lo || expected > hi) {
+            ui.colored_label(
+                theme::amber(),
+                tr(
+                    l,
+                    "Exact ΔF falls outside this interval.",
+                    "本次区间未覆盖理论 ΔF。",
+                    "ΔF exact hors de cet intervalle.",
+                    "Exaktes ΔF außerhalb des Intervalls.",
+                    "Точне ΔF поза інтервалом.",
+                ),
+            );
+        }
+    }
+    if let Some(mass) = doc["expected_missing_mass"].as_f64() {
+        metric(
+            ui,
+            tr(
+                l,
+                "Missing mass",
+                "未采样理论概率",
+                "Masse absente",
+                "Fehlende Masse",
+                "Відсутня маса",
+            ),
+            format!("{:.3}%", 100. * mass),
+        );
+    }
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    l: UiLang,
+    study: &Study,
+    draft: &Settings,
+    applied: bool,
+    same_axes: bool,
+    check: Option<&Value>,
+) {
+    let show_preview = draft.compare
+        && same_axes
+        && (!applied
+            || study
+                .regions
+                .as_ref()
+                .is_none_or(|r| r.a != draft.a || r.b != draft.b));
+    if show_preview {
+        theme::card_frame(false).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            live_preview(ui, l, study, draft);
+        });
+        ui.add_space(8.);
+    }
     if let Some(r) = &study.regions {
         theme::card_frame(false).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            if !applied {
+                ui.weak(tr(
+                    l,
+                    "Last applied result",
+                    "上次已应用结果",
+                    "Dernier résultat appliqué",
+                    "Zuletzt übernommenes Ergebnis",
+                    "Останній застосований результат",
+                ));
+            }
             regions(ui, l, r);
         });
         ui.add_space(8.);
@@ -187,74 +369,7 @@ pub(super) fn show(ui: &mut Ui, l: UiLang, study: &Study, check: Option<&Value>)
     if let Some(doc) = check {
         theme::card_frame(false).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let (label, colour) = if doc["passed"] == true {
-                (
-                    tr(l, "Passed", "通过", "Réussi", "Bestanden", "Пройдено"),
-                    theme::emerald(),
-                )
-            } else {
-                (
-                    tr(l, "Failed", "未通过", "Échec", "Fehlgeschlagen", "Помилка"),
-                    theme::rose(),
-                )
-            };
-            ui.colored_label(
-                colour,
-                format!(
-                    "{} · {}",
-                    tr(l, "Rotors", "转子解析验证", "Rotors", "Rotoren", "Ротори"),
-                    label
-                ),
-            );
-            if let Some(tv) = doc["total_variation"].as_f64() {
-                metric(ui, "TV", format!("{tv:.5}"));
-            }
-            if let Some(expected) = doc["regions"]["expected_delta_f_kbt"].as_f64() {
-                metric(
-                    ui,
-                    tr(
-                        l,
-                        "Exact ΔF",
-                        "理论 ΔF",
-                        "ΔF exact",
-                        "Exaktes ΔF",
-                        "Точне ΔF",
-                    ),
-                    format!("{expected:+.4} kBT"),
-                );
-                let ci = study
-                    .regions
-                    .as_ref()
-                    .and_then(|r| r.comparison.interval)
-                    .and_then(|v| v.lower_kbt.zip(v.upper_kbt));
-                if ci.is_some_and(|(lo, hi)| expected < lo || expected > hi) {
-                    ui.colored_label(
-                        theme::amber(),
-                        tr(
-                            l,
-                            "Exact ΔF falls outside this interval.",
-                            "本次区间未覆盖理论 ΔF。",
-                            "ΔF exact hors de cet intervalle.",
-                            "Exaktes ΔF außerhalb des Intervalls.",
-                            "Точне ΔF поза інтервалом.",
-                        ),
-                    );
-                }
-            }
-            if let Some(mass) = doc["expected_missing_mass"].as_f64() {
-                metric(
-                    ui,
-                    tr(
-                        l,
-                        "Missing mass",
-                        "未采样理论概率",
-                        "Masse absente",
-                        "Fehlende Masse",
-                        "Відсутня маса",
-                    ),
-                    format!("{:.3}%", 100. * mass),
-                );
-            }
+            benchmark_card(ui, l, study, doc);
         });
         ui.add_space(8.);
     }

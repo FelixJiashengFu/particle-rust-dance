@@ -264,3 +264,32 @@ fn rejects_invalid_rows_axes_and_regions() {
             .is_err()
     );
 }
+
+#[test]
+fn split_half_probabilities_are_retained_and_match_split_tv() {
+    let p = obs(0.5, -135., 1.);
+    let q = obs(1.5, -135., 1.);
+    let mid = obs(2.5, 45., 10.);
+    // Odd length: middle observation is omitted from both halves.
+    let h = analyze(&[p, p, mid, p, q], X, Y).unwrap();
+    let h1 = h.half1_probability.as_ref().unwrap();
+    let h2 = h.half2_probability.as_ref().unwrap();
+    assert_eq!(h1.len(), X.bins * Y.bins);
+    assert_eq!(h2.len(), X.bins * Y.bins);
+    close(h1.iter().sum(), 1.0);
+    close(h2.iter().sum(), 1.0);
+    close(h1[0], 1.0);
+    close(h2[0], 0.5);
+    close(h2[1], 0.5);
+    let tv = 0.5 * h1.iter().zip(h2).map(|(a, b)| (a - b).abs()).sum::<f64>();
+    close(h.split_tv.unwrap(), tv);
+
+    // Zero positive weight in the second half yields None for split_tv and half probabilities.
+    let zero_half = analyze(&[p, obs(0.5, -135., 0.)], X, Y).unwrap();
+    assert!(zero_half.split_tv.is_none());
+    assert!(zero_half.half1_probability.is_none());
+    assert!(zero_half.half2_probability.is_none());
+    let serialized = serde_json::to_value(&zero_half).unwrap();
+    assert!(serialized.get("half1_probability").is_none());
+    assert!(serialized.get("half2_probability").is_none());
+}
