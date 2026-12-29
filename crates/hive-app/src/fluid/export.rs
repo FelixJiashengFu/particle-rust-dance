@@ -182,11 +182,9 @@ impl Stage {
         json.push('\n');
         fs::write(self.path("summary.json"), json)?;
         fs::write(self.path("config.yml"), serialize_yaml_config(cfg)?)?;
-        let payload = serde_json::to_string(report)?.replace('<', "\\u003c");
-        fs::write(
-            self.path("index.html"),
-            HTML.replace("__REPORT__", &payload),
-        )?;
+        let payload = crate::report::serialize_json_for_html(report)?;
+        let html = crate::report::render_static_report(HTML, "__REPORT__", &payload)?;
+        fs::write(self.path("index.html"), html)?;
         seal_bundle(self.dir.path(), &report.title.en, &report.subtitle)?;
         publish_staged_dir(self.dir.path(), &self.out, false)?;
         println!("Report: {}", self.out.join("index.html").display());

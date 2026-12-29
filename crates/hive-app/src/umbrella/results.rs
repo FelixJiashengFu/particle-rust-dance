@@ -161,7 +161,7 @@ impl Results {
         theme::card_frame(false).show(ui, |ui| {
             ui.set_width(ui.available_width());
             self.controls(ui, lang, &bins);
-            chart::show(ui, self, profile, &bins, unit);
+            chart::show(ui, lang, self, profile, &bins, unit);
             self.inspect(ui, lang, &bins, unit);
             checks::bootstrap(ui, lang, profile, &bins);
         });

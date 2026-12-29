@@ -71,3 +71,124 @@ fn renders_both_scales_with_and_without_overlays_in_every_language() {
         }
     }
 }
+
+fn has_focus_ring_rect(shapes: &[egui::epaint::ClippedShape]) -> bool {
+    let (core, halo) = crate::ui::glass::focus_ring_colors();
+    let (mut saw_core, mut saw_halo) = (false, false);
+    fn scan(
+        shape: &egui::epaint::Shape,
+        core: egui::Color32,
+        halo: egui::Color32,
+        sc: &mut bool,
+        sh: &mut bool,
+    ) {
+        match shape {
+            egui::epaint::Shape::Rect(r) => {
+                if r.stroke.color == core {
+                    *sc = true;
+                }
+                if r.stroke.color == halo {
+                    *sh = true;
+                }
+            }
+            egui::epaint::Shape::Vec(v) => {
+                for s in v {
+                    scan(s, core, halo, sc, sh);
+                }
+            }
+            _ => {}
+        }
+    }
+    for cs in shapes {
+        scan(&cs.shape, core, halo, &mut saw_core, &mut saw_halo);
+    }
+    saw_core && saw_halo
+}
+
+#[test]
+fn wham_chart_exposes_canvas_role_focus_ring_and_live_status() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let input = profile();
+    let mut panel = Results::new();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960., 920.));
+
+    let run = |panel: &mut Results, events: Vec<egui::Event>| {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    panel.show(ui, UiLang::En, &input, None, None);
+                });
+            },
+        );
+        out.textures_delta.clear();
+        out
+    };
+
+    let first = run(&mut panel, vec![]);
+    let update = first.platform_output.accesskit_update.unwrap();
+    let canvas_id = update
+        .nodes
+        .iter()
+        .find(|(_, n)| {
+            n.role() == egui::Role::Canvas && n.label() == Some("WHAM free-energy profile")
+        })
+        .map(|(id, _)| *id)
+        .expect("missing Role::Canvas AccessKit node for WHAM chart");
+
+    let mut focused = None;
+    for _ in 0..40 {
+        let out = run(
+            &mut panel,
+            vec![egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        if out
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .is_some_and(|u| u.focus == canvas_id)
+        {
+            focused = Some(out);
+            break;
+        }
+    }
+    let focused = focused.expect("Tab should reach the WHAM chart canvas");
+    assert!(
+        has_focus_ring_rect(&focused.shapes),
+        "expected focus ring when WHAM chart has focus"
+    );
+
+    let before = panel.cursor;
+    let moved = run(
+        &mut panel,
+        vec![egui::Event::Key {
+            key: egui::Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(panel.cursor, before + 1);
+    let moved_update = moved.platform_output.accesskit_update.unwrap();
+    assert!(
+        moved_update.nodes.iter().any(|(_, n)| {
+            n.role() == egui::Role::Status
+                && n.live() == Some(egui::accesskit::Live::Polite)
+                && n.label()
+                    .is_some_and(|s| s.contains("CV ") && s.contains("kBT"))
+        }),
+        "expected polite Role::Status live readout for WHAM chart"
+    );
+}

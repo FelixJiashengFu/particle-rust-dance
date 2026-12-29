@@ -1,6 +1,8 @@
-use super::{theme, tr, Settings, Study, UiLang};
+use super::{map_a11y, theme, tr, Settings, Study, UiLang};
+use crate::ui::glass;
 use egui::{
-    pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui,
+    pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Role, Sense, Stroke, StrokeKind,
+    TextureHandle, Ui,
 };
 use hive_analytics::landscape::{Cell, Region, Surface};
 
@@ -345,14 +347,9 @@ impl Map {
         );
     }
     fn inspect(&mut self, ui: &mut Ui, s: &Surface) {
-        let (x, y) = self.cursor.get_or_insert_with(|| {
-            let k = s
-                .cells
-                .iter()
-                .position(|c| c.free_energy_kbt == Some(0.))
-                .unwrap_or(0);
-            (k % s.x.bins, k / s.x.bins)
-        });
+        let (x, y) = self
+            .cursor
+            .get_or_insert_with(|| map_a11y::default_cursor(s));
         ui.horizontal_wrapped(|ui| {
             let id = ui.label("X").id;
             ui.add(egui::DragValue::new(x).range(0..=s.x.bins - 1))
@@ -393,6 +390,19 @@ impl Map {
             let w = ui.available_width().min(770.);
             let h = (w * 0.86).clamp(260., 580.);
             let (outer, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click_and_drag());
+            let title = tr(
+                l,
+                "2D free-energy landscape",
+                "二维自由能面图",
+                "Paysage d’énergie libre 2D",
+                "2D-Freie-Energie-Landschaft",
+                "2D-ландшафт вільної енергії",
+            );
+            glass::a11y_label(
+                &resp,
+                Role::Canvas,
+                format!("{title} · {}", self.mode.symbol()),
+            );
             let r = Rect::from_min_max(outer.min + vec2(55., 44.), outer.max - vec2(45., 56.));
             if let Some(tex) = &self.texture {
                 ui.painter().image(
@@ -404,6 +414,7 @@ impl Map {
             }
             marginals(ui, s, r);
             self.pointer(&resp, r, s, draft, edit);
+            map_a11y::handle_keyboard(ui, &resp, s, &mut self.cursor);
             let areas = if edit { &*draft } else { &study.settings };
             if areas.compare {
                 outline_region(ui, r, s, areas.a, "A", Color32::from_rgb(117, 237, 255));
@@ -420,6 +431,14 @@ impl Map {
                 );
             }
             self.legend(ui, outer);
+            let ring_painter = ui.painter_at(outer.expand(4.0));
+            glass::paint_focus_ring_rect(&ring_painter, &resp, outer, 6.0);
+            let live = if resp.has_focus() {
+                map_a11y::cursor_readout(self.cursor, s, value)
+            } else {
+                String::new()
+            };
+            glass::a11y_live_status(ui, resp.id.with("live_status"), &live);
             self.inspect(ui, s);
             ui.weak(tr(
                 l,

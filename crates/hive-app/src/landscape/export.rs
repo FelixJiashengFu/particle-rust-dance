@@ -153,10 +153,12 @@ pub(super) fn write(study: &Study, out: &Path, check: Option<&Value>) -> Result<
     let stage = temp.path().join("results");
     fs::create_dir(&stage)?;
     let payload = json(study)?;
-    let html = include_str!("report.html").replace(
+    let escaped = crate::report::escape_json_for_html(std::str::from_utf8(&payload)?);
+    let html = crate::report::render_static_report(
+        include_str!("report.html"),
         "__LANDSCAPE_DATA__",
-        &std::str::from_utf8(&payload)?.replace('<', "\\u003c"),
-    );
+        &escaped,
+    )?;
     fs::write(stage.join("index.html"), html)?;
     fs::write(stage.join("landscape.json"), &payload)?;
     fs::write(stage.join("paired.csv"), &study.data.raw)?;

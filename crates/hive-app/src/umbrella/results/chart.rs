@@ -1,6 +1,9 @@
 //! Two vertically aligned panels share the same bin boundaries.
-use super::{display, num, theme, Bin, Results};
-use egui::{pos2, vec2, Align2, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui};
+use super::{display, num, theme, tr, Bin, Results, UiLang};
+use crate::ui::glass;
+use egui::{
+    pos2, vec2, Align2, EventFilter, FontId, Painter, Pos2, Rect, Role, Sense, Shape, Stroke, Ui,
+};
 use serde_json::Value;
 
 struct Plot {
@@ -246,10 +249,44 @@ fn tick(v: f64) -> String {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, results: &mut Results, profile: &Value, bins: &[Bin], unit: &str) {
+fn chart_label(lang: UiLang, probability: bool) -> &'static str {
+    if probability {
+        tr(
+            lang,
+            "WHAM probability profile",
+            "WHAM 概率分布曲线",
+            "Profil de probabilité WHAM",
+            "WHAM-Wahrscheinlichkeitsprofil",
+            "Профіль імовірності WHAM",
+        )
+    } else {
+        tr(
+            lang,
+            "WHAM free-energy profile",
+            "WHAM 自由能曲线",
+            "Profil d’énergie libre WHAM",
+            "WHAM-Freie-Energie-Profil",
+            "Профіль вільної енергії WHAM",
+        )
+    }
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    lang: UiLang,
+    results: &mut Results,
+    profile: &Value,
+    bins: &[Bin],
+    unit: &str,
+) {
     let width = ui.available_width().max(130.);
     let height = (width * 0.34).clamp(230., 307.);
     let (r, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
+    glass::a11y_label(
+        &response,
+        Role::Canvas,
+        chart_label(lang, results.probability),
+    );
     if !ui.is_rect_visible(r) {
         return;
     }
@@ -275,6 +312,20 @@ pub(super) fn show(ui: &mut Ui, results: &mut Results, profile: &Value, bins: &[
         }
     }
     if response.has_focus() {
+        if response.gained_focus() {
+            ui.ctx().request_repaint();
+        }
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                response.id,
+                EventFilter {
+                    tab: false,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    escape: true,
+                },
+            );
+        });
         ui.input_mut(|input| {
             if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
                 results.cursor = results.cursor.saturating_sub(1);
@@ -300,7 +351,13 @@ pub(super) fn show(ui: &mut Ui, results: &mut Results, profile: &Value, bins: &[
         display(b.probability),
         b.count
     );
-    crate::ui::glass::accessible_popover_text(ui, &response, &readout);
+    glass::accessible_popover_text(ui, &response, &readout);
+    let live = if response.has_focus() {
+        readout.as_str()
+    } else {
+        ""
+    };
+    glass::a11y_live_status(ui, response.id.with("live_status"), live);
     plot.axes(profile, unit);
     plot.support(results, bins);
     plot.curve(results, bins, Trace::Wham);

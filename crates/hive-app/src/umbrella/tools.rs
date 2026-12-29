@@ -279,6 +279,17 @@ impl Tools {
         self.error = None;
     }
 
+    #[cfg(test)]
+    pub(super) fn choose_distance_with_stop_for_test(&mut self, stop: u64) {
+        self.options.task = Task::Distance;
+        self.options.stop = Some(stop);
+    }
+
+    #[cfg(test)]
+    pub(super) fn choose_study_for_test(&mut self) {
+        self.options.task = Task::Study;
+    }
+
     pub(super) fn new() -> Self {
         Self {
             options: Settings::default(),

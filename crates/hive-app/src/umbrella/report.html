@@ -5,28 +5,30 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
 <title>Particle/Dance · WHAM</title>
 <style>
+__HIVE_REPORT_A11Y_CSS__
 *{box-sizing:border-box}body{margin:0;background:#f4f5ef;color:#152f36;font:15px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}
-main{max-width:1080px;margin:auto;padding:0 32px 48px}header,.row,.title{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-header{border-bottom:1px solid #c3ceca;padding:18px 0;font-weight:700;letter-spacing:.02em}.title{margin:32px 0 8px}
+header,main,footer{max-width:1080px;margin:auto;padding-inline:32px}main{padding-bottom:16px}footer{padding-bottom:48px}
+header,.row,.title{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #c3ceca;padding-block:18px;font-weight:700;letter-spacing:.02em}.title{margin:32px 0 8px}
 small,.meta,footer,th{color:#4d666a}small{font:600 12px ui-monospace,monospace;letter-spacing:.06em}h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.04em;line-height:1.15;margin:8px 0}
-h2{font-size:19px;letter-spacing:-.02em;margin:0}button,select{font:inherit;background:white;border:1px solid #afbfbd;border-radius:5px;padding:6px 11px;color:inherit;cursor:pointer}
+h2{font-size:19px;letter-spacing:-.02em;margin:0}button,select{font:inherit;background:white;border:1px solid var(--a11y-control-border);border-radius:5px;padding:6px 11px;color:inherit;cursor:pointer}
 button:hover,select:hover{border-color:#107771}button[aria-pressed=true]{background:#163b41;color:#fff;border-color:#163b41}
 section{background:#fff;border:1px solid #d4dfdc;padding:21px 24px;margin:19px 0;border-radius:10px;break-inside:avoid}
 #chart{display:block;width:100%;margin:12px 0 0;touch-action:pan-y;cursor:crosshair}
 text{fill:#4a6267;font:12px system-ui}#slider{width:100%;accent-color:#007972}
 .read{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:12px 0;border-top:1px solid #dfe6e2;margin-top:10px}
 .read span{display:block;color:#476168;font-size:13px}.read strong{font-size:20px;font-weight:600;overflow-wrap:anywhere}
-#notes:empty{display:none}#notes{background:#ffedcf;border-left:3px solid #c36a24;padding:10px 20px;list-style:none}
+#notes:empty{display:none}#notes{background:#ffedcf;border-left:3px solid var(--a11y-series-amber);padding:10px 20px;list-style:none}
 table{border-collapse:collapse;white-space:nowrap;width:100%;font-size:14px}td,th{text-align:right;padding:7px 12px;border-bottom:1px solid #e5ebe7}
 th:first-child,td:first-child{text-align:left;padding-left:0}th{font-weight:500}td:last-child{min-width:120px}
 meter{width:60%;margin-right:9px;accent-color:#077d73}tr:hover{background:#f3f8f7}summary{cursor:pointer;font-weight:600}
 .scroll{overflow:auto;max-height:420px;margin-top:8px}footer{overflow-wrap:anywhere;font-size:13px}p{margin:8px 0}.meta{font-size:14px}
 #source{font-weight:600;color:#056862}#mode{display:flex;gap:4px}label{font-size:14px}#delta{color:#006962;font-weight:600}
-@media(max-width:640px){main{padding:0 12px 24px}section{padding:14px 11px}.read{grid-template-columns:1fr 1fr}#mode{font-size:13px}.title{margin-top:20px}h2{font-size:17px}}
+@media(max-width:640px){header,main,footer{padding-inline:12px}footer{padding-bottom:24px}section{padding:14px 11px}.read{grid-template-columns:1fr 1fr}#mode{font-size:13px}.title{margin-top:20px}h2{font-size:17px}}
 @media print{button,input,#mode{display:none}.scroll{max-height:none}section{break-inside:auto}#chart{break-inside:avoid}body{background:white}}
 </style>
-<main>
 <header><div>Particle/Dance　<small>WHAM / 01</small></div><button id="language">中文</button></header>
+<main>
 <div class="title"><div><small id="source"></small><h1 data-zh="自由能剖面">Free-energy profile</h1></div><div id="mode">
 <button id="energy" data-zh="自由能">Free energy</button><button id="prob" data-zh="概率质量">Probability mass</button></div></div>
 <div id="summary" class="meta"></div>
@@ -48,14 +50,14 @@ meter{width:60%;margin-right:9px;accent-color:#077d73}tr:hover{background:#f3f8f
 <section>
 <h2 data-zh="窗口与重叠度">Windows and overlap</h2>
 <p class="meta" data-zh="每一行与下一行的归一化直方图相交面积。低于 0.10 时提示检查。数值收敛不能证明已达到平衡。">Overlap is the shared histogram mass with the next window. Values below 0.10 flag a pair for review. Numerical convergence does not establish equilibrium.</p>
-<div class="scroll"><table><thead><tr><th data-zh="窗口">Window</th><th data-zh="中心">Center</th><th>κ</th><th data-zh="样本数">Samples</th><th data-zh="步幅">Stride</th><th>f / kBT</th><th data-zh="相邻重叠">Next overlap</th></tr></thead><tbody id="windows"></tbody></table></div>
+<div class="scroll" tabindex="0" role="region" id="windowsScroll" aria-label="Windows and overlap table"><table><thead><tr><th scope="col" data-zh="窗口">Window</th><th scope="col" data-zh="中心">Center</th><th scope="col">κ</th><th scope="col" data-zh="样本数">Samples</th><th scope="col" data-zh="步幅">Stride</th><th scope="col">f / kBT</th><th scope="col" data-zh="相邻重叠">Next overlap</th></tr></thead><tbody id="windows"></tbody></table></div>
 </section>
 <section><details><summary data-zh="查看全部分箱">Inspect every bin</summary>
-<div class="scroll"><table><thead><tr><th>CV</th><th data-zh="样本数">Samples</th><th data-zh="窗口数">Windows</th><th>P</th><th>F / kBT</th><th>95% / kBT</th></tr></thead><tbody id="bins"></tbody></table></div>
+<div class="scroll" tabindex="0" role="region" id="binsScroll" aria-label="Bins table"><table><thead><tr><th scope="col">CV</th><th scope="col" data-zh="样本数">Samples</th><th scope="col" data-zh="窗口数">Windows</th><th scope="col">P</th><th scope="col">F / kBT</th><th scope="col">95% / kBT</th></tr></thead><tbody id="bins"></tbody></table></div>
 </details></section>
+</main>
 <footer><p id="method"></p><p data-zh="假定各窗口处于同一温度，除静态谐和偏置外势能相同。κ 的单位为 kBT / 坐标单位²。曲线保留坐标的几何因素。请另行检查平衡、时间相关性与独立副本。">Assumes one temperature and a shared potential apart from static harmonic restraints. κ uses kBT per squared CV unit. Geometry factors are retained. Check equilibration, autocorrelation and independent replicas.</p>
 <div id="digest"></div></footer>
-</main>
 <script type="application/json" id="data">__WHAM_DATA__</script>
 <script>
 'use strict';
@@ -78,10 +80,11 @@ probability_underflow:['Some occupied probabilities underflow to zero.','部分�
 function row(parent,values){
  const r=$(parent).insertRow();for(const v of values)r.insertCell().textContent=v;return r;
 }
+const meters=[];
 d.windows.forEach((w,i)=>{
  const o=d.adjacent_overlap[i]?.coefficient;
  const r=row('windows',[w.label,fmt(w.center),fmt(w.kappa),w.count,d.sampling[i].stride,fmt(w.offset_kbt),fmt(o)]);
- if(o!=null){const m=document.createElement('meter');m.value=o;m.min=0;m.max=1;r.lastChild.prepend(m)}
+ if(o!=null){const m=document.createElement('meter');m.value=o;m.min=0;m.max=1;const next=d.windows[i+1]?.label??'';meters.push([m,w.label,next,fmt(o)]);r.lastChild.prepend(m)}
 });
 b.forEach((p,i)=>{if(p.count)anchor.add(new Option(fmt(p.center)+' '+unit,i))});anchor.value=idx0;
 document.querySelector('details').addEventListener('toggle',()=>{
@@ -112,7 +115,7 @@ function draw(){
   const x=X(i),v=value(p);
   if(v==null){prev=false;return}
   const a=interval(i);
-  if(energy && a?.lower_kbt!=null)mark('rect',{x:x-dx/2,y:Y(a.upper_kbt),width:dx,height:Y(a.lower_kbt)-Y(a.upper_kbt),fill:'#a4ddd2'});
+  if(energy && a?.lower_kbt!=null)mark('rect',{x:x-dx/2,y:Y(a.upper_kbt),width:dx,height:Y(a.lower_kbt)-Y(a.upper_kbt),fill:'#3d8f82'});
   path+=(prev?'L':'M')+x+' '+Y(v);prev=true;
   if(dx>4||(!b[i-1]?.count&&!b[i+1]?.count))mark('circle',{cx:x,cy:Y(v),r:2.2,fill:'#00796f'});
   const height=p.count/m*43;
@@ -144,6 +147,9 @@ function update(){
  text('bootstrap',bs?tr('95% pointwise block bootstrap intervals in mint. Block size ','浅绿色为逐箱分块重采样 95% 区间。块长 ')+bs.block_size+tr(' samples. Reference CV ',' 个采样点。固定基准 CV ')+fmt(b[bs.reference_bin].center)+' '+unit+' · '+bs.solved_with_reference+'/'+bs.requested+tr(' usable replicates.',' 个有效副本。'):tr('Bootstrap disabled.','未启用分块重采样。'));
  if(bs)$('bootstrap').textContent+=tr(' Changing the comparison point only changes ΔF.','切换比较基准只改变 ΔF，不改变区间。');
  $('notes').replaceChildren();for(const key of d.warnings){const li=document.createElement('li');li.textContent=tr(...warnings[key]);$('notes').append(li)}
+ $('windowsScroll').setAttribute('aria-label',tr('Windows and overlap table','窗口与重叠度数据表'));
+ $('binsScroll').setAttribute('aria-label',tr('Bins table','分箱数据表'));
+ meters.forEach(([m,a,bLabel,val])=>m.setAttribute('aria-label',bLabel?tr('Overlap between '+a+' and '+bLabel+': '+val,'窗口 '+a+' 与 '+bLabel+' 重叠度：'+val):tr('Overlap for '+a+': '+val,'窗口 '+a+' 重叠度：'+val)));
  text('method','WHAM · '+d.iterations+tr(' iterations · residual ',' 次迭代 · 残差 ')+d.residual.toExponential(2)+' · '+tr('tolerance ','容差 ')+d.tolerance.toExponential(1));
  text('digest','CSV SHA-256 · '+d.sha256);draw();
 }
