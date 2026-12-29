@@ -29,6 +29,10 @@ particle-umbrella-benchmark = "umbrella_benchmark:main"
 particle-fluid-benchmark = "fluid_benchmark:main"
 
 [project.optional-dependencies]
+engines = [
+    "openmm==8.6.1",
+    "lammps==2025.7.22.4.0",
+]
 umbrella = [
     "openmm==8.6.1",
     "pymbar==4.0.3",

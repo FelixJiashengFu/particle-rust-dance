@@ -72,6 +72,14 @@ Check that `results/smoke/summary.json` and `results/smoke.xyz` exist. The traje
 
 The scene fills the window. The workbench contains Presets, Live Parameters, Annealing and YAML tabs. The inspector contains Visuals, Analytics and Appearance. The command palette (`Ctrl/⌘ K`) exposes actions that may be hidden by the current panel arrangement. `F1` opens the current shortcut sheet.
 
+### Switch simulation engines
+
+On a normal launch **Engine** under the Workbench tabs starts on Particle/Dance · GPU. Switch during a live run or while paused. The new engine continues from the current particles, velocities, step and time, keeping the timeline. The selection applies to this session only. Return from replay to live mode before switching.
+
+The CPU grid and sparse grid use the same cell neighborhoods. All pairs is useful for checking small systems, up to 4,096 particles in Studio. It includes distant pairs for interactions without a cutoff, which can change the forces. CPU and external engines can reduce the steps per displayed frame to keep controls responsive. All modes use wgpu for display.
+
+Open **…** to choose a local Python for OpenMM or LAMMPS. Loading the 216-particle LJ example replaces the simulation and its history. External engines support periodic velocity Verlet at fixed volume with no thermostat or barostat. Use force-shifted LJ or WCA for every species pair. [Installation and limits](ENGINE-SWITCHING.md#english)
+
 ### Play, edit and reset
 
 Pause/play with Space or the transport button. `.` advances one simulation step. `R` rebuilds the simulation from its current setup. Passes per frame control how many integration steps run in each displayed frame, not the integrator timestep. More passes can make the scene advance faster while lowering UI responsiveness.
@@ -742,6 +750,7 @@ Use a YAML model, Extended XYZ trajectory or study directory as `FILE`. For traj
 | `--lab` | Open Materials lab. If no source is specified, start with 21, graphene. |
 | `--lang en\|zh\|uk\|fr\|de` | Choose English (default), Chinese, Ukrainian, French or German for this session. |
 | `--fresh` | Ignore saved interface preferences and do not overwrite them. |
+| `--engine ID` | Select the Studio engine for this session. Choices are `native` (default), `cpu`, `cpu-sparse`, `cpu-direct`, `openmm` and `lammps`. |
 | `--theme ID` | Initial theme. List choices with `themes`. An unknown GUI theme logs a warning. |
 | `--layout NAME` | `classic`, `mirrored`, `bottom-drawer`, `stacked-right`, `floating`, or `focus`. |
 | `--exit-after-frames N` | Exit after N rendered frames. Simulation steps per frame may vary. |
@@ -765,7 +774,7 @@ Supply a file or `--preset ID`. Default backend is GPU, seed is `42`, and length
 
 | Option | Meaning |
 | --- | --- |
-| `--backend cpu\|gpu` | Simulation execution backend. |
+| `--backend gpu\|cpu\|cpu-sparse\|cpu-direct` | Simulation execution backend. |
 | `--steps N`, `--seed N` | Step count and deterministic random seed. |
 | `--start-from PATH` | Start from a saved Extended XYZ frame. The file supplies particles, box, velocities, unwrapped positions and step. An explicit zero velocity means rest. Only a missing velocity column triggers thermal initialization. `--set` cannot change what the frame decides. |
 | `--start-frame INDEX\|last` | Frame of that file. The default is `last`. |
@@ -830,7 +839,7 @@ Both take a YAML file or `--preset ID` and write a new directory, given by `--ou
 | `--temperature T` | Temperature. Without it, `targetVelocity`/d of the configuration. |
 | `--seeds S1,S2,...` | `1,2,3,4,5,6,7,8`. One independent run per seed. |
 | `--equilibrate N`, `--steps N` | `20000` and `100000`. Steps before sampling, and sampled steps, of each run. `viscosity` adds half as many steps before sampling to find the mean energy. |
-| `--backend gpu\|cpu`, `--set PATH=VALUE` | As in `run`. |
+| `--backend gpu\|cpu\|cpu-sparse\|cpu-direct`, `--set PATH=VALUE` | As in `run`. |
 | `--pressure P` | `state` only. Imposed pressure. Required if the configuration has no `targetPressure`. |
 | `--density RHO` | `viscosity` only. Scales the box to this number density. Required for a constant-pressure configuration. |
 | `--sample-every N` | Steps between samples, `20` for `state` and `5` for `viscosity`. |
@@ -903,7 +912,7 @@ Run a Cartesian product of numeric parameter values and random seeds. A file or 
 | `--seeds S1,S2,...` | Explicit unique seeds. |
 | `--seed-count N --seed-start S` | N sequential seeds, starting at S (default start `1`). Conflicts with `--seeds`. |
 | `--sizes N1,N2,...` | Particle counts at constant density. The box grows with the count. |
-| `--steps N --backend cpu\|gpu` | Per-run simulation controls. |
+| `--steps N --backend gpu\|cpu\|cpu-sparse\|cpu-direct` | Per-run simulation controls. |
 | `--time T` | Simulated time instead of a number of steps, to compare different time steps. Conflicts with `--steps`. |
 | `--out-dir DIR` | Destination for per-run JSON, `sweep_summary.json`, and `sweep_table.csv`. While computing, the sweep works in `DIR.partial`. |
 | `--resume` | Continue an interrupted sweep, or start it if there is nothing to continue. Seeds can be added. |
@@ -991,7 +1000,7 @@ For magnetic dynamics use `simulation.magneticRotation: true` to integrate the f
 
 ### `bench`
 
-`--backend gpu|cpu` defaults to GPU. `--counts N1,N2,...` defaults to `1000,10000,50000,100000`, `--steps` defaults to `300`, `--seed` defaults to `42`, and `--preset ID` defaults to `10_benchmark_100k`. Box dimensions scale with particle count to approximately preserve density, subject to a minimum box size. A warmup precedes timing. Output reports wall milliseconds, milliseconds per step, and millions of particle-steps per second. GPU timing waits for completion. Small systems measure dispatch overhead as well as physical calculation cost.
+`--backend gpu|cpu|cpu-sparse|cpu-direct` defaults to GPU. `--counts N1,N2,...` defaults to `1000,10000,50000,100000`, `--steps` defaults to `300`, `--seed` defaults to `42`, and `--preset ID` defaults to `10_benchmark_100k`. Box dimensions scale with particle count to approximately preserve density, subject to a minimum box size. A warmup precedes timing. Output reports wall milliseconds, milliseconds per step, and millions of particle-steps per second. GPU timing waits for completion. Small systems measure dispatch overhead as well as physical calculation cost.
 
 ```sh
 ./particle-dance bench --backend cpu --counts 64,128 --steps 10

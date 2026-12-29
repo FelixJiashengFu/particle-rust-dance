@@ -4,6 +4,8 @@
 
 Particle/Dance is a desktop application for **molecular dynamics and electrochemistry**. Simulate particles on the GPU, inspect a trajectory, or open **Energy Lab** to analyze electrolysis measurements, adsorption energies and battery cycling records. Studio and its command-line tools run locally.
 
+**Engine switching in the source build.** Studio opens on **Particle/Dance · GPU**. Use **Engine** under the Workbench tabs to switch to a CPU grid, sparse grid or all-pairs search. Local OpenMM and LAMMPS are also available for compatible periodic NVE systems. Click **…** for the 216-particle example and [engine setup](docs/ENGINE-SWITCHING.md#english).
+
 **v0.21.0 · Long trajectories and reliable restarts.** Select a step window with `analyze` or render a single frame without loading every frame into memory. XYZ now preserves small velocities, and the CPU and GPU search the full reaction cutoff across grid cells. [Release notes and upgrade tips](docs/release-notes/v0.21.0.md)
 
 **v0.20.0 · Neighbor lists, electrostatics and metals.** Set `simulation.neighborSkin` to reuse neighbor lists. A Lennard-Jones liquid of 97,336 particles then runs 3.0 times as fast on the GPU of an Apple M2 and 4.9 times as fast on its CPU. Other opt-in models include Ewald sums for charged particles, canonical velocity rescaling, FIRE minimization and Sutton–Chen potentials for metals. [Engine methods](docs/ENGINE-METHODS.md) · [Engine checks](docs/ENGINE-CHECKS.md) · [Release notes](docs/release-notes/v0.20.0.md)

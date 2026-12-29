@@ -72,6 +72,14 @@ macOS 压缩包中有可双击打开的 `Particle-Dance.app` 和独立命令行�
 
 场景充满窗口。“工作台”包含预设、实时参数、退火和 YAML 页签。“检查器”包含视觉、分析和外观。命令面板 `Ctrl/⌘ K` 可以访问被当前布局隐藏的功能。`F1` 打开当前快捷键帮助。
 
+### 切换模拟引擎
+
+正常启动时，工作台标签下方的「引擎」默认为 Particle/Dance · GPU。可在实时模拟或暂停时切换，当前帧的粒子、速度、步数、时间和历史记录会保留。选择只影响本次会话。回放时请先回到实时模拟。
+
+CPU 常规网格与稀疏网格使用相同的邻近网格。CPU 逐对计算适合核对小体系，在工作室中最多支持 4,096 个粒子。未指定截断的相互作用会计入远处粒子，因此切换可能改变受力。CPU 与外部引擎会根据耗时调低每帧实际步数。所有模式的画面都由 wgpu 绘制。
+
+点击「…」选择本地 Python 并配置 OpenMM 或 LAMMPS。可先载入 216 粒子的 LJ 示例，此操作会替换当前模拟及其历史记录。外部引擎支持周期性、固定体积的速度 Verlet 模拟，要求关闭控温、控压等附加项。每对物种使用带力平移截断的 LJ 势或 WCA 势。[安装与限制](ENGINE-SWITCHING.md)
+
 ### 播放、编辑与重置
 
 Space 或播放按钮切换暂停／运行。`.` 前进一步。`R` 根据当前设置重建模拟。每帧迭代次数决定每个显示帧执行多少积分步，不等于积分时间步长。提高它可以加速场景变化，但也可能降低界面响应。
@@ -742,6 +750,7 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 | `--lab` | 打开材料实验室，无模型时默认载入 21 石墨烯。 |
 | `--lang en\|zh\|uk\|fr\|de` | 为本次会话选择英文、中文、乌克兰语、法语或德语。默认英文。 |
 | `--fresh` | 忽略已保存的界面偏好，并且不覆盖它们。 |
+| `--engine ID` | 指定本次工作室的引擎。可选 `native`（默认）、`cpu`、`cpu-sparse`、`cpu-direct`、`openmm`、`lammps`。 |
 | `--theme ID` | 启动主题。用 `themes` 列出。GUI 遇到未知主题会记录警告。 |
 | `--layout NAME` | `classic`、`mirrored`、`bottom-drawer`、`stacked-right`、`floating`、`focus`。 |
 | `--exit-after-frames N` | 绘制 N 帧后退出。每帧推进的积分步数可能不同。 |
@@ -766,7 +775,7 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 
 | 选项 | 含义 |
 | --- | --- |
-| `--backend cpu\|gpu` | 数值模拟后端。 |
+| `--backend gpu\|cpu\|cpu-sparse\|cpu-direct` | 数值模拟后端。 |
 | `--steps N`、`--seed N` | 积分步数与确定性随机种子。 |
 | `--start-from PATH` | 从保存的 Extended XYZ 帧开始。粒子、盒子、速度、展开坐标和步数取自文件。显式零速度表示静止，只有缺少速度列时才按温度抽样。由帧决定的量不能用 `--set` 修改。 |
 | `--start-frame INDEX\|last` | 选择该文件中的帧，默认为 `last`。 |
@@ -831,7 +840,7 @@ XYZ 会保留坐标、速度、受力、时间及物种参数的存储精度。�
 | `--temperature T` | 温度。省略时取配置中的 `targetVelocity`/d。 |
 | `--seeds S1,S2,...` | `1,2,3,4,5,6,7,8`，每个种子独立运行一次。 |
 | `--equilibrate N`、`--steps N` | `20000` 与 `100000`，即每次运行的平衡步数和采样步数。`viscosity` 在采样前另加平衡步数的一半，用于测定平均能量。 |
-| `--backend gpu\|cpu`、`--set PATH=VALUE` | 与 `run` 相同。 |
+| `--backend gpu\|cpu\|cpu-sparse\|cpu-direct`、`--set PATH=VALUE` | 与 `run` 相同。 |
 | `--pressure P` | 仅用于 `state`。设定压强，配置中没有 `targetPressure` 时必填。 |
 | `--density RHO` | 仅用于 `viscosity`。把盒子缩放到该数密度，恒压配置必填。 |
 | `--sample-every N` | 采样间隔步数，`state` 为 `20`，`viscosity` 为 `5`。 |
@@ -904,7 +913,7 @@ XYZ 会保留坐标、速度、受力、时间及物种参数的存储精度。�
 | `--seeds S1,S2,...` | 显式指定互不重复的种子。 |
 | `--seed-count N --seed-start S` | 从 S 起连续 N 个种子，默认起点 `1`。与 `--seeds` 冲突。 |
 | `--sizes N1,N2,...` | 恒定密度下的粒子数，盒子随粒子数放大。 |
-| `--steps N --backend cpu\|gpu` | 每次运行的长度与后端。 |
+| `--steps N --backend gpu\|cpu\|cpu-sparse\|cpu-direct` | 每次运行的长度与后端。 |
 | `--time T` | 用模拟时间代替步数，便于比较不同的时间步。与 `--steps` 冲突。 |
 | `--out-dir DIR` | 各运行 JSON、`sweep_summary.json`、`sweep_table.csv` 的目录。计算期间使用 `DIR.partial`。 |
 | `--resume` | 继续中断的扫描，没有可继续的内容时从头开始。继续时可以增加种子。 |
@@ -992,7 +1001,7 @@ XYZ 会保留坐标、速度、受力、时间及物种参数的存储精度。�
 
 ### `bench` 吞吐性能测试
 
-`--backend gpu|cpu` 默认为 GPU。`--counts N1,N2,...` 默认为 `1000,10000,50000,100000`。`--steps` 默认 `300`。`--seed` 默认 `42`。`--preset ID` 默认 `10_benchmark_100k`。盒子尺寸随粒子数缩放以大致保持密度，但受最小盒子尺寸约束。计时前先预热，输出总毫秒数、每步毫秒数和每秒百万粒子步。GPU 计时会等待计算完成。小系统也会计入任务派发开销。
+`--backend gpu|cpu|cpu-sparse|cpu-direct` 默认为 GPU。`--counts N1,N2,...` 默认为 `1000,10000,50000,100000`。`--steps` 默认 `300`。`--seed` 默认 `42`。`--preset ID` 默认 `10_benchmark_100k`。盒子尺寸随粒子数缩放以大致保持密度，但受最小盒子尺寸约束。计时前先预热，输出总毫秒数、每步毫秒数和每秒百万粒子步。GPU 计时会等待计算完成。小系统也会计入任务派发开销。
 
 ```sh
 ./particle-dance bench --backend cpu --counts 64,128 --steps 10

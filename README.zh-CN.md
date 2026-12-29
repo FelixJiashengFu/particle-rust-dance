@@ -4,6 +4,8 @@
 
 Particle/Dance 是一款在本机运行的**分子动力学与电化学研究软件**。你可以在 GPU 上模拟粒子运动、回放轨迹，也可以直接在工作室的**能源实验室（Energy Lab）**里分析电解水制氢、电池容量衰减和电荷输运。
 
+**源码版 · 切换模拟引擎**　每次正常打开都先使用 **Particle/Dance · GPU**。在工作台标签下方的「引擎」菜单中，可选 CPU 常规网格、稀疏网格、逐对计算，也可为兼容的周期性 NVE 体系接入本地 OpenMM 或 LAMMPS。点击旁边的「…」即可载入 216 粒子的对比示例。[配置与使用说明](docs/ENGINE-SWITCHING.md)
+
 **v0.21.0 · 长轨迹分析与可靠续跑**　用 `analyze` 选取步数区间，或单独渲染一帧，无需把整条轨迹载入内存。XYZ 导出可保留微小速度，CPU 和 GPU 也会跨网格搜索完整的反应范围。[发布说明与升级提示](docs/release-notes/v0.21.0.md)
 
 **v0.20.0 · 邻居表、静电与金属**　设置 `simulation.neighborSkin` 即可复用邻居表。97,336 个粒子的 Lennard-Jones 液体在 Apple M2 上，GPU 快到 3.0 倍，CPU 快到 4.9 倍。另有四项可选功能：带电粒子的 Ewald 求和、正则速度缩放控温、FIRE 最小化和金属的 Sutton–Chen 势。[引擎新方法](docs/ENGINE-METHODS.md) · [引擎检查](docs/ENGINE-CHECKS.md) · [发布说明](docs/release-notes/v0.20.0.md)
