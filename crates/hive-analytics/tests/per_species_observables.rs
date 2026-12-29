@@ -1,7 +1,7 @@
 use hive_analytics::{
     compute_rdf, compute_thermo, compute_velocity_histogram, pair_rdf_shells,
     pair_structure_factors, AnalyticsExportConfig, AnalyticsExportInput, AnalyticsExportPipeline,
-    AnalyticsParams, CachedObservables, RunProvenance, RunProvenanceInit, ThermoHistory,
+    AnalyticsParams, CachedObservables, RdfResult, RunProvenance, RunProvenanceInit, ThermoHistory,
 };
 use hive_core::{
     BoundaryMode, BoxSize, ParticleDef, ParticleSnapshot, RuntimeOverrides, SimulationConfig,
@@ -187,6 +187,45 @@ fn pair_rdf_shells_and_pair_structure_factors_handle_hyphenated_names() {
     for sh in shells.values() {
         assert!(sh.first_peak_r.is_finite());
         assert!(sh.first_peak_g.is_finite());
+    }
+
+    // Uncorrelated (ideal gas) pair RDFs: same-species S(q) = 1.0, cross-species S(q) = 0.0.
+    let r_bins: Vec<f32> = (0..64).map(|i| 0.05 + i as f32 * 0.1).collect();
+    let ones = vec![1.0_f32; r_bins.len()];
+    let ideal_rdf = RdfResult {
+        r_bins,
+        total_gr: ones.clone(),
+        pair_gr: vec![
+            ("Na-ion-Na-ion".to_string(), ones.clone()),
+            ("Na-ion-Cl-ion".to_string(), ones.clone()),
+            ("Cl-ion-Cl-ion".to_string(), ones),
+        ],
+    };
+    for is_3d in [false, true] {
+        let ideal_cfg = make_two_species_config(is_3d, "Na-ion", "Cl-ion");
+        let ideal_snap = make_two_species_snapshot(is_3d, "Na-ion", "Cl-ion");
+        let ideal_sqs = pair_structure_factors(&ideal_rdf, &ideal_snap, Some(&ideal_cfg), 40);
+        assert_eq!(ideal_sqs.len(), 3);
+        for same_pair in ["Na-ion-Na-ion", "Cl-ion-Cl-ion"] {
+            let sq = &ideal_sqs[same_pair];
+            assert!(
+                sq.s.iter().all(|s| (s - 1.0).abs() < 1e-9),
+                "{same_pair} (is_3d={is_3d}): expected S(q) = 1.0"
+            );
+            assert_eq!(
+                sq.peak, None,
+                "{same_pair} (is_3d={is_3d}): expected no peak"
+            );
+        }
+        let cross_sq = &ideal_sqs["Na-ion-Cl-ion"];
+        assert!(
+            cross_sq.s.iter().all(|s| s.abs() < 1e-9),
+            "Na-ion-Cl-ion (is_3d={is_3d}): expected S(q) = 0.0"
+        );
+        assert_eq!(
+            cross_sq.peak, None,
+            "Na-ion-Cl-ion (is_3d={is_3d}): expected no peak"
+        );
     }
 }
 

@@ -245,6 +245,54 @@ fn structure_factor_of_an_ideal_gas_is_flat_and_of_a_liquid_has_a_peak() {
 }
 
 #[test]
+fn structure_factor_with_zero_self_term_has_zero_ideal_gas_baseline_and_unshifted_peaks() {
+    let r: Vec<f32> = (0..200).map(|i| 0.025 + i as f32 * 0.05).collect();
+    let flat_g = vec![1.0_f32; r.len()];
+    let structured_g: Vec<f32> = r
+        .iter()
+        .map(|&x| {
+            let x = x as f64;
+            if x < 0.9 {
+                0.0
+            } else {
+                (1.0 + 1.6 * (-(x - 0.8) * 1.2).exp() * (2.0 * PI * (x - 1.05) / 1.0).cos()) as f32
+            }
+        })
+        .collect();
+
+    for is_3d in [true, false] {
+        let flat_cross = structure_factor_with_self_term(&r, &flat_g, 0.8, is_3d, 64, 0.0).unwrap();
+        assert!(
+            flat_cross.s.iter().all(|s| s.abs() < 1e-9),
+            "{is_3d}: expected S(q) = 0.0 for ideal gas with self_term = 0.0"
+        );
+        assert_eq!(
+            flat_cross.peak, None,
+            "{is_3d}: ideal gas with self_term = 0.0 should have no peak"
+        );
+
+        let same =
+            structure_factor_with_self_term(&r, &structured_g, 0.8, is_3d, 120, 1.0).unwrap();
+        let cross =
+            structure_factor_with_self_term(&r, &structured_g, 0.8, is_3d, 120, 0.0).unwrap();
+        assert_eq!(same.q, cross.q);
+        for (&s_same, &s_cross) in same.s.iter().zip(&cross.s) {
+            assert!(
+                ((s_same - s_cross) - 1.0).abs() < 1e-12,
+                "{is_3d}: expected S_same - S_cross = 1.0, got {s_same} - {s_cross}"
+            );
+        }
+        let (q_same, s_same_peak) = same.peak.expect("structured same-species peak");
+        let (q_cross, s_cross_peak) = cross.peak.expect("structured cross-species peak");
+        assert!((q_same - q_cross).abs() < 1e-12);
+        assert!(((s_same_peak - s_cross_peak) - 1.0).abs() < 1e-12);
+    }
+
+    assert!(structure_factor_with_self_term(&r, &flat_g, 0.8, true, 64, f64::NAN).is_none());
+    assert!(structure_factor_with_self_term(&r, &flat_g, 0.8, true, 64, f64::INFINITY).is_none());
+}
+
+#[test]
 fn structure_factor_falls_back_to_first_interior_index_when_q_range_is_narrow() {
     // Small r_max so q_min = 2π / 0.25 ≈ 25.13 and 2 * q_min > q_max (= 40.0).
     let bins = 32;
