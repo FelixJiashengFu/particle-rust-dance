@@ -1714,6 +1714,7 @@ name = "hive-app"
 version = "0.22.1"
 dependencies = [
  "anyhow",
+ "bytemuck",
  "clap",
  "csv",
  "eframe",

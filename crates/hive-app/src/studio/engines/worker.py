@@ -18,23 +18,27 @@ class OpenMM:
 
         system = mm.System()
         system.setDefaultPeriodicBoxVectors(*np.diag(data["box"]))
-        expression = (
-            "step(rc-r)*4*eps*(u*(u-1)-c*(c-1)+6*(r/rc-1)*c*(2*c-1));"
-            "u=(sig/r)^6; c=(sig/rc)^6;"
-            "sig=sigma(t1,t2); eps=epsilon(t1,t2); rc=cutoff(t1,t2)"
-        )
+        expression = "step(rc-r)*4*eps*(u*(u-1)-c*(c-1)+6*(r/rc-1)*c*(2*c-1));u=(sig/r)^6; c=(sig/rc)^6"
         pairs = np.asarray(data["pairs"], dtype=float)
         n = len(data["masses"])
-        force = mm.CustomNonbondedForce(expression)
-        force.addPerParticleParameter("t")
-        for name, values in zip(["sigma", "epsilon", "cutoff"], pairs.T, strict=True):
-            force.addTabulatedFunction(name, mm.Discrete2DFunction(n, n, values))
+        if n == 1:
+            # A single species has one constant triplet, shared by every pair.
+            force = mm.CustomNonbondedForce(expression)
+            for name, value in zip(["sig", "eps", "rc"], pairs[0], strict=True):
+                force.addGlobalParameter(name, float(value))
+        else:
+            force = mm.CustomNonbondedForce(
+                expression + ";sig=sigma(t1,t2); eps=epsilon(t1,t2); rc=cutoff(t1,t2)"
+            )
+            force.addPerParticleParameter("t")
+            for name, values in zip(["sigma", "epsilon", "cutoff"], pairs.T, strict=True):
+                force.addTabulatedFunction(name, mm.Discrete2DFunction(n, n, values))
         force.setNonbondedMethod(mm.CustomNonbondedForce.CutoffPeriodic)
         force.setCutoffDistance(float(max(pairs[:, 2])))
         force.setUseLongRangeCorrection(False)
         for kind in data["types"]:
             system.addParticle(data["masses"][kind])
-            force.addParticle([kind])
+            force.addParticle([] if n == 1 else [kind])
         system.addForce(force)
         # Export full-step velocities, not leapfrog's half-step velocities.
         verlet = mm.CustomIntegrator(data["dt"])
@@ -54,9 +58,9 @@ class OpenMM:
         state = self.context.getState(positions=True, velocities=True, forces=True, energy=True)
         units = unit.md_unit_system
         return {
-            "positions": state.getPositions(asNumpy=True).value_in_unit_system(units).tolist(),
-            "velocities": state.getVelocities(asNumpy=True).value_in_unit_system(units).tolist(),
-            "forces": state.getForces(asNumpy=True).value_in_unit_system(units).tolist(),
+            "positions": state.getPositions(asNumpy=True).value_in_unit_system(units),
+            "velocities": state.getVelocities(asNumpy=True).value_in_unit_system(units),
+            "forces": state.getForces(asNumpy=True).value_in_unit_system(units),
             "energy": state.getPotentialEnergy().value_in_unit_system(units),
         }
 
@@ -132,23 +136,50 @@ class Lammps:
         cmd("thermo_style custom step pe")
         cmd("thermo_modify norm no lost error")
         cmd("neigh_modify every 1 delay 0 check yes")
+        self.initialized = False
 
     def advance(self, steps):
-        self.sim.command(f"run {steps} post no")
+        # The worker only integrates and reads. Every model edit creates a new worker.
+        pre = "no" if self.initialized else "yes"
+        self.sim.command(f"run {steps} pre {pre} post no")
+        self.initialized = True
 
         def gather(name, kind=1):
             return np.ctypeslib.as_array(self.sim.gather_atoms(name, kind, 3)).reshape(-1, 3).copy()
 
         x = gather("x") + self.box * gather("image", 0)
         return {
-            "positions": x.tolist(),
-            "velocities": gather("v").tolist(),
-            "forces": gather("f").tolist(),
+            "positions": x,
+            "velocities": gather("v"),
+            "forces": gather("f"),
             "energy": self.sim.get_thermo("pe"),
         }
 
 
+def write_frame(stream, frame):
+    """One bounded header, then XYZ blocks in the exact types used by Studio."""
+    n = len(frame["positions"])
+    blocks = [
+        np.ascontiguousarray(frame[key], dtype=dtype)
+        for key, dtype in (("positions", "<f8"), ("velocities", "<f4"), ("forces", "<f4"))
+    ]
+    if not all(a.shape == (n, 3) and np.isfinite(a).all() for a in blocks):
+        raise ValueError("Invalid engine frame")
+    header = {k: frame[k] for k in ("step", "provider", "energy")}
+    header["count"] = n
+    line = json.dumps(header, allow_nan=False, separators=(",", ":")).encode() + b"\n"
+    for part in (line, *blocks):
+        view = memoryview(part).cast("B")
+        while view:
+            written = stream.write(view)
+            if not written:
+                raise BrokenPipeError("Studio frame stream closed")
+            view = view[written:]
+    stream.flush()
+
+
 def main():
+    binary = sys.argv[1:] == ["--binary-v1"]
     data = json.loads(sys.stdin.readline())
     engine = {"openmm": OpenMM, "lammps": Lammps}[data["engine"]](data)
     step = 0
@@ -157,7 +188,14 @@ def main():
         frame = engine.advance(increment)
         step += increment
         frame.update(step=step, provider=engine.provider)
-        print(json.dumps(frame, allow_nan=False, separators=(",", ":")), flush=True)
+        if binary:
+            write_frame(sys.stdout.buffer, frame)
+        else:
+            # Human-readable standalone protocol retained for independent checks.
+            print(
+                json.dumps(frame, default=np.ndarray.tolist, allow_nan=False, separators=(",", ":")),
+                flush=True,
+            )
         line = sys.stdin.readline()
         if not line:
             return
