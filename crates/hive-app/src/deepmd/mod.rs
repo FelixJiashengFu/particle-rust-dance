@@ -2,6 +2,8 @@
 mod command;
 mod dynamics;
 mod network;
+mod plot;
+mod scene;
 #[cfg(test)]
 mod tests;
 mod view;
