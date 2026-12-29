@@ -1,66 +1,299 @@
-//! Scalar `simulation.*` settings reachable by a parameter path.
+//! Declarative catalog and reflection for `simulation.*` settings and typed overrides.
 
-use super::reflection::{normalize_ident, RuntimeOverrides, SimSettingsOverrides};
+use serde::{Deserialize, Serialize};
+
+use super::modes::{BarostatMode, IntegratorMode, ThermostatMode};
+use super::reflection::{normalize_ident, RuntimeOverrides};
 use super::schema::SimSettings;
+use super::spatial::BoundaryMode;
 use super::MAX_PASSES_PER_FRAME;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SimField {
-    Count,
-    InitTemperature,
-    SizeX,
-    SizeY,
-    SizeZ,
-    Dt,
-    MaxVelocity,
-    MaxForce,
-    TargetVelocity,
-    TargetVelocityStrength,
-    LangevinGamma,
-    ThermostatTau,
-    RemoveDrift,
-    ForceTolerance,
-    TargetPressure,
-    BarostatTau,
-    Compressibility,
-    BarostatEvery,
-    WallSigma,
-    WallEpsilon,
-    CutoffR,
-    CutoffD,
-    MinGridSize,
-    NeighborSkin,
-    PassesPerFrame,
-    ConversionRate,
+pub(crate) enum FiniteCheck {
+    None,
+    Scalar,
+    Barostat,
 }
 
-pub(super) fn parse_sim_field(name: &str) -> Option<SimField> {
-    match normalize_ident(name).as_str() {
-        "count" => Some(SimField::Count),
-        "inittemperature" => Some(SimField::InitTemperature),
-        "dt" => Some(SimField::Dt),
-        "maxvelocity" => Some(SimField::MaxVelocity),
-        "maxforce" => Some(SimField::MaxForce),
-        "targetvelocity" => Some(SimField::TargetVelocity),
-        "targetvelocitystrength" => Some(SimField::TargetVelocityStrength),
-        "langevingamma" => Some(SimField::LangevinGamma),
-        "thermostattau" => Some(SimField::ThermostatTau),
-        "removedrift" => Some(SimField::RemoveDrift),
-        "forcetolerance" => Some(SimField::ForceTolerance),
-        "targetpressure" => Some(SimField::TargetPressure),
-        "barostattau" => Some(SimField::BarostatTau),
-        "compressibility" => Some(SimField::Compressibility),
-        "barostatevery" => Some(SimField::BarostatEvery),
-        "wallsigma" => Some(SimField::WallSigma),
-        "wallepsilon" => Some(SimField::WallEpsilon),
-        "cutoffr" => Some(SimField::CutoffR),
-        "cutoffd" => Some(SimField::CutoffD),
-        "mingridsize" => Some(SimField::MinGridSize),
-        "neighborskin" => Some(SimField::NeighborSkin),
-        "passesperframe" => Some(SimField::PassesPerFrame),
-        "conversionrate" => Some(SimField::ConversionRate),
-        _ => None,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum YamlEmission {
+    Always,
+    Barostat,
+    Tagged,
+}
+
+trait IntoOverrideF32 {
+    fn into_override_f32(self) -> f32;
+}
+
+impl IntoOverrideF32 for f32 {
+    fn into_override_f32(self) -> f32 {
+        self
     }
+}
+
+impl IntoOverrideF32 for u32 {
+    fn into_override_f32(self) -> f32 {
+        self as f32
+    }
+}
+
+trait SimFieldValue {
+    fn into_opt_f32(self) -> Option<f32>;
+}
+
+impl SimFieldValue for f32 {
+    fn into_opt_f32(self) -> Option<f32> {
+        Some(self)
+    }
+}
+
+impl SimFieldValue for u32 {
+    fn into_opt_f32(self) -> Option<f32> {
+        Some(self as f32)
+    }
+}
+
+impl SimFieldValue for Option<f32> {
+    fn into_opt_f32(self) -> Option<f32> {
+        self
+    }
+}
+
+fn clamp_passes_per_frame(cur: u32, value: f32) -> u32 {
+    let clamped = if value.is_nan() {
+        cur
+    } else {
+        value.clamp(1.0, MAX_PASSES_PER_FRAME as f32) as u32
+    };
+    clamped.clamp(1, MAX_PASSES_PER_FRAME)
+}
+
+macro_rules! assign_sim_field {
+    ($slot:expr, direct, $value:expr) => {
+        $slot = $value
+    };
+    ($slot:expr, opt_direct, $value:expr) => {
+        $slot = Some($value)
+    };
+    ($slot:expr, opt_nonneg, $value:expr) => {
+        $slot = Some($value.max(0.0))
+    };
+    ($slot:expr, round_u32, $value:expr) => {
+        // NaN and values below one stay invalid, so validation can report them.
+        $slot = $value.round() as u32
+    };
+    ($slot:expr, nonneg_round_u32, $value:expr) => {
+        $slot = $value.max(0.0).round() as u32
+    };
+    ($slot:expr, nonneg_u32, $value:expr) => {
+        $slot = $value.max(0.0) as u32
+    };
+    ($slot:expr, passes_per_frame, $value:expr) => {
+        $slot = clamp_passes_per_frame($slot, $value)
+    };
+}
+
+macro_rules! define_sim_fields {
+    (
+        overridable_scalars: [
+            $(
+                $ov_field:ident : $ov_ty:ty => $ov_variant:ident,
+                $ov_path:literal, $ov_alias:literal, $ov_set:ident, $ov_finite:ident, $ov_yaml:ident;
+            )*
+        ],
+        non_overridable_scalars: [
+            $(
+                $no_field:ident : $no_ty:ty => $no_variant:ident,
+                $no_path:literal, $no_alias:literal, $no_set:ident, $no_finite:ident, $no_yaml:ident;
+            )*
+        ],
+        size_axes: [
+            $(
+                $ax_field:ident => $ax_variant:ident, $ax_path:literal;
+            )*
+        ],
+        enum_overrides: [
+            $(
+                $en_field:ident : $en_ty:ty;
+            )*
+        ],
+    ) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum SimField {
+            $($ov_variant,)*
+            $($no_variant,)*
+            $($ax_variant,)*
+        }
+
+        pub(super) fn parse_sim_field(name: &str) -> Option<SimField> {
+            match normalize_ident(name).as_str() {
+                $($ov_alias => Some(SimField::$ov_variant),)*
+                $($no_alias => Some(SimField::$no_variant),)*
+                _ => None,
+            }
+        }
+
+        impl SimField {
+            pub(crate) const ALL: &'static [Self] = &[
+                $(Self::$ov_variant,)*
+                $(Self::$no_variant,)*
+                $(Self::$ax_variant,)*
+            ];
+
+            pub(crate) const fn canonical_path(self) -> &'static str {
+                match self {
+                    $(Self::$ov_variant => $ov_path,)*
+                    $(Self::$no_variant => $no_path,)*
+                    $(Self::$ax_variant => $ax_path,)*
+                }
+            }
+
+            /// The snake_case key under `simulation` used by serde serialization.
+            pub(crate) const fn yaml_snake_key(self) -> &'static str {
+                match self {
+                    $(Self::$ov_variant => stringify!($ov_field),)*
+                    $(Self::$no_variant => stringify!($no_field),)*
+                    $(Self::$ax_variant => stringify!($ax_field),)*
+                }
+            }
+
+            /// The key under `simulation` (or `simulation.size`) that holds this field in YAML.
+            pub(crate) fn yaml_leaf_key(self) -> &'static str {
+                let path = self.canonical_path();
+                path.rsplit('.').next().unwrap_or(path)
+            }
+
+            pub(crate) const fn is_size_axis(self) -> bool {
+                matches!(self, $(Self::$ax_variant)|*)
+            }
+
+            pub(crate) const fn finite_check(self) -> FiniteCheck {
+                match self {
+                    $(Self::$ov_variant => FiniteCheck::$ov_finite,)*
+                    $(Self::$no_variant => FiniteCheck::$no_finite,)*
+                    $(Self::$ax_variant => FiniteCheck::None,)*
+                }
+            }
+
+            pub(crate) const fn yaml_emission(self) -> YamlEmission {
+                match self {
+                    $(Self::$ov_variant => YamlEmission::$ov_yaml,)*
+                    $(Self::$no_variant => YamlEmission::$no_yaml,)*
+                    $(Self::$ax_variant => YamlEmission::Always,)*
+                }
+            }
+        }
+
+        impl SimSettings {
+            pub(super) fn set_field(&mut self, field: SimField, value: f32) {
+                match field {
+                    $(SimField::$ov_variant => assign_sim_field!(self.$ov_field, $ov_set, value),)*
+                    $(SimField::$no_variant => assign_sim_field!(self.$no_field, $no_set, value),)*
+                    $(SimField::$ax_variant => self.size.$ax_field = value,)*
+                }
+            }
+
+            pub(crate) fn field(&self, field: SimField) -> Option<f32> {
+                match field {
+                    $(SimField::$ov_variant => SimFieldValue::into_opt_f32(self.$ov_field),)*
+                    $(SimField::$no_variant => SimFieldValue::into_opt_f32(self.$no_field),)*
+                    $(SimField::$ax_variant => Some(self.size.$ax_field),)*
+                }
+            }
+
+            pub(crate) fn yaml_value(
+                &self,
+                field: SimField,
+            ) -> serde_yaml_ng::Result<serde_yaml_ng::Value> {
+                match field {
+                    $(SimField::$ov_variant => serde_yaml_ng::to_value(self.$ov_field),)*
+                    $(SimField::$no_variant => serde_yaml_ng::to_value(self.$no_field),)*
+                    $(SimField::$ax_variant => serde_yaml_ng::to_value(self.size.$ax_field),)*
+                }
+            }
+
+            pub(super) fn apply_typed_overrides(&mut self, o: &SimSettingsOverrides) {
+                $(if let Some(v) = o.$ov_field { self.$ov_field = v; })*
+                $(if let Some(v) = o.$en_field { self.$en_field = v; })*
+                self.passes_per_frame = self.passes_per_frame.clamp(1, MAX_PASSES_PER_FRAME);
+            }
+        }
+
+        #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+        pub struct SimSettingsOverrides {
+            $(pub $ov_field: Option<$ov_ty>,)*
+            $(pub $en_field: Option<$en_ty>,)*
+        }
+
+        impl SimSettingsOverrides {
+            pub fn is_empty(&self) -> bool {
+                *self == Self::default()
+            }
+
+            pub fn override_count(&self) -> usize {
+                0 $(+ usize::from(self.$ov_field.is_some()))*
+                  $(+ usize::from(self.$en_field.is_some()))*
+            }
+
+            /// The typed override that shares its setting with a parameter path.
+            fn value(&self, field: SimField) -> Option<f32> {
+                match field {
+                    $(SimField::$ov_variant => self.$ov_field.map(IntoOverrideF32::into_override_f32),)*
+                    _ => None,
+                }
+            }
+
+            fn clear(&mut self, field: SimField) {
+                match field {
+                    $(SimField::$ov_variant => self.$ov_field = None,)*
+                    _ => {}
+                }
+            }
+        }
+    };
+}
+
+define_sim_fields! {
+    overridable_scalars: [
+        // field: Type => Variant, canonical_path, alias, set_mode, finite_check, yaml_emission;
+        dt: f32 => Dt, "simulation.dT", "dt", direct, None, Always;
+        max_velocity: f32 => MaxVelocity, "simulation.maxVelocity", "maxvelocity", direct, Scalar, Always;
+        max_force: f32 => MaxForce, "simulation.maxForce", "maxforce", direct, Scalar, Always;
+        target_velocity: f32 => TargetVelocity, "simulation.targetVelocity", "targetvelocity", direct, Scalar, Always;
+        target_velocity_strength: f32 => TargetVelocityStrength, "simulation.targetVelocityStrength", "targetvelocitystrength", direct, Scalar, Always;
+        passes_per_frame: u32 => PassesPerFrame, "simulation.passesPerFrame", "passesperframe", passes_per_frame, None, Always;
+        langevin_gamma: f32 => LangevinGamma, "simulation.langevinGamma", "langevingamma", direct, Scalar, Always;
+        target_pressure: f32 => TargetPressure, "simulation.targetPressure", "targetpressure", direct, Barostat, Barostat;
+        barostat_tau: f32 => BarostatTau, "simulation.barostatTau", "barostattau", direct, Barostat, Barostat;
+        compressibility: f32 => Compressibility, "simulation.compressibility", "compressibility", direct, Barostat, Barostat;
+        barostat_every: u32 => BarostatEvery, "simulation.barostatEvery", "barostatevery", round_u32, None, Barostat;
+        wall_sigma: f32 => WallSigma, "simulation.wallSigma", "wallsigma", direct, Scalar, Always;
+        wall_epsilon: f32 => WallEpsilon, "simulation.wallEpsilon", "wallepsilon", direct, Scalar, Always;
+        cutoff_r: f32 => CutoffR, "simulation.cutoffR", "cutoffr", direct, Scalar, Always;
+        cutoff_d: f32 => CutoffD, "simulation.cutoffD", "cutoffd", direct, Scalar, Always;
+    ],
+    non_overridable_scalars: [
+        count: u32 => Count, "simulation.count", "count", nonneg_round_u32, None, Always;
+        init_temperature: Option<f32> => InitTemperature, "simulation.initTemperature", "inittemperature", opt_nonneg, Scalar, Always;
+        thermostat_tau: f32 => ThermostatTau, "simulation.thermostatTau", "thermostattau", direct, None, Tagged;
+        remove_drift: u32 => RemoveDrift, "simulation.removeDrift", "removedrift", round_u32, None, Tagged;
+        force_tolerance: Option<f32> => ForceTolerance, "simulation.forceTolerance", "forcetolerance", opt_direct, None, Always;
+        min_grid_size: f32 => MinGridSize, "simulation.minGridSize", "mingridsize", direct, None, Always;
+        neighbor_skin: f32 => NeighborSkin, "simulation.neighborSkin", "neighborskin", direct, None, Tagged;
+        conversion_rate: u32 => ConversionRate, "simulation.conversionRate", "conversionrate", nonneg_u32, None, Always;
+    ],
+    size_axes: [
+        width => SizeX, "simulation.size.width";
+        height => SizeY, "simulation.size.height";
+        depth => SizeZ, "simulation.size.depth";
+    ],
+    enum_overrides: [
+        boundary: BoundaryMode;
+        integrator: IntegratorMode;
+        thermostat: ThermostatMode;
+        barostat: BarostatMode;
+    ],
 }
 
 pub(super) fn parse_size_axis(name: &str) -> Option<SimField> {
@@ -72,171 +305,10 @@ pub(super) fn parse_size_axis(name: &str) -> Option<SimField> {
     }
 }
 
-impl SimField {
-    pub(crate) fn canonical_path(self) -> &'static str {
-        match self {
-            Self::Count => "simulation.count",
-            Self::InitTemperature => "simulation.initTemperature",
-            Self::SizeX => "simulation.size.width",
-            Self::SizeY => "simulation.size.height",
-            Self::SizeZ => "simulation.size.depth",
-            Self::Dt => "simulation.dT",
-            Self::MaxVelocity => "simulation.maxVelocity",
-            Self::MaxForce => "simulation.maxForce",
-            Self::TargetVelocity => "simulation.targetVelocity",
-            Self::TargetVelocityStrength => "simulation.targetVelocityStrength",
-            Self::LangevinGamma => "simulation.langevinGamma",
-            Self::ThermostatTau => "simulation.thermostatTau",
-            Self::RemoveDrift => "simulation.removeDrift",
-            Self::ForceTolerance => "simulation.forceTolerance",
-            Self::TargetPressure => "simulation.targetPressure",
-            Self::BarostatTau => "simulation.barostatTau",
-            Self::Compressibility => "simulation.compressibility",
-            Self::BarostatEvery => "simulation.barostatEvery",
-            Self::WallSigma => "simulation.wallSigma",
-            Self::WallEpsilon => "simulation.wallEpsilon",
-            Self::CutoffR => "simulation.cutoffR",
-            Self::CutoffD => "simulation.cutoffD",
-            Self::MinGridSize => "simulation.minGridSize",
-            Self::NeighborSkin => "simulation.neighborSkin",
-            Self::PassesPerFrame => "simulation.passesPerFrame",
-            Self::ConversionRate => "simulation.conversionRate",
-        }
-    }
-
-    /// The key under `simulation` (or `simulation.size`) that holds this field in YAML.
-    pub(crate) fn yaml_leaf_key(self) -> &'static str {
-        let path = self.canonical_path();
-        path.rsplit('.').next().unwrap_or(path)
-    }
-
-    pub(crate) fn is_size_axis(self) -> bool {
-        matches!(self, Self::SizeX | Self::SizeY | Self::SizeZ)
-    }
-}
-
-impl SimSettings {
-    pub(super) fn set_field(&mut self, field: SimField, value: f32) {
-        match field {
-            SimField::Count => self.count = value.max(0.0).round() as u32,
-            SimField::InitTemperature => self.init_temperature = Some(value.max(0.0)),
-            SimField::SizeX => self.size.width = value,
-            SimField::SizeY => self.size.height = value,
-            SimField::SizeZ => self.size.depth = value,
-            SimField::Dt => self.dt = value,
-            SimField::MaxVelocity => self.max_velocity = value,
-            SimField::MaxForce => self.max_force = value,
-            SimField::TargetVelocity => self.target_velocity = value,
-            SimField::TargetVelocityStrength => self.target_velocity_strength = value,
-            SimField::LangevinGamma => self.langevin_gamma = value,
-            SimField::ThermostatTau => self.thermostat_tau = value,
-            SimField::RemoveDrift => self.remove_drift = value.round() as u32,
-            SimField::ForceTolerance => self.force_tolerance = Some(value),
-            SimField::TargetPressure => self.target_pressure = value,
-            SimField::BarostatTau => self.barostat_tau = value,
-            SimField::Compressibility => self.compressibility = value,
-            // NaN and values below one stay invalid, so validation can report them.
-            SimField::BarostatEvery => self.barostat_every = value.round() as u32,
-            SimField::WallSigma => self.wall_sigma = value,
-            SimField::WallEpsilon => self.wall_epsilon = value,
-            SimField::CutoffR => self.cutoff_r = value,
-            SimField::CutoffD => self.cutoff_d = value,
-            SimField::MinGridSize => self.min_grid_size = value,
-            SimField::NeighborSkin => self.neighbor_skin = value,
-            SimField::PassesPerFrame => {
-                let cur = self.passes_per_frame;
-                let clamped = if value.is_nan() {
-                    cur
-                } else {
-                    value.clamp(1.0, MAX_PASSES_PER_FRAME as f32) as u32
-                };
-                self.passes_per_frame = clamped.clamp(1, MAX_PASSES_PER_FRAME);
-            }
-            SimField::ConversionRate => self.conversion_rate = value.max(0.0) as u32,
-        }
-    }
-
-    pub(super) fn field(&self, field: SimField) -> Option<f32> {
-        Some(match field {
-            SimField::Count => self.count as f32,
-            SimField::InitTemperature => return self.init_temperature,
-            SimField::SizeX => self.size.width,
-            SimField::SizeY => self.size.height,
-            SimField::SizeZ => self.size.depth,
-            SimField::Dt => self.dt,
-            SimField::MaxVelocity => self.max_velocity,
-            SimField::MaxForce => self.max_force,
-            SimField::TargetVelocity => self.target_velocity,
-            SimField::TargetVelocityStrength => self.target_velocity_strength,
-            SimField::LangevinGamma => self.langevin_gamma,
-            SimField::ThermostatTau => self.thermostat_tau,
-            SimField::RemoveDrift => self.remove_drift as f32,
-            SimField::ForceTolerance => return self.force_tolerance,
-            SimField::TargetPressure => self.target_pressure,
-            SimField::BarostatTau => self.barostat_tau,
-            SimField::Compressibility => self.compressibility,
-            SimField::BarostatEvery => self.barostat_every as f32,
-            SimField::WallSigma => self.wall_sigma,
-            SimField::WallEpsilon => self.wall_epsilon,
-            SimField::CutoffR => self.cutoff_r,
-            SimField::CutoffD => self.cutoff_d,
-            SimField::MinGridSize => self.min_grid_size,
-            SimField::NeighborSkin => self.neighbor_skin,
-            SimField::PassesPerFrame => self.passes_per_frame as f32,
-            SimField::ConversionRate => self.conversion_rate as f32,
-        })
-    }
-}
-
 /// The scalar setting that a parameter path `simulation.*` names.
 fn sim_field_of(path: &str) -> Option<SimField> {
     let field = path.strip_prefix("simulation.")?;
     (!field.contains('.')).then(|| parse_sim_field(field))?
-}
-
-impl SimSettingsOverrides {
-    /// The typed override that shares its setting with a parameter path.
-    fn value(&self, field: SimField) -> Option<f32> {
-        match field {
-            SimField::Dt => self.dt,
-            SimField::MaxVelocity => self.max_velocity,
-            SimField::MaxForce => self.max_force,
-            SimField::TargetVelocity => self.target_velocity,
-            SimField::TargetVelocityStrength => self.target_velocity_strength,
-            SimField::LangevinGamma => self.langevin_gamma,
-            SimField::TargetPressure => self.target_pressure,
-            SimField::BarostatTau => self.barostat_tau,
-            SimField::Compressibility => self.compressibility,
-            SimField::BarostatEvery => self.barostat_every.map(|v| v as f32),
-            SimField::WallSigma => self.wall_sigma,
-            SimField::WallEpsilon => self.wall_epsilon,
-            SimField::CutoffR => self.cutoff_r,
-            SimField::CutoffD => self.cutoff_d,
-            SimField::PassesPerFrame => self.passes_per_frame.map(|v| v as f32),
-            _ => None,
-        }
-    }
-
-    fn clear(&mut self, field: SimField) {
-        match field {
-            SimField::Dt => self.dt = None,
-            SimField::MaxVelocity => self.max_velocity = None,
-            SimField::MaxForce => self.max_force = None,
-            SimField::TargetVelocity => self.target_velocity = None,
-            SimField::TargetVelocityStrength => self.target_velocity_strength = None,
-            SimField::LangevinGamma => self.langevin_gamma = None,
-            SimField::TargetPressure => self.target_pressure = None,
-            SimField::BarostatTau => self.barostat_tau = None,
-            SimField::Compressibility => self.compressibility = None,
-            SimField::BarostatEvery => self.barostat_every = None,
-            SimField::WallSigma => self.wall_sigma = None,
-            SimField::WallEpsilon => self.wall_epsilon = None,
-            SimField::CutoffR => self.cutoff_r = None,
-            SimField::CutoffD => self.cutoff_d = None,
-            SimField::PassesPerFrame => self.passes_per_frame = None,
-            _ => {}
-        }
-    }
 }
 
 impl RuntimeOverrides {

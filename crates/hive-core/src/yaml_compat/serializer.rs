@@ -2,7 +2,10 @@ use anyhow::Result;
 use serde_yaml_ng::value::{Tag, TaggedValue};
 use serde_yaml_ng::{Mapping, Value};
 
-use crate::config::{normalize_ident, CanonicalParamPath, SimulationConfig, ThreeBodyScopeMatch};
+use crate::config::{
+    normalize_ident, CanonicalParamPath, SimField, SimulationConfig, ThreeBodyScopeMatch,
+    YamlEmission,
+};
 
 use super::param_tags::{decode_param_tags_in_yaml, format_param_tag_encoded};
 
@@ -150,51 +153,17 @@ fn build_simulation_value(config: &SimulationConfig) -> Result<Value> {
         // Defaults are omitted at fixed volume, but a live-parameter tag needs its key.
         let s = &config.simulation;
         let tagged = |path: &str| config.live_params.iter().any(|spec| spec.path == path);
-        for (key, path, value) in [
-            (
-                "target_pressure",
-                "simulation.targetPressure",
-                serde_yaml_ng::to_value(s.target_pressure)?,
-            ),
-            (
-                "barostat_tau",
-                "simulation.barostatTau",
-                serde_yaml_ng::to_value(s.barostat_tau)?,
-            ),
-            (
-                "compressibility",
-                "simulation.compressibility",
-                serde_yaml_ng::to_value(s.compressibility)?,
-            ),
-            (
-                "barostat_every",
-                "simulation.barostatEvery",
-                serde_yaml_ng::to_value(s.barostat_every)?,
-            ),
-        ] {
-            if !s.barostat.is_none() || tagged(path) {
-                map.insert(Value::String(key.into()), value);
-            }
-        }
-        for (key, path, value) in [
-            (
-                "neighbor_skin",
-                "simulation.neighborSkin",
-                serde_yaml_ng::to_value(s.neighbor_skin)?,
-            ),
-            (
-                "thermostat_tau",
-                "simulation.thermostatTau",
-                serde_yaml_ng::to_value(s.thermostat_tau)?,
-            ),
-            (
-                "remove_drift",
-                "simulation.removeDrift",
-                serde_yaml_ng::to_value(s.remove_drift)?,
-            ),
-        ] {
-            if tagged(path) {
-                map.insert(Value::String(key.into()), value);
+        for &field in SimField::ALL {
+            let emit = match field.yaml_emission() {
+                YamlEmission::Always => false,
+                YamlEmission::Barostat => !s.barostat.is_none() || tagged(field.canonical_path()),
+                YamlEmission::Tagged => tagged(field.canonical_path()),
+            };
+            if emit {
+                map.insert(
+                    Value::String(field.yaml_snake_key().into()),
+                    s.yaml_value(field)?,
+                );
             }
         }
     }
