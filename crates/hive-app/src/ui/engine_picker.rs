@@ -8,7 +8,7 @@ use crate::studio::engines::EngineChoice;
 use crate::ui::file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec};
 use crate::ui::glass;
 use crate::ui::i18n::{Msg, UiLang};
-use crate::ui::theme::{accent, text_secondary};
+use crate::ui::theme::{accent, amber, emerald, text_secondary};
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct EnginePanel {
@@ -83,12 +83,16 @@ pub(crate) fn show(ui: &mut Ui, state: &mut StudioState) {
                                     .check(state.sim.effective_config(), picker.count)
                                     .is_err();
                             let name = label(choice, lang);
-                            let text = if needs_setup {
+                            let text = if needs_setup && choice.external() {
                                 format!("{name}   ·   {}…", lang.tr(Msg::EngineSetupNeeded))
                             } else {
                                 name.into()
                             };
-                            let response = ui.selectable_label(choice == picker.active, text);
+                            let direct_over_limit = choice == EngineChoice::Direct && needs_setup;
+                            let response = ui.add_enabled(
+                                !direct_over_limit,
+                                egui::Button::selectable(choice == picker.active, text),
+                            );
                             glass::accessible_popover_text(ui, &response, hint(choice, lang));
                             if response.clicked() {
                                 picker.error = None;
@@ -125,6 +129,32 @@ pub(crate) fn show(ui: &mut Ui, state: &mut StudioState) {
     ui.add_space(5.0);
 }
 
+fn native_options(ui: &mut Ui, picker: &mut EnginePanel, lang: UiLang, locked: bool) {
+    ui.strong(lang.tr(Msg::EngineNative));
+    for row in EngineChoice::ALL[..4].chunks(2) {
+        ui.columns(2, |columns| {
+            for (ui, &choice) in columns.iter_mut().zip(row) {
+                let enabled = !locked
+                    && (choice != EngineChoice::Direct
+                        || picker.count <= crate::studio::engines::DIRECT_LIMIT);
+                let button = egui::Button::new(label(choice, lang))
+                    .selected(choice == picker.active)
+                    .min_size(egui::vec2(ui.available_width(), 28.));
+                let response = ui.add_enabled(enabled, button);
+                if response.clicked() {
+                    picker.requested = Some(choice);
+                }
+                glass::accessible_popover_text(ui, &response, hint(choice, lang));
+            }
+        });
+    }
+    ui.label(
+        RichText::new(lang.tr(Msg::EngineDirectHint))
+            .small()
+            .color(text_secondary()),
+    );
+}
+
 fn python_picker(
     ui: &mut Ui,
     picker: &mut EnginePanel,
@@ -132,21 +162,47 @@ fn python_picker(
     dialogs: &mut AsyncDialogRunner<()>,
 ) {
     ui.label(lang.tr(Msg::EnginePythonHint));
-    if ui
-        .add_enabled(
-            !dialogs.has_active(),
-            egui::Button::new(lang.tr(Msg::EnginePython)),
-        )
-        .clicked()
-    {
-        dialogs.open((), FileDialogSpec::pick_file(), ui.ctx());
-    }
-    if let Some(path) = &picker.python {
-        let text = path.to_string_lossy();
-        ui.add(egui::Label::new(RichText::new(&*text).small()).wrap());
-    } else {
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                !dialogs.has_active(),
+                egui::Button::new(lang.tr(Msg::EnginePython)),
+            )
+            .clicked()
+        {
+            dialogs.open((), FileDialogSpec::pick_file(), ui.ctx());
+        }
+        if let Some(path) = &picker.python {
+            let short = path
+                .ancestors()
+                .nth(3)
+                .and_then(|p| path.strip_prefix(p).ok())
+                .unwrap_or(path);
+            let text = short.to_string_lossy();
+            let resp = ui.label(RichText::new(text.as_ref()).small().color(text_secondary()));
+            glass::accessible_popover_text(ui, &resp, &path.to_string_lossy());
+        }
+    });
+    if picker.python.is_none() {
         ui.monospace("python -m pip install numpy openmm lammps");
     }
+}
+
+fn external_options(ui: &mut Ui, picker: &mut EnginePanel, lang: UiLang, enabled: bool) {
+    ui.columns(2, |columns| {
+        for (ui, choice) in columns
+            .iter_mut()
+            .zip([EngineChoice::Openmm, EngineChoice::Lammps])
+        {
+            let text = format!("{} · {}", lang.tr(Msg::EngineChange), label(choice, lang));
+            let button = egui::Button::new(text)
+                .selected(picker.active == choice)
+                .min_size(egui::vec2(ui.available_width(), 30.));
+            if ui.add_enabled(enabled, button).clicked() {
+                picker.requested = Some(choice);
+            }
+        }
+    });
 }
 
 pub(crate) fn settings(
@@ -168,86 +224,75 @@ pub(crate) fn settings(
     let current = picker.active;
     let locked = state.sim.is_replaying() || state.runtime.has_gpu_fault();
     let cfg = state.sim.effective_config();
-    let compatible = EngineChoice::Openmm.check(cfg, picker.count).is_ok();
-    let response = egui::Modal::new(egui::Id::unique("engine_settings")).show(ctx, |ui| {
-        ui.set_width((ctx.content_rect().width() - 80.).clamp(285., 465.));
-        ui.spacing_mut().item_spacing.y = 8.;
-        ui.heading(lang.tr(Msg::EngineSetup));
-        ui.label(
-            RichText::new(format!("{}  ·  {}", label(current, lang), picker.provider))
-                .color(accent()),
-        );
-        if let Some(error) = &picker.error {
-            ui.colored_label(ui.visuals().error_fg_color, lang.tr(Msg::EngineFailed));
-            ui.label(RichText::new(error).small());
-        }
-        if locked {
-            ui.weak(lang.tr(Msg::EngineReplay));
-        }
-        egui::ScrollArea::vertical()
-            .max_height((ctx.content_rect().height() - 195.).max(145.))
-            .show(ui, |ui| {
-                ui.strong(lang.tr(Msg::EngineNative));
-                ui.horizontal_wrapped(|ui| {
-                    for choice in EngineChoice::ALL.into_iter().filter(|c| !c.external()) {
-                        let enabled = !locked && choice.check(cfg, picker.count).is_ok();
-                        let button =
-                            egui::Button::selectable(current == choice, label(choice, lang));
-                        let resp = ui.add_enabled(enabled, button);
-                        if resp.clicked() {
-                            picker.requested = Some(choice);
-                        }
-                        glass::accessible_popover_text(ui, &resp, hint(choice, lang));
-                    }
-                });
-                ui.label(
-                    RichText::new(lang.tr(Msg::EngineDirectHint))
-                        .small()
-                        .color(text_secondary()),
-                );
-                ui.separator();
-                ui.strong(lang.tr(Msg::EngineExternal));
-                ui.label(lang.tr(Msg::EngineExternalHint));
-                if !compatible {
-                    ui.colored_label(crate::ui::theme::amber(), lang.tr(Msg::EngineIncompatible));
+    let issue = EngineChoice::Openmm.check(cfg, picker.count).err();
+    let frame = egui::Frame::popup(&ctx.global_style())
+        .inner_margin(16)
+        .corner_radius(15);
+    let response = egui::Modal::new(egui::Id::unique("engine_settings"))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 80.).clamp(285., 465.));
+            ui.spacing_mut().item_spacing.y = 8.;
+            ui.horizontal(|ui| {
+                ui.heading(lang.tr(Msg::EngineSetup));
+                if let Some(choice) = picker.target.filter(|c| c.external()) {
+                    ui.weak(format!(" / {}", label(choice, lang)));
                 }
-                ui.horizontal_wrapped(|ui| {
-                    let enabled = !state.yaml.is_dirty() && !state.runtime.is_recording();
-                    if ui
-                        .add_enabled(enabled, egui::Button::new(lang.tr(Msg::EngineDemo)))
-                        .clicked()
-                    {
-                        picker.demo = true;
-                        picker.error = None;
-                    }
-                });
-                ui.weak(lang.tr(if state.yaml.is_dirty() {
-                    Msg::EngineDirty
-                } else {
-                    Msg::EngineDemoHint
-                }));
-                python_picker(ui, picker, lang, dialogs);
-                ui.horizontal_wrapped(|ui| {
-                    for choice in [EngineChoice::Openmm, EngineChoice::Lammps] {
-                        let text =
-                            format!("{} · {}", lang.tr(Msg::EngineChange), label(choice, lang));
-                        let button =
-                            egui::Button::new(text).selected(picker.target == Some(choice));
-                        let enabled = compatible
-                            && !locked
-                            && picker.python.is_some()
-                            && !dialogs.has_active();
-                        if ui.add_enabled(enabled, button).clicked() {
-                            picker.requested = Some(choice);
-                        }
-                    }
-                });
             });
-        ui.separator();
-        if ui.button(lang.tr(Msg::EngineClose)).clicked() {
-            ui.close();
-        }
-    });
+            ui.label(
+                RichText::new(format!("{}  ·  {}", label(current, lang), picker.provider))
+                    .color(accent()),
+            );
+            if let Some(error) = &picker.error {
+                ui.colored_label(ui.visuals().error_fg_color, lang.tr(Msg::EngineFailed));
+                ui.label(RichText::new(error).small());
+            }
+            if locked {
+                ui.weak(lang.tr(Msg::EngineReplay));
+            }
+            egui::ScrollArea::vertical()
+                .max_height((ctx.content_rect().height() - 195.).max(145.))
+                .show(ui, |ui| {
+                    native_options(ui, picker, lang, locked);
+                    ui.separator();
+                    ui.strong(lang.tr(Msg::EngineExternal));
+                    ui.label(lang.tr(Msg::EngineExternalHint));
+                    if let Some(problem) = &issue {
+                        ui.colored_label(amber(), lang.tr(problem.0));
+                    } else {
+                        ui.colored_label(emerald(), lang.tr(Msg::EngineReady));
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        let enabled = !state.yaml.is_dirty() && !state.runtime.is_recording();
+                        if ui
+                            .add_enabled(enabled, egui::Button::new(lang.tr(Msg::EngineDemo)))
+                            .clicked()
+                        {
+                            picker.demo = true;
+                            picker.error = None;
+                        }
+                    });
+                    ui.weak(lang.tr(if state.yaml.is_dirty() {
+                        Msg::EngineDirty
+                    } else if state.runtime.is_recording() {
+                        Msg::EngineDemoLock
+                    } else {
+                        Msg::EngineDemoHint
+                    }));
+                    python_picker(ui, picker, lang, dialogs);
+                    let enabled = issue.is_none()
+                        && !locked
+                        && picker.python.is_some()
+                        && !dialogs.has_active();
+                    external_options(ui, picker, lang, enabled);
+                });
+            ui.separator();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(lang.tr(Msg::EngineClose)).clicked() {
+                    ui.close();
+                }
+            });
+        });
     if response.should_close() {
         picker.open = false;
         picker.target = None;

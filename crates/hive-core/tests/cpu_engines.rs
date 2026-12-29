@@ -1,6 +1,38 @@
 use hive_core::{parse_yaml_config, CpuEngine, CpuSimulation, SimulationConfig};
 
 #[test]
+fn every_preset_keeps_grid_results_with_the_sparse_index() {
+    for preset in hive_core::builtin_presets() {
+        let mut cfg = parse_yaml_config(preset.yaml).unwrap();
+        // Keep complete unit cells. For random and lattice presets a smaller box
+        // population makes this a quick check of the full catalog.
+        if cfg.simulation.initial_lattice {
+            cfg.simulation.count = 64;
+        } else if cfg.simulation.initial_cell.is_none() {
+            cfg.simulation.count = cfg.simulation.count.min(120);
+        }
+        let mut grid = CpuSimulation::new(&cfg, 7);
+        let mut sparse = CpuSimulation::try_new_with_engine(&cfg, 7, CpuEngine::Sparse).unwrap();
+        for sim in [&mut grid, &mut sparse] {
+            sim.step(4);
+        }
+        assert!(
+            grid.engine_state().to_bytes() == sparse.engine_state().to_bytes(),
+            "{} differs between grid engines",
+            preset.id
+        );
+        let mut direct = CpuSimulation::try_new_with_engine(&cfg, 7, CpuEngine::Direct).unwrap();
+        direct.step(2);
+        let stats = direct.stats();
+        assert!(
+            stats.sum_pe.is_finite() && stats.sum_ke.is_finite() && stats.sum_virial.is_finite(),
+            "{} has nonfinite all-pairs totals",
+            preset.id
+        );
+    }
+}
+
+#[test]
 fn transferring_a_live_run_preserves_clock_residuals_thermostat_and_seed() {
     let mut cfg = fluid();
     cfg.simulation.compensated_drift = true;

@@ -2,7 +2,8 @@
 //! contain the last committed frame, including when a worker fails partway through a batch.
 use std::path::Path;
 
-use anyhow::{ensure, Context, Result};
+use crate::ui::i18n::{Msg, UiLang};
+use anyhow::{Context, Result};
 use hive_core::{
     BrushMode, BrushState, CpuEngine, CpuSimulation, OverrideUpdateError, RuntimeOverrides,
     SimulationConfig,
@@ -15,6 +16,17 @@ mod worker;
 pub(crate) const DEMO: &str = include_str!("../../../../tools/examples/engine-switch.yml");
 pub(crate) const DIRECT_LIMIT: u32 = 4096;
 pub(crate) const EXTERNAL_LIMIT: u32 = 8192;
+
+#[derive(Debug)]
+pub(crate) struct Unsupported(pub Msg);
+
+impl std::fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(UiLang::En.tr(self.0))
+    }
+}
+
+impl std::error::Error for Unsupported {}
 
 #[derive(Debug, Default, Clone, Copy, Eq, PartialEq, clap::ValueEnum)]
 pub(crate) enum EngineChoice {
@@ -54,17 +66,14 @@ impl EngineChoice {
         }
     }
 
-    pub fn check(self, cfg: &SimulationConfig, count: u32) -> Result<()> {
-        if self == Self::Direct {
-            ensure!(
-                count <= DIRECT_LIMIT,
-                "CPU Direct supports up to {DIRECT_LIMIT} particles in Studio."
-            );
-        } else if self.external() {
-            ensure!(
-                (1..=EXTERNAL_LIMIT).contains(&count),
-                "External engines support 1 to {EXTERNAL_LIMIT} particles in Studio."
-            );
+    pub fn check(self, cfg: &SimulationConfig, count: u32) -> Result<(), Unsupported> {
+        if self == Self::Direct && count > DIRECT_LIMIT {
+            return Err(Unsupported(Msg::EngineDirectHint));
+        }
+        if self.external() {
+            if !(1..=EXTERNAL_LIMIT).contains(&count) {
+                return Err(Unsupported(Msg::EngineCountLimit));
+            }
             external::parameters(cfg)?;
         }
         Ok(())

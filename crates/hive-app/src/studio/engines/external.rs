@@ -1,5 +1,5 @@
 //! Adapters for equivalent, finite-range periodic NVE models. Refuse unsupported
-//! physics before launching anything, rather than dropping terms from a user's run.
+//! physics before launching anything.
 use std::{collections::HashMap, path::Path};
 
 use anyhow::{bail, ensure, Context, Result};
@@ -13,36 +13,52 @@ use serde::Serialize;
 
 use super::{
     worker::{Frame, Worker},
-    EngineChoice,
+    EngineChoice, Msg, Unsupported,
 };
 
-pub(super) fn parameters(cfg: &SimulationConfig) -> Result<Vec<[f64; 3]>> {
+pub(super) fn parameters(cfg: &SimulationConfig) -> Result<Vec<[f64; 3]>, Unsupported> {
     let s = &cfg.simulation;
-    ensure!(
-        s.boundary == BoundaryMode::Periodic && s.integrator == IntegratorMode::VelocityVerlet
-            && s.thermostat == ThermostatMode::None && s.barostat == BarostatMode::None
-            && s.remove_drift == 0 && !s.compensated_drift && !s.magnetic_rotation,
-        "Use periodic velocity Verlet at fixed volume, without thermostat, drift removal or compensated drift."
-    );
-    ensure!(
-        cfg.individual.is_empty() && cfg.three_body.is_empty() && cfg.reactions.is_empty()
-            && cfg.electrostatics.is_none() && cfg.annealing.is_empty()
-            && cfg.particles.iter().all(|p| p.def.convert_to.is_none()),
-        "External runs cannot include fields, reactions, three-body forces, annealing or electrostatics."
-    );
+    if s.boundary != BoundaryMode::Periodic
+        || s.integrator != IntegratorMode::VelocityVerlet
+        || s.thermostat != ThermostatMode::None
+        || s.barostat != BarostatMode::None
+        || s.remove_drift != 0
+        || s.compensated_drift
+        || s.magnetic_rotation
+    {
+        return Err(Unsupported(Msg::EngineNeedsNve));
+    }
+    if !cfg.individual.is_empty()
+        || !cfg.three_body.is_empty()
+        || !cfg.reactions.is_empty()
+        || cfg.electrostatics.is_some()
+        || !cfg.annealing.is_empty()
+        || cfg.particles.iter().any(|p| p.def.convert_to.is_some())
+    {
+        return Err(Unsupported(Msg::EngineExtraTerms));
+    }
     let half = 0.5 * f64::from(s.size.shortest_edge(s.three_dimensions));
-    cfg.try_to_gpu_pair_table()?.iter().map(|p| {
-        let [sigma, eps, ws, we] = p.lj_wca.map(f64::from);
-        let pair = match (p.meta[0], p.meta[3]) {
-            (PAIR_LENNARD_JONES, 0) => [sigma, eps, f64::from(p.harm_gauss[2])],
-            (PAIR_WCA, 0) => [ws, we, ws * 2.0_f64.powf(1.0/6.0)],
-            _ => bail!("Every species pair needs one force-shifted Lennard-Jones or WCA interaction."),
-        };
-        ensure!(pair.iter().all(|v| v.is_finite() && *v > 0.0)
-            && pair[2] < half && pair[2] <= f64::from(s.min_grid_size),
-            "Set a positive shiftedForceCutoff within minGridSize and below half the shortest box edge.");
-        Ok(pair)
-    }).collect()
+    let pairs = cfg
+        .try_to_gpu_pair_table()
+        .map_err(|_| Unsupported(Msg::EngineIncompatible))?;
+    pairs
+        .iter()
+        .map(|p| {
+            let [sigma, eps, ws, we] = p.lj_wca.map(f64::from);
+            let pair = match (p.meta[0], p.meta[3]) {
+                (PAIR_LENNARD_JONES, 0) => [sigma, eps, f64::from(p.harm_gauss[2])],
+                (PAIR_WCA, 0) => [ws, we, ws * 2.0_f64.powf(1.0 / 6.0)],
+                _ => return Err(Unsupported(Msg::EnginePairRules)),
+            };
+            if pair.iter().any(|v| !v.is_finite() || *v <= 0.0)
+                || pair[2] >= half
+                || pair[2] > f64::from(s.min_grid_size)
+            {
+                return Err(Unsupported(Msg::EngineCutoff));
+            }
+            Ok(pair)
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -245,5 +261,39 @@ impl External {
         }
         view.stats.sum_pe = frame.energy;
         Ok(view)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Live, Solver, DEMO};
+    use super::*;
+
+    #[test]
+    fn a_failed_worker_cannot_advance_or_replace_the_last_good_frame() {
+        let Some(path) = std::env::var_os("HIVE_ENGINE_TEST_PYTHON") else {
+            return;
+        };
+        let config = hive_core::parse_yaml_config(DEMO).unwrap();
+        let mut live = Live::new(GpuSimulation::new_headless(&config, 3).unwrap());
+        live.select(EngineChoice::Openmm, Some(Path::new(&path)))
+            .unwrap();
+        live.step(6).unwrap();
+        let before = live.gpu.readback_snapshot().unwrap();
+        let Solver::External(engine) = &live.solver else {
+            panic!("expected live external engine")
+        };
+        // An invalid step count ends the real subprocess.
+        assert!(engine.worker.exchange(b"0".to_vec()).is_err());
+        assert!(live.step_or_pause(1).is_err());
+        assert_eq!(live.current(), EngineChoice::Native);
+        assert!(live.failure.as_deref().unwrap().contains("OpenMM"));
+        let after = live.gpu.readback_snapshot().unwrap();
+        assert_eq!(before.step, after.step);
+        assert_eq!(before.sim_time, after.sim_time);
+        assert_eq!(before.positions, after.positions);
+        assert_eq!(before.velocities, after.velocities);
+        live.step(2).unwrap();
+        assert_eq!(live.gpu.step_count(), 8);
     }
 }

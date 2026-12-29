@@ -70,7 +70,6 @@ impl StudioApp {
             session.io.invalidate_trajectory_loads();
             session.state.chrome.engine.count =
                 session.state.sim.effective_config().simulation.count;
-            session.state.sim.pause();
             ctx.request_repaint();
         }
         let state = &mut session.state;

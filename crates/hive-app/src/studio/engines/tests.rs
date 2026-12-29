@@ -6,6 +6,74 @@ fn example() -> SimulationConfig {
 }
 
 #[test]
+fn external_2d_wca_crossing_keeps_ids_and_unwrapped_positions() {
+    let Some(path) = std::env::var_os("HIVE_ENGINE_TEST_PYTHON") else {
+        return;
+    };
+    let cfg = parse_yaml_config(
+        r"
+simulation:
+  count: 3
+  size: {width: 10, height: 10}
+  dT: 0.001
+  boundary: periodic
+  threeDimensions: false
+  minGridSize: 2.0
+  integrator: velocityVerlet
+  thermostat: none
+particles:
+  A: {mass: 1, distribution: 1}
+interactions:
+  wca:
+    A-A: {sigma: 1.0, epsilon: 1.0}
+",
+    )
+    .unwrap();
+    let mut initial = CpuSimulation::new(&cfg, 4).snapshot();
+    initial.positions = vec![[9.9999, 1., 0.], [1.04, 1., 0.], [5., 5., 0.]];
+    initial.unwrapped_positions = vec![[19.9999, 1., 0.], [1.04, 1., 0.], [5., 5., 0.]];
+    initial.velocities = vec![[0.5, 0., 0.], [0., 0., 0.], [0., 0., 0.]];
+    initial.orig_ids = vec![18, 5, 202];
+    initial.step = 50;
+    initial.sim_time = 0.05;
+    for choice in [EngineChoice::Openmm, EngineChoice::Lammps] {
+        let mut live =
+            Live::new(GpuSimulation::new_headless_from_snapshot(&cfg, &initial).unwrap());
+        live.select(choice, Some(Path::new(&path))).unwrap();
+        live.step(2).unwrap();
+        let frame = live.gpu.readback_snapshot().unwrap();
+        let i = frame.orig_ids.iter().position(|&id| id == 18).unwrap();
+        assert_eq!(frame.step, 52);
+        assert!(frame.positions[i][0] < 0.002);
+        assert!(frame.unwrapped_positions[i][0] > 20.);
+        assert!(frame.forces[i][0] < 0.0);
+        assert_eq!(frame.velocities[i][2], 0.);
+    }
+}
+
+#[test]
+fn selecting_a_missing_engine_does_not_mutate_the_current_frame() {
+    let Ok(gpu) = GpuSimulation::new_headless(&example(), 4) else {
+        return;
+    };
+    let mut live = Live::new(gpu);
+    live.select(EngineChoice::Sparse, None).unwrap();
+    live.step(2).unwrap();
+    let before = live.gpu.engine_state().unwrap();
+    let missing = tempfile::tempdir().unwrap();
+    assert!(live
+        .select(
+            EngineChoice::Lammps,
+            Some(&missing.path().join("python.exe"))
+        )
+        .is_err());
+    assert_eq!(live.current(), EngineChoice::Sparse);
+    assert!(live.gpu.engine_state().unwrap().to_bytes() == before.to_bytes());
+    live.step(2).unwrap();
+    assert_eq!(live.gpu.step_count(), 4);
+}
+
+#[test]
 fn native_is_always_first_and_an_unsupported_switch_does_not_replace_the_run() {
     assert_eq!(EngineChoice::default(), EngineChoice::Native);
     assert_eq!(EngineChoice::ALL[0], EngineChoice::Native);

@@ -617,11 +617,7 @@ impl PanelController {
         cur_step: u64,
         out: &mut PanelEvents,
     ) {
-        crate::ui::engine_picker::show(ui, state);
-        let StudioState {
-            chrome, sim, yaml, ..
-        } = state;
-        let lang = chrome.lang;
+        let lang = state.chrome.lang;
         let tabs = [
             (LeftTab::Presets, lang.tr(Msg::Presets)),
             (LeftTab::LiveParams, lang.tr(Msg::Params)),
@@ -630,13 +626,17 @@ impl PanelController {
         ];
         let mut selected = tabs
             .iter()
-            .position(|(t, _)| *t == chrome.left_tab)
+            .position(|(t, _)| *t == state.chrome.left_tab)
             .unwrap_or(0);
-        let labels: Vec<&str> = tabs.iter().map(|(_, l)| *l).collect();
+        let labels = tabs.map(|(_, label)| label);
         if tab_bar(ui, "workbench_tabs", &labels, &mut selected) {
-            chrome.left_tab = tabs[selected].0;
+            state.chrome.left_tab = tabs[selected].0;
         }
         ui.add_space(6.0);
+        crate::ui::engine_picker::show(ui, state);
+        let StudioState {
+            chrome, sim, yaml, ..
+        } = state;
         match chrome.left_tab {
             LeftTab::Presets => {
                 out.workspace = crate::ui::workspace_header::launchers(ui, lang);
