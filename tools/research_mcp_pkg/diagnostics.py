@@ -254,9 +254,18 @@ def _parse_v2_diag_meta(data: dict[str, Any]) -> tuple[str | None, dict[str, Any
     return engine, extra_meta
 
 
+def _failed_runs_meta(meta: dict[str, Any]) -> dict[str, Any]:
+    if "failed_runs" not in meta:
+        return {}
+    out: dict[str, Any] = {"failed_runs": list(meta["failed_runs"])}
+    _cut_list(out, "failed_runs")
+    return out
+
+
 def _sampling_diagnostics_v2(
     directory: int, study: str, meta: dict[str, Any], column: str | None, offset: int, limit: int
 ) -> dict[str, Any]:
+    failed_meta = _failed_runs_meta(meta)
     if not meta["diagnostics_available"]:
         return _unavailable(
             study,
@@ -264,6 +273,7 @@ def _sampling_diagnostics_v2(
             "diagnostics_not_run",
             "Run `python tools/research.py diagnose <study_dir>` to attach PyMBAR and R-hat diagnostics.",
             conditions=[],
+            **failed_meta,
         )
 
     data = _json(directory, "diagnostics.json", MAX_STUDY_JSON)
@@ -283,6 +293,7 @@ def _sampling_diagnostics_v2(
     engine, extra_meta = _parse_v2_diag_meta(data)
     extra_meta["total_conditions"] = total
     extra_meta["next_offset"] = offset + limit if offset + limit < total else None
+    extra_meta.update(failed_meta)
 
     if column is not None:
         if raw_obs is not None and column in raw_obs:

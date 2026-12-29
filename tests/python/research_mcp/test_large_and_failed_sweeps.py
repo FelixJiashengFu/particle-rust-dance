@@ -255,6 +255,7 @@ class LargeAndFailedSweepTests(unittest.TestCase):
             order_summary_data,
             paired_comparison_data,
             qm_results_data,
+            sampling_diagnostics_data,
             seed_summary_data,
             structure_factor_data,
             study_conditions_data,
@@ -265,6 +266,9 @@ class LargeAndFailedSweepTests(unittest.TestCase):
         for name in ("manifest.json", "sweep_summary.json", "diagnostics.json"):
             document = json.loads((folder / name).read_text(encoding="utf-8"))
             kept = [c for c in document["conditions"] if c["condition_index"] != 1]
+            if name == "diagnostics.json":
+                for c in kept:
+                    c["observables"] = {"temperature": dict(runs=c["runs"], replicas=c["replicas"])}
             edit_json(folder / name, conditions=kept, failed_runs=failed)
 
         message = r"^condition 1 was left out because 2 of its runs failed \(seed 2, 3\)$"
@@ -292,6 +296,54 @@ class LargeAndFailedSweepTests(unittest.TestCase):
         self.assertEqual([c["condition_index"] for c in conditions["conditions"]], [0, 2, 3])
         self.assertEqual(conditions["failed_runs"], expected)
         self.assertEqual(self.call(list_studies_data)["studies"][0]["failed_runs"], expected)
+
+        for label, col in (
+            ("default", None),
+            ("primary", "potential_energy"),
+            ("projected", "temperature"),
+        ):
+            with self.subTest(sampling_diagnostics=label):
+                diag = self.call(sampling_diagnostics_data, "gap", column=col)
+                self.assertEqual([c["condition_index"] for c in diag["conditions"]], [0, 2, 3])
+                self.assertEqual(diag["failed_runs"], expected)
+                self.assertNotIn("failed_runs_total", diag)
+
+        (folder / "diagnostics.json").unlink()
+        edit_json(folder / "manifest.json", diagnostics=dict(status="unavailable"))
+        unavailable = self.call(sampling_diagnostics_data, "gap")
+        self.assertEqual(unavailable["status"], "unavailable")
+        self.assertEqual(unavailable["reason"], "diagnostics_not_run")
+        self.assertEqual(unavailable["failed_runs"], expected)
+        self.assertNotIn("failed_runs_total", unavailable)
+
+    def test_sampling_diagnostics_truncates_many_failed_runs(self) -> None:
+        from research_mcp import sampling_diagnostics_data
+
+        make_large_sweep(self.root, "complete", 2, 2)
+        clean = self.call(sampling_diagnostics_data, "complete")
+        self.assertNotIn("failed_runs", clean)
+        self.assertNotIn("failed_runs_total", clean)
+
+        folder = make_large_sweep(self.root, "many-failed", 2, 2)
+        failed = [
+            dict(condition_index=idx, seed=seed, error="/tmp/secret: exploded")
+            for idx in range(2, 37)
+            for seed in (1, 2)
+        ]
+        edit_json(folder / "manifest.json", failed_runs=failed)
+
+        for label, col in (("default", None), ("primary", "potential_energy")):
+            with self.subTest(mode=label):
+                diag = self.call(sampling_diagnostics_data, "many-failed", column=col)
+                self.assertEqual((len(diag["failed_runs"]), diag["failed_runs_total"]), (64, 70))
+                self.assertEqual(diag["failed_runs"][0], dict(condition_index=2, seed=1))
+                self.assertNotIn("/tmp/secret", json.dumps(diag))
+
+        (folder / "diagnostics.json").unlink()
+        edit_json(folder / "manifest.json", diagnostics=dict(status="unavailable"))
+        unavailable = self.call(sampling_diagnostics_data, "many-failed")
+        self.assertEqual(unavailable["reason"], "diagnostics_not_run")
+        self.assertEqual((len(unavailable["failed_runs"]), unavailable["failed_runs_total"]), (64, 70))
 
 
 if __name__ == "__main__":
