@@ -63,11 +63,46 @@ pub(super) fn parse_frame_selector(s: &str) -> Result<FrameSelector, String> {
         .map_err(|_| format!("invalid frame `{s}` (expected a 0-based frame index or `last`)"))
 }
 
-/// Backend selection for `run` and `bench` subcommands.
+/// Native execution engines available to batch commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum BackendChoice {
     Gpu,
     Cpu,
+    /// CPU spatial hash storing only occupied cells.
+    CpuSparse,
+    /// Quadratic pair search, including the full tails of uncut interactions.
+    CpuDirect,
+}
+
+impl BackendChoice {
+    pub(crate) fn cpu_engine(self) -> Option<hive_core::CpuEngine> {
+        use hive_core::CpuEngine;
+        match self {
+            Self::Gpu => None,
+            Self::Cpu => Some(CpuEngine::Grid),
+            Self::CpuSparse => Some(CpuEngine::Sparse),
+            Self::CpuDirect => Some(CpuEngine::Direct),
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Gpu => "gpu",
+            Self::Cpu => "cpu",
+            Self::CpuSparse => "cpu-sparse",
+            Self::CpuDirect => "cpu-direct",
+        }
+    }
+}
+
+impl From<hive_core::CpuEngine> for BackendChoice {
+    fn from(engine: hive_core::CpuEngine) -> Self {
+        match engine {
+            hive_core::CpuEngine::Grid => Self::Cpu,
+            hive_core::CpuEngine::Sparse => Self::CpuSparse,
+            hive_core::CpuEngine::Direct => Self::CpuDirect,
+        }
+    }
 }
 
 /// Shared positional `CONFIG_YML` and `--preset` config-source arguments.

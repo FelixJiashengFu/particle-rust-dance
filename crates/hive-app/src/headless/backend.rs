@@ -19,9 +19,11 @@ impl SimBackend<'static> {
         seed: u64,
         overrides: &RuntimeOverrides,
     ) -> Result<Self> {
-        let mut sim = match backend {
-            BackendChoice::Gpu => Self::Gpu(Box::new(GpuSimulation::new_headless(cfg, seed)?)),
-            BackendChoice::Cpu => Self::Cpu(Box::new(CpuSimulation::try_new(cfg, seed)?)),
+        let mut sim = match backend.cpu_engine() {
+            None => Self::Gpu(Box::new(GpuSimulation::new_headless(cfg, seed)?)),
+            Some(engine) => Self::Cpu(Box::new(CpuSimulation::try_new_with_engine(
+                cfg, seed, engine,
+            )?)),
         };
         sim.update_overrides(overrides)?;
         Ok(sim)
@@ -38,15 +40,15 @@ impl SimBackend<'static> {
         frame: &ParticleSnapshot,
         overrides: &RuntimeOverrides,
     ) -> Result<Self> {
-        let mut sim = match backend {
-            BackendChoice::Gpu => {
+        let mut sim = match backend.cpu_engine() {
+            None => {
                 let mut gpu = GpuSimulation::new_headless_from_snapshot(cfg, frame)?;
                 gpu.restart_from_snapshot(cfg, frame, seed)?;
                 Self::Gpu(Box::new(gpu))
             }
-            BackendChoice::Cpu => {
-                Self::Cpu(Box::new(CpuSimulation::from_snapshot(cfg, frame, seed)?))
-            }
+            Some(engine) => Self::Cpu(Box::new(CpuSimulation::from_snapshot_with_engine(
+                cfg, frame, seed, engine,
+            )?)),
         };
         sim.update_overrides(&overrides.thermostat_only())?;
         Ok(sim)
@@ -83,12 +85,15 @@ impl<'a> SimBackend<'a> {
 
     /// Starts over from `cfg` with another seed. A GPU keeps its device and buffers.
     pub(crate) fn reset(&mut self, cfg: &SimulationConfig, seed: u64) -> Result<()> {
-        match self.as_gpu_mut() {
-            Some(gpu) => gpu.reload_config_with_overrides(cfg, &RuntimeOverrides::default(), seed),
-            None => {
-                *self = Self::Cpu(Box::new(CpuSimulation::try_new(cfg, seed)?));
-                Ok(())
-            }
+        if let Self::Cpu(cpu) = self {
+            **cpu = CpuSimulation::try_new_with_engine(cfg, seed, cpu.engine())?;
+            Ok(())
+        } else {
+            self.as_gpu_mut().unwrap().reload_config_with_overrides(
+                cfg,
+                &RuntimeOverrides::default(),
+                seed,
+            )
         }
     }
 
@@ -99,12 +104,13 @@ impl<'a> SimBackend<'a> {
         snapshot: &ParticleSnapshot,
         seed: u64,
     ) -> Result<()> {
-        match self.as_gpu_mut() {
-            Some(gpu) => gpu.restart_from_snapshot(cfg, snapshot, seed),
-            None => {
-                *self = Self::Cpu(Box::new(CpuSimulation::from_snapshot(cfg, snapshot, seed)?));
-                Ok(())
-            }
+        if let Self::Cpu(cpu) = self {
+            **cpu = CpuSimulation::from_snapshot_with_engine(cfg, snapshot, seed, cpu.engine())?;
+            Ok(())
+        } else {
+            self.as_gpu_mut()
+                .unwrap()
+                .restart_from_snapshot(cfg, snapshot, seed)
         }
     }
 
@@ -288,7 +294,7 @@ impl<'a> SimBackend<'a> {
     pub(crate) fn backend_label(&self) -> &'static str {
         match self {
             Self::Gpu(_) | Self::GpuBorrowed(_) => "gpu",
-            Self::Cpu(_) => "cpu",
+            Self::Cpu(cpu) => BackendChoice::from(cpu.engine()).label(),
         }
     }
 }

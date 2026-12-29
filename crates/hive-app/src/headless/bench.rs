@@ -99,7 +99,10 @@ fn measure(cfg: &SimulationConfig, args: &BenchArgs, warmup: u32) -> Result<Meas
         count,
         initial_box,
         hardware: sim.hardware(),
-        cpu_threads: (args.backend == BackendChoice::Cpu).then(rayon::current_num_threads),
+        cpu_threads: args
+            .backend
+            .cpu_engine()
+            .map(|_| rayon::current_num_threads()),
         elapsed_ms,
         min_ms: sorted[0],
         median_ms,
@@ -132,9 +135,11 @@ pub fn cmd_bench(args: BenchArgs) -> Result<()> {
     )?;
     let base = &loaded.config;
     let label = loaded.preset_id.as_deref().unwrap_or(&base.name);
-    let (backend, default_warmup) = match args.backend {
-        BackendChoice::Gpu => ("gpu", 5),
-        BackendChoice::Cpu => ("cpu", 2),
+    let backend = args.backend.label();
+    let default_warmup = if args.backend == BackendChoice::Gpu {
+        5
+    } else {
+        2
     };
     let warmup = args.warmup.unwrap_or(default_warmup);
     println!(
@@ -161,7 +166,7 @@ pub fn cmd_bench(args: BenchArgs) -> Result<()> {
     for &count in counts {
         let cfg = scale_benchmark_config(base, count);
         let row = measure(&cfg, &args, warmup)?;
-        let device = if args.backend == BackendChoice::Cpu {
+        let device = if args.backend.cpu_engine().is_some() {
             "CPU (Rayon)"
         } else {
             &row.hardware
