@@ -7,6 +7,12 @@ from typing import Any
 
 import bundle_contract as _contract
 from research_mcp_pkg.io import MAX_LISTED, QueryValidationError
+from research_mcp_pkg.provenance import (
+    combined_analysis_params,
+    project_analytics_params,
+    project_materials_options,
+    project_trajectory_analyses,
+)
 from research_mcp_pkg.query import (
     CurveQuery,
     paginate_curve_items,
@@ -16,9 +22,6 @@ from research_mcp_pkg.query import (
 from research_mcp_projections import (
     _req_num,
     _require,
-    combined_analysis_params,
-    project_analytics_params,
-    project_materials_options,
     project_non_thermo_stats,
     project_order_history,
     project_order_parameters,
@@ -26,7 +29,6 @@ from research_mcp_projections import (
     project_seed_observables,
     project_series_stats,
     project_structure_factor_summary,
-    project_trajectory_analyses,
 )
 
 MAX_RUN_JSON = _contract.MAX_RUN_JSON
