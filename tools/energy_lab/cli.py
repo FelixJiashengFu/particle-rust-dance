@@ -30,6 +30,7 @@ EXAMPLE_SHA256 = {
 MAX_BYTES = 32 * 1024 * 1024
 MAX_ROWS = 200_000
 OUTPUT_FILES = ("index.html", "summary.csv", "conditions.csv", "results.json")
+BUNDLE_METADATA_FILES = ("manifest.json", "ro-crate-metadata.json")
 
 
 def _read_csv(source: Path, mode: str) -> tuple[list[dict[str, str]], str, bool]:
@@ -93,11 +94,25 @@ def _digest(path: Path) -> str:
 def verify(directory: Path, source: Path | None = None) -> None:
     """Verify against local checksums. A checksum file is not a digital signature."""
     check = directory / "SHA256SUMS.txt"
-    for path in (check, *(directory / name for name in OUTPUT_FILES)):
+    if check.is_symlink() or not check.is_file():
+        raise ValueError(f"Missing or unsafe study file: {check.name}")
+    recorded: dict[str, str] = {}
+    for line in check.read_text(encoding="utf-8").splitlines():
+        parts = line.split("  ", 1)
+        if len(parts) != 2 or not parts[0] or not parts[1] or parts[1] in recorded:
+            raise ValueError("Study checksum mismatch")
+        recorded[parts[1]] = parts[0]
+    has_bundle_metadata = any(
+        name in recorded or (directory / name).exists() or (directory / name).is_symlink()
+        for name in BUNDLE_METADATA_FILES
+    )
+    expected_files = (*OUTPUT_FILES, *BUNDLE_METADATA_FILES) if has_bundle_metadata else OUTPUT_FILES
+    for name in expected_files:
+        path = directory / name
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"Missing or unsafe study file: {path.name}")
-    expected = [f"{_digest(directory / name)}  {name}" for name in OUTPUT_FILES]
-    if check.read_text(encoding="utf-8").splitlines() != expected:
+    expected = {name: _digest(directory / name) for name in expected_files}
+    if recorded != expected:
         raise ValueError("Study checksum mismatch")
     if source is not None:
         result = json.loads((directory / "results.json").read_text(encoding="utf-8"))
