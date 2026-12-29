@@ -6,6 +6,7 @@ import csv
 import os
 from typing import Any
 
+from research_mcp_lab import extract_lab_example_outliers, modes_match_outlier_example
 from research_mcp_lab import (
     parse_optional_bool as _parse_optional_bool,
 )
@@ -25,6 +26,7 @@ from research_mcp_pkg.io import (
     COLUMN_RE,
     LAB_MODES,
     MAX_CSV,
+    MAX_STUDY_JSON,
     ORDER,
     SCHEMA_V1,
     SIGNED_INT_RE,
@@ -337,7 +339,8 @@ def _read_lab_modes_csv(
     offset: int,
     limit: int,
     query: CurveQuery | None = None,
-) -> tuple[list[dict[str, int | float]], int | None, int, int]:
+    outliers: dict[int, dict[str, Any] | None] | None = None,
+) -> tuple[tuple[list[dict[str, int | float]], int | None, int, int], bool]:
     active = query or CurveQuery()
     with _read(directory, "modes.csv", MAX_CSV) as src:
         records = csv.reader(src, strict=True)
@@ -348,8 +351,10 @@ def _read_lab_modes_csv(
         need_k = active.min_k is not None or active.max_k is not None
         stream = lab_modes_stream(records, condition, seed, need_step, need_k)
         page_recs, total_rows, matched_rows, next_offset = paginate_curve_items(stream, active, offset, limit)
-        rows = [project_row(_parse_lab_mode_row(rec), cols) for rec in page_recs]
-        return rows, next_offset, total_rows, matched_rows
+        full_rows = [_parse_lab_mode_row(rec) for rec in page_recs]
+        matches_outlier = modes_match_outlier_example(full_rows, outliers or {})
+        rows = [project_row(row, cols) for row in full_rows]
+        return (rows, next_offset, total_rows, matched_rows), matches_outlier
 
 
 def structure_factor_data(
@@ -395,8 +400,30 @@ def structure_factor_data(
                 return _unavailable_curve(
                     study, "lab", "modes_csv_missing", "This lab bundle does not contain modes.csv."
                 )
-            res = _read_lab_modes_csv(directory, condition, seed, offset, limit, query)
-            return _curve_payload(study, offset, res, study_kind="lab", condition=condition, seed=seed)
+            study_json = _json(directory, "study.json", MAX_STUDY_JSON)
+            target_conds = (
+                [condition] if condition is not None else [c["condition_index"] for c in conditions]
+            )
+            outliers = extract_lab_example_outliers(study_json, target_conds)
+            has_any = any(v is not None for v in outliers.values())
+            outlier_meta: dict[str, Any] | None = (
+                outliers[condition]
+                if condition is not None
+                else ({str(k): v for k, v in outliers.items()} if has_any else None)
+            )
+            res, matches_outlier = _read_lab_modes_csv(
+                directory, condition, seed, offset, limit, query, outliers=outliers
+            )
+            return _curve_payload(
+                study,
+                offset,
+                res,
+                study_kind="lab",
+                condition=condition,
+                seed=seed,
+                example_outlier=outlier_meta,
+                matches_outlier_example=matches_outlier,
+            )
         if kind == "sweep":
             cond = _resolve_condition(meta, conditions, condition)
             return sweep_structure_factor(

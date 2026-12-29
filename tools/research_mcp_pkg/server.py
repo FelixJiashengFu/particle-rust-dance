@@ -44,7 +44,7 @@ def _register_discovery_tools(mcp: Any, root: int, read_only: Any) -> None:
         sort_by: str | None = None,
         sort_order: str = "asc",
     ) -> dict[str, object]:
-        """Return paginated condition parameters, rigor metadata, power diagnostics, and observable summaries with optional filters, sorting, and observable projection. Limit 1..50."""
+        """Return paginated condition parameters, rigor metadata, power diagnostics, lab example_outlier diagnostics, and observable summaries with optional filters, sorting, and observable projection. Limit 1..50."""
         return study_conditions_data(
             root,
             study,
@@ -158,7 +158,7 @@ def _register_curve_tools(mcp: Any, root: int, read_only: Any) -> None:
         stride: int = 1,
         columns: list[str] | None = None,
     ) -> dict[str, object]:
-        """Read S(k) for research or sweep bundles or modes.csv for lab bundles with optional wavevector/step windowing, striding, and column projection. Limit 1..50."""
+        """Read S(k) for research or sweep bundles or modes.csv with lab example_outlier diagnostics and outlier-match flags for lab bundles, with optional wavevector/step windowing, striding, and column projection. Limit 1..50."""
         return structure_factor_data(
             root,
             study,
@@ -178,7 +178,7 @@ def _register_curve_tools(mcp: Any, root: int, read_only: Any) -> None:
 def _register_summary_tools(mcp: Any, root: int, read_only: Any) -> None:
     @mcp.tool(annotations=read_only)
     def seed_summary(study: str, seed: int, condition: int | None = None) -> dict[str, object]:
-        """Read allowlisted provenance, summary stats, caveats, or lab equilibration for one seed."""
+        """Read allowlisted provenance, summary stats, caveats, or lab equilibration and example_outlier diagnostics (with is_example_seed) for one seed."""
         return seed_summary_data(root, study, seed, condition=condition)
 
     @mcp.tool(annotations=read_only)
