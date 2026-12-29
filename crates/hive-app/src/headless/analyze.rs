@@ -7,8 +7,8 @@ use crate::export_helpers::{
 use anyhow::Result;
 use hive_analytics::{
     compute_thermo, hydrate_trajectory, read_extended_xyz_window, AnalyticsExportConfig,
-    HydratedTrajectory, OrderCutoffCache, OrderHydrationPolicy, RunProvenance,
-    TrajectoryHydrationOptions, DEFAULT_MAX_HEAVY_PARTICLES,
+    HydratedTrajectory, MixingHydrationPolicy, OrderCutoffCache, OrderHydrationPolicy,
+    RunProvenance, TrajectoryHydrationOptions, DEFAULT_MAX_HEAVY_PARTICLES,
 };
 use hive_core::{ensure_valid_config, RuntimeOverrides, SimulationConfig};
 
@@ -89,7 +89,7 @@ pub(crate) fn hydrate_analysis_trajectory(args: &AnalyzeArgs) -> Result<Hydrated
             name: Some(fallback_name),
             config: loaded_cfg.as_ref().map(|c| &c.config),
             // Analyze exports mixing for the target frame only.
-            mixing_history_capacity: Some(0),
+            mixing_policy: MixingHydrationPolicy::Skip,
             order_policy,
             ..Default::default()
         },

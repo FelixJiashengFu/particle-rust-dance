@@ -1,6 +1,8 @@
 use super::*;
 use hive_core::{BoundaryMode, IntegratorMode};
 
+mod mixing;
+
 fn make_frame(
     step: u64,
     sim_time: f64,
@@ -22,7 +24,6 @@ fn make_frame(
         })
         .collect();
     let velocities = vec![[0.5 + 0.01 * step as f32, -0.3, 0.0]; n];
-
     let snapshot = ParticleSnapshot {
         positions,
         velocities,
@@ -42,7 +43,6 @@ fn make_frame(
         species_masses: vec![1.0; species.len()].into(),
         species_radii: vec![1.2; species.len()].into(),
     };
-
     let order = with_order.then(|| OrderMetrics {
         psi4_global: 0.3 + 0.001 * step as f32,
         psi6_global: 0.5 + 0.002 * step as f32,
@@ -50,7 +50,6 @@ fn make_frame(
         per_particle_psi6: vec![0.5; n],
         ..Default::default()
     });
-
     ExtendedXyzFrame {
         snapshot,
         order,
