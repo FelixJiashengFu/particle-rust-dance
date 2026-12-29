@@ -3,12 +3,9 @@
     "crates/hive-analytics/src/pipeline/heavy.rs": 1,
     "crates/hive-app/src/experiment/compare.rs": 1,
     "crates/hive-app/src/experiment/manifest.rs": 1,
-    "crates/hive-app/src/export_helpers.rs": 1,
     "crates/hive-app/src/lab/study.rs": 2
   },
-  "allow_clippy_too_many_lines": {
-    "crates/hive-app/src/studio/export_worker.rs": 1
-  },
+  "allow_clippy_too_many_lines": {},
   "inner_allow_clippy_too_many_lines": {
     "crates/hive-analytics/tests/analytics_tests/main.rs": 1,
     "crates/hive-analytics/tests/lab.rs": 1,
