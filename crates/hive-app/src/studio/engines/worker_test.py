@@ -25,11 +25,14 @@ def run(engine, data=REQUEST):
     reply = subprocess.run(
         [sys.executable, "-I", "-u", str(WORKER)],
         input="\n".join(lines) + "\n",
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
         timeout=35,
     )
+    if reply.returncode:
+        detail = (reply.stdout + reply.stderr).strip()
+        raise AssertionError(f"{engine} exited with {reply.returncode}. {detail[-1800:]}")
     rows = [json.loads(line) for line in reply.stdout.splitlines()]
     if not rows or "error" in rows[-1]:
         raise AssertionError(rows or reply.stderr)
@@ -37,6 +40,10 @@ def run(engine, data=REQUEST):
 
 
 class TestLocalEngines(unittest.TestCase):
+    def test_failure_names_the_provider_and_includes_the_worker_diagnostic(self):
+        with self.assertRaisesRegex(AssertionError, "missing-provider.*error"):
+            run("missing-provider")
+
     def test_real_force_and_full_step_velocity(self):
         for engine in ("openmm", "lammps"):
             with self.subTest(engine=engine):

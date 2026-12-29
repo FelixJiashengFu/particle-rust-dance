@@ -185,7 +185,18 @@ fn python_picker(
         }
     });
     if picker.python.is_none() {
-        ui.monospace("python -m pip install numpy openmm lammps");
+        let command = if cfg!(windows) {
+            "python -m pip install numpy openmm lammps"
+        } else {
+            "python -m pip install numpy openmm 'lammps[mpi]'"
+        };
+        ui.monospace(command);
+    }
+    if cfg!(windows) && (picker.python.is_none() || picker.target == Some(EngineChoice::Lammps)) {
+        ui.hyperlink_to(
+            "LAMMPS · Microsoft MPI (msmpisetup.exe)",
+            "https://www.microsoft.com/en-us/download/details.aspx?id=105289",
+        );
     }
 }
 

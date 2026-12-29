@@ -81,21 +81,55 @@ jobs:
       - name: Release build check
         run: cargo build --locked --release -p hive-app
 
+  optional-engines:
+    name: OpenMM and LAMMPS (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Set up Python for optional dynamics engines
-        if: runner.os == 'Windows'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      - name: Verify OpenMM and LAMMPS on a shared periodic trajectory
+      - name: Provide the Microsoft MPI runtime for the Windows LAMMPS wheel
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $dll = Join-Path $env:SystemRoot 'System32\msmpi.dll'
+          if (-not (Test-Path -LiteralPath $dll)) {
+            Write-Host "Installing missing Microsoft MPI runtime"
+            $installer = Join-Path $env:RUNNER_TEMP 'msmpisetup.exe'
+            # Microsoft.msmpi 10.1.12498.52 in microsoft/winget-pkgs.
+            Invoke-WebRequest -Uri 'https://download.microsoft.com/download/7/2/7/72731ebb-b63c-4170-ade7-836966263a8f/msmpisetup.exe' -OutFile $installer
+            $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+            if ($hash -ne '47443829114D8D8670F77AF98939FE876D33ECEB35D0CE4E0E85EFEEC4D87213') {
+              throw "Unexpected Microsoft MPI installer digest"
+            }
+            $setup = Start-Process -FilePath $installer -ArgumentList '-unattend' -WindowStyle Hidden -Wait -PassThru
+            if ($setup.ExitCode -notin @(0,3010)) { throw "Microsoft MPI setup failed with $($setup.ExitCode)" }
+          }
+          Get-Item -LiteralPath $dll | Select-Object FullName,VersionInfo
+
+      - name: Verify OpenMM and LAMMPS on a shared periodic trajectory
+        shell: bash
+        run: |
+          set -euo pipefail
           python -m pip install ".[engines]"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python crates/hive-app/src/studio/engines/worker_test.py
+
+      - name: Check the clean Windows setup and its isolated interpreter
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & .\.github\windows\Install-Engines.cmd --no-pause
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & .\.github\windows\.engine-env\Scripts\python.exe crates/hive-app/src/studio/engines/worker_test.py
 
   python-quality:
     name: Python quality (lint, types, unit tests)

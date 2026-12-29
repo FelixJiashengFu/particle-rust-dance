@@ -19,6 +19,8 @@
 
 ![工作室的引擎选择界面。Particle/Dance 位于第一项，下面列出三种 CPU 搜索方式及可选的 OpenMM 和 LAMMPS。](assets/engines-zh.png)
 
+**Windows 上的 LAMMPS**　[PyPI 预编译包](https://pypi.org/project/lammps/2025.7.22.4.0/)需要 [Microsoft MPI 运行库](https://www.microsoft.com/en-us/download/details.aspx?id=105289)中的 `msmpi.dll`。如果缺少运行库，请从微软下载并运行 `msmpisetup.exe`，然后重新执行可选安装脚本完成核验。此运行库由用户自行安装。OpenMM 和内置引擎可以独立使用。Linux 和 macOS 的对应预编译包使用 MPICH，可通过 `pip install "lammps[mpi]"` 一并安装。
+
 Windows 用户可先把 ZIP 完整解压到有写入权限的文件夹。`Studio-zh.cmd` 用中文打开原生引擎。`Try-Engines.cmd` 直接打开对比示例及引擎设置，仍从 Particle/Dance 开始。若本机安装了 64 位 Python 3.12，可自选运行 `Install-Engines.cmd`，从 PyPI 下载固定版本的 NumPy、OpenMM 和 LAMMPS 到程序旁的 `.engine-env`。两个启动脚本都会使用该环境，普通的 `particle-dance.exe` 也可通过「选择 Python」指向其中的 `Scripts\python.exe`。无需为内置引擎运行安装脚本。
 
 1. 在可信的本地 Python 环境中安装所需软件包。若已有对应环境，可直接进入下一步。[安装命令](#setup)
@@ -48,6 +50,8 @@ Switches retain particle identities, positions, full-step velocities, unwrapped 
 
 ## Setup
 
+The [LAMMPS Python wheel](https://pypi.org/project/lammps/2025.7.22.4.0/) on Windows needs [Microsoft MPI](https://www.microsoft.com/en-us/download/details.aspx?id=105289). Choose the runtime installer `msmpisetup.exe`. If Studio reports a missing runtime, install it and repeat the optional package check. The setup script leaves system-wide runtime installation to you. OpenMM and all built-in engines work independently of MPI. The Linux and macOS wheels use MPICH.
+
 On Windows, extract the entire ZIP to a writable folder. `Try-Engines.cmd` opens the comparison example and engine settings with Particle/Dance active. `Studio-zh.cmd` starts Studio in Chinese. The optional `Install-Engines.cmd` uses 64-bit Python 3.12 to download pinned NumPy, OpenMM and LAMMPS wheels into a dedicated `.engine-env` next to the executable. Both launchers recognize that environment. When starting `particle-dance.exe` directly, choose `.engine-env\Scripts\python.exe` in the engine settings.
 
 The four native engines need no Python packages. The optional engines use a local Python child process only after explicit selection. Install one or both providers with NumPy. LAMMPS needs the EXTRA-PAIR package.
@@ -63,7 +67,7 @@ $env:PARTICLE_DANCE_PYTHON = (Resolve-Path .\.engine-env\Scripts\python.exe).Pat
 ```sh
 # Linux / macOS
 python3 -m venv .engine-env
-.engine-env/bin/python -m pip install numpy openmm lammps
+.engine-env/bin/python -m pip install numpy openmm "lammps[mpi]"
 export PARTICLE_DANCE_PYTHON="$PWD/.engine-env/bin/python"
 ./particle-dance gui --config tools/examples/engine-switch.yml --engine openmm
 ```

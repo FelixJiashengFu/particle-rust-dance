@@ -25,7 +25,16 @@ if errorlevel 1 goto :failed
 if errorlevel 1 goto :failed
 "%PD_ENV%\Scripts\python.exe" -I -m pip install --only-binary=:all: numpy==2.5.5 openmm==8.6.1 lammps==2025.7.22.4.0
 if errorlevel 1 goto :failed
-"%PD_ENV%\Scripts\python.exe" -I -c "import openmm, numpy; from lammps import lammps; m=lammps(cmdargs=['-log','none','-screen','none']); print('OpenMM',openmm.__version__,'LAMMPS',m.version()); ok=m.has_style('pair','lj/smooth/linear'); m.close(); raise SystemExit(0 if ok else 1)"
+"%PD_ENV%\Scripts\python.exe" -I -c "import openmm, numpy; print('OpenMM',openmm.__version__)"
+if errorlevel 1 goto :failed
+if not exist "%SystemRoot%\System32\msmpi.dll" (
+    echo OpenMM is ready. LAMMPS also needs Microsoft MPI.
+    echo Download msmpisetup.exe from https://www.microsoft.com/en-us/download/details.aspx?id=105289
+    echo Run the Microsoft installer, then run this script again to verify LAMMPS.
+    if /i not "%~1"=="--no-pause" pause
+    exit /b 2
+)
+"%PD_ENV%\Scripts\python.exe" -I -c "from lammps import lammps; m=lammps(cmdargs=['-log','none','-screen','none']); print('LAMMPS',m.version()); ok=m.has_style('pair','lj/smooth/linear'); m.close(); raise SystemExit(0 if ok else 1)"
 if errorlevel 1 goto :failed
 echo Ready. Open Try-Engines.cmd to start on Particle/Dance and choose an engine.
 if /i not "%~1"=="--no-pause" pause

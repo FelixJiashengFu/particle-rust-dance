@@ -59,11 +59,23 @@ class OpenMM:
         }
 
 
-class Lammps:
-    def __init__(self, data):
+def open_lammps():
+    try:
         from lammps import lammps
 
-        self.sim = sim = lammps(cmdargs=["-screen", "none", "-log", "none", "-nocite"])
+        return lammps(cmdargs=["-screen", "none", "-log", "none", "-nocite"])
+    except (ImportError, OSError) as error:
+        dependency = (
+            "The Windows wheel needs the Microsoft MPI runtime (msmpisetup.exe)."
+            if sys.platform == "win32"
+            else "For the PyPI wheel install MPICH with pip install 'lammps[mpi]'."
+        )
+        raise RuntimeError(f"Could not load LAMMPS. {dependency} {error}") from error
+
+
+class Lammps:
+    def __init__(self, data):
+        self.sim = sim = open_lammps()
         if not sim.has_style("pair", "lj/smooth/linear"):
             raise RuntimeError("LAMMPS needs the EXTRA-PAIR package (lj/smooth/linear)")
         self.provider = f"LAMMPS {sim.version()} / lj/smooth/linear"
