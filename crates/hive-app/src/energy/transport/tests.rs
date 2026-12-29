@@ -115,3 +115,45 @@ fn detects_sensitivity_and_validates_unselected_rows() {
         assert!(analyze(&rows, &params).is_err());
     }
 }
+
+#[test]
+fn preview_reports_lag_span_and_valid_suggested_window() {
+    let rows: Vec<Row> = (1..=16)
+        .map(|i| {
+            let t = i as f64 * 0.05;
+            let c = 0.8 * t;
+            let s = 1.2 * t;
+            Row::from([
+                ("lag_frames".into(), i.to_string()),
+                ("lag_time".into(), format!("{t:.4}")),
+                ("origins".into(), (40 - i).to_string()),
+                ("dimensions".into(), "2".into()),
+                ("cell_measure".into(), "2".into()),
+                ("kbt".into(), "0.5".into()),
+                ("charged_particles".into(), "2".into()),
+                ("collective_msd".into(), format!("{c:.6}")),
+                ("self_msd".into(), format!("{s:.6}")),
+                ("distinct_msd".into(), format!("{:.6}", c - s)),
+                ("collective_over_self".into(), format!("{:.12}", c / s)),
+                (
+                    "sigma_collective_lag".into(),
+                    format!("{:.12}", c / (4. * t)),
+                ),
+                ("sigma_self_lag".into(), format!("{:.12}", s / (4. * t))),
+            ])
+        })
+        .collect();
+    assert!(analyze(&rows, &window(1.0, 4.0)).is_err());
+    let prev = preview(&rows, &window(1.0, 4.0), "short.csv", "sha", false).unwrap();
+    assert_eq!(prev.n_lags, 16);
+    assert!((prev.min_lag - 0.05).abs() < 1e-9);
+    assert!((prev.max_lag - 0.80).abs() < 1e-9);
+    let (s_start, s_stop) = prev.suggested_window.expect("suggested window");
+    assert!(s_start >= prev.min_lag && s_stop <= prev.max_lag && s_start < s_stop);
+    let fit = analyze(&rows, &window(s_start, s_stop)).unwrap();
+    assert!(fit["fits"][0]["n_lags"].as_u64().unwrap() >= 4);
+
+    let short = preview(&rows[..3], &window(1.0, 4.0), "tiny.csv", "sha", false).unwrap();
+    assert_eq!(short.n_lags, 3);
+    assert!(short.suggested_window.is_none());
+}

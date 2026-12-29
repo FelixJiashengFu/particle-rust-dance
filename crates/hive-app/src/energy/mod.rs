@@ -40,6 +40,15 @@ pub enum Mode {
 impl Mode {
     const ALL: [Self; 4] = [Self::Hydrogen, Self::Her, Self::Battery, Self::Transport];
 
+    const fn index(self) -> usize {
+        match self {
+            Self::Hydrogen => 0,
+            Self::Her => 1,
+            Self::Battery => 2,
+            Self::Transport => 3,
+        }
+    }
+
     fn id(self) -> &'static str {
         match self {
             Self::Hydrogen => "hydrogen",
@@ -171,7 +180,19 @@ fn file_bytes(path: &Path) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-fn analyze(mode: Mode, source: Option<&Path>, settings: Settings, lang: UiLang) -> Result<Value> {
+enum AnalysisOutcome {
+    Study(Value),
+    TransportPreview(transport::Preview),
+}
+
+struct LoadedInput {
+    name: String,
+    sha256: String,
+    rows: Vec<Row>,
+    synthetic: bool,
+}
+
+fn load_input(mode: Mode, source: Option<&Path>, settings: Settings) -> Result<LoadedInput> {
     let (name, bytes) = if let Some(path) = source {
         let name = path
             .file_name()
@@ -190,19 +211,71 @@ fn analyze(mode: Mode, source: Option<&Path>, settings: Settings, lang: UiLang) 
     ensure!(!text.contains('\0'), "NUL in CSV");
     let rows = read_csv(mode, text)?;
     let synthetic = settings.synthetic || text.trim().lines().eq(mode.example().trim().lines());
-    let mut data = match mode {
-        Mode::Hydrogen => hydrogen::analyze(&rows, &settings)?,
-        Mode::Battery => battery::analyze(&rows, &settings)?,
-        Mode::Her => her::analyze(&rows, &settings)?,
-        Mode::Transport => transport::analyze(&rows, &settings)?,
-    };
+    Ok(LoadedInput {
+        name,
+        sha256: sha256_hex(&bytes),
+        rows,
+        synthetic,
+    })
+}
+
+fn stamp_study(
+    mut data: Value,
+    mode: Mode,
+    input: &LoadedInput,
+    settings: Settings,
+    lang: UiLang,
+) -> Value {
     data["schema"] = json!("particle-energy/1");
-    data["source_name"] = json!(name);
-    data["source_sha256"] = json!(sha256_hex(&bytes));
+    data["source_name"] = json!(input.name);
+    data["source_sha256"] = json!(input.sha256);
     data["mode"] = json!(mode.id());
     data["lang"] = json!(if lang == UiLang::Zh { "zh" } else { "en" });
-    data["input_rows"] = json!(rows.len());
+    data["input_rows"] = json!(input.rows.len());
     data["options"] = settings.options(mode);
-    data["synthetic"] = json!(synthetic);
-    Ok(data)
+    data["synthetic"] = json!(input.synthetic);
+    data
+}
+
+fn analyze(mode: Mode, source: Option<&Path>, settings: Settings, lang: UiLang) -> Result<Value> {
+    let input = load_input(mode, source, settings)?;
+    let data = match mode {
+        Mode::Hydrogen => hydrogen::analyze(&input.rows, &settings)?,
+        Mode::Battery => battery::analyze(&input.rows, &settings)?,
+        Mode::Her => her::analyze(&input.rows, &settings)?,
+        Mode::Transport => transport::analyze(&input.rows, &settings)?,
+    };
+    Ok(stamp_study(data, mode, &input, settings, lang))
+}
+
+fn analyze_for_ui(
+    mode: Mode,
+    source: Option<&Path>,
+    settings: Settings,
+    lang: UiLang,
+) -> Result<AnalysisOutcome> {
+    let input = load_input(mode, source, settings)?;
+    let data = match mode {
+        Mode::Hydrogen => hydrogen::analyze(&input.rows, &settings)?,
+        Mode::Battery => battery::analyze(&input.rows, &settings)?,
+        Mode::Her => her::analyze(&input.rows, &settings)?,
+        Mode::Transport => match transport::analyze(&input.rows, &settings) {
+            Ok(data) => data,
+            Err(err) => {
+                if let Ok(preview) = transport::preview(
+                    &input.rows,
+                    &settings,
+                    &input.name,
+                    &input.sha256,
+                    input.synthetic,
+                ) {
+                    return Ok(AnalysisOutcome::TransportPreview(preview));
+                }
+                return Err(err);
+            }
+        },
+    };
+    Ok(AnalysisOutcome::Study(stamp_study(
+        data, mode, &input, settings, lang,
+    )))
 }
