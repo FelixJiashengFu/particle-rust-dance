@@ -273,6 +273,7 @@
   "energy_site": "Site actif",
   "energy_stack": "Cellules en série",
   "energy_time": "Temps (s)",
+  "energy_trace": "Courbe",
   "energy_transport": "Transport de charge",
   "enable_annealing_schedule": "Activer le programme de recuit",
   "enabled": "Activé",

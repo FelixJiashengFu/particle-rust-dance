@@ -273,6 +273,7 @@
   "energy_site": "Site",
   "energy_stack": "Series cells",
   "energy_time": "Time (s)",
+  "energy_trace": "Trace",
   "energy_transport": "Charge transport",
   "enable_annealing_schedule": "Enable annealing schedule",
   "enabled": "Enabled",

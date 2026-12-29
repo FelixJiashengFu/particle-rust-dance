@@ -142,3 +142,36 @@ pub(super) fn export_new(
     }
     anyhow::bail!("Please choose another folder")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::TEMPLATE;
+
+    #[test]
+    fn report_template_preserves_wcag_a11y_and_offline_contract() {
+        assert!(TEMPLATE.contains("default-src 'none'"));
+        assert!(TEMPLATE.contains("__ENERGY_DATA__"));
+        assert!(TEMPLATE.contains("border:1px solid #6a8289"));
+        assert!(TEMPLATE.contains("border-color:#7fa1ab"));
+        assert!(TEMPLATE.contains(":focus-visible"));
+        assert!(TEMPLATE.contains("#237ac4"));
+        assert!(TEMPLATE.contains("#ffd37d"));
+        let main_end = TEMPLATE.find("</main>").expect("</main> closing tag");
+        let footer_start = TEMPLATE
+            .find("<footer id=\"foot\">")
+            .expect("footer landmark");
+        assert!(
+            footer_start > main_end,
+            "<footer id=\"foot\"> must sit outside </main>"
+        );
+        assert!(TEMPLATE.contains("setAttribute(\"scope\",\"col\")"));
+        assert!(TEMPLATE.contains("setAttribute(\"aria-labelledby\",titleId)"));
+        assert!(TEMPLATE.contains("<label id=\"conditionLabel\" for=\"condition\">"));
+        assert!(TEMPLATE.contains("<label id=\"metricLabel\" for=\"metric\">"));
+        assert!(TEMPLATE.contains("setAttribute(\"role\",\"status\")"));
+        assert!(TEMPLATE.contains("setAttribute(\"aria-live\",\"polite\")"));
+        assert!(TEMPLATE.contains("tabindex:\"0\""));
+        assert!(TEMPLATE.contains("chart.onkeydown="));
+        assert!(TEMPLATE.contains("langBtn.lang=zh?\"en\":\"zh-CN\""));
+    }
+}

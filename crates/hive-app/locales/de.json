@@ -273,6 +273,7 @@
   "energy_site": "Platz",
   "energy_stack": "Zellen in Reihe",
   "energy_time": "Zeit (s)",
+  "energy_trace": "Kurve",
   "energy_transport": "Ladungstransport",
   "enable_annealing_schedule": "Temperaturprogramm aktivieren",
   "enabled": "Aktiviert",

@@ -1,6 +1,6 @@
 use super::super::{Mode, Msg, UiLang};
 use super::plot;
-use crate::ui::theme::*;
+use crate::ui::{glass, theme::*};
 use egui::{RichText, Ui};
 use serde_json::Value;
 
@@ -34,10 +34,9 @@ impl Display {
                 .trace
                 .map(|i| plot::series_label(&rows[i], l, i))
                 .unwrap_or_else(|| all.to_owned());
-            egui::ComboBox::from_id_salt("energy-trace")
-                .width(164.)
-                .selected_text(title)
-                .show_ui(ui, |ui| {
+            let trace_label = l.tr(Msg::EnergyTrace);
+            let inner =
+                labeled_combo_box(ui, trace_label, "energy-trace", title, Some(164.), |ui| {
                     ui.selectable_value(&mut self.trace, None, all);
                     egui::ScrollArea::vertical().max_height(225.).show_rows(
                         ui,
@@ -54,6 +53,7 @@ impl Display {
                         },
                     );
                 });
+            glass::a11y_name(&inner.response, trace_label);
         });
     }
 

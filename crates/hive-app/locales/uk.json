@@ -273,6 +273,7 @@
   "energy_site": "Позиція",
   "energy_stack": "Послідовні комірки",
   "energy_time": "Час (с)",
+  "energy_trace": "Крива",
   "energy_transport": "Перенесення заряду",
   "enable_annealing_schedule": "Увімкнути розклад відпалу",
   "enabled": "Увімкнено",

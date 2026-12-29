@@ -196,7 +196,9 @@ pub(super) fn show(
         }
     });
     if !available {
-        ui.weak(l.tr(Msg::EnergyEmpty));
+        let empty = l.tr(Msg::EnergyEmpty);
+        let resp = ui.weak(empty);
+        crate::ui::glass::a11y_live_region(&resp, false, empty);
     }
     if trace.is_none() && rows.len() > 12 {
         ui.weak(l.tr(Msg::EnergyCases));

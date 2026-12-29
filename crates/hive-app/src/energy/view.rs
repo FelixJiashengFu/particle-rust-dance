@@ -1,6 +1,7 @@
 use super::{analyze, export, Mode, Settings};
 use crate::ui::{
     file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
+    glass,
     i18n::{Msg, UiLang},
     palette::ModalFocusState,
     theme::*,
@@ -296,13 +297,16 @@ impl Panel {
             }
         });
         if let Some(path) = &self.saved {
-            ui.label(RichText::new(path.display().to_string()).color(emerald()));
+            let saved_text = path.display().to_string();
+            let resp = ui.label(RichText::new(&saved_text).color(emerald()));
+            glass::a11y_live_region(&resp, false, &saved_text);
             if ui.button(l.tr(Msg::EnergyCopypath)).clicked() {
-                ui.ctx().copy_text(path.display().to_string());
+                ui.ctx().copy_text(saved_text);
             }
         }
         if let Some(err) = &self.error {
-            ui.colored_label(rose(), err);
+            let resp = ui.colored_label(rose(), err);
+            glass::a11y_live_region(&resp, true, err);
         }
     }
 
@@ -322,11 +326,15 @@ impl Panel {
             ui.add_space(9.);
             ui.allocate_ui_with_layout(ui.available_size(), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(ui.available_width());
+                let busy_msg = if self.busy() { l.tr(Msg::Running) } else { "" };
+                glass::a11y_live_status(ui, ui.make_persistent_id("energy-busy-status"), busy_msg);
                 if self.busy() {
                     ui.spinner();
                 }
                 if self.applied != self.settings && self.result.is_some() {
-                    ui.colored_label(amber(), l.tr(Msg::EnergyPending));
+                    let pending = l.tr(Msg::EnergyPending);
+                    let resp = ui.colored_label(amber(), pending);
+                    glass::a11y_live_region(&resp, false, pending);
                 } else if let Some(result) = &self.result {
                     self.display.show(ui, l, self.mode, result);
                 } else if self.error.is_some() {
