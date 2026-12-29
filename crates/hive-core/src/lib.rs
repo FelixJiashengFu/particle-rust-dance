@@ -27,7 +27,7 @@ pub use config::{
     SpeciesSpec, ThermostatMode, ThreeBodyForceRule, MAX_GRID_CELLS, MAX_PARTICLE_COUNT,
     MAX_PASSES_PER_FRAME, MAX_SPECIES_COUNT,
 };
-pub use cpu_sim::{CpuSimulation, StatsSample};
+pub use cpu_sim::{BrushMode, BrushState, CpuEngine, CpuSimulation, StatsSample};
 pub use dynamics::{DynamicsState, EnergyExchange};
 pub use fire::{FireState, Minimization};
 pub use gpu_types::{

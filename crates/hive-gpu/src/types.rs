@@ -156,34 +156,7 @@ impl Colormap {
     }
 }
 
-/// Interactive mouse brush mode applied during physics steps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[repr(u32)]
-pub enum BrushMode {
-    #[default]
-    Off = 0,
-    Attract = 1,
-    Repel = 2,
-    Vortex = 3,
-    Heat = 4,
-    Freeze = 5,
-}
-
-impl BrushMode {
-    pub fn as_u32(self) -> u32 {
-        self as u32
-    }
-}
-
-/// Active interactive mouse brush state uploaded to GPU uniforms.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct BrushState {
-    pub mode: BrushMode,
-    pub position: [f32; 3],
-    pub direction: [f32; 3],
-    pub radius: f32,
-    pub strength: f32,
-}
+pub use hive_core::{BrushMode, BrushState};
 
 /// Visual preview ring for the interactive brush in the 3D/2D viewport.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

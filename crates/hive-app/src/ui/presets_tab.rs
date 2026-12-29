@@ -230,7 +230,7 @@ pub fn show_presets_tab(
         ),
     );
     ui.label(
-        RichText::new(lang.tr(Msg::ClickAnyPresetCardToInitializeTheGpu))
+        RichText::new(lang.tr(Msg::StartPresetAndResetCamera))
             .size(11.5)
             .color(text_secondary()),
     );

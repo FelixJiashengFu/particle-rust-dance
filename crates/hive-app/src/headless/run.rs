@@ -9,7 +9,7 @@ use hive_core::{ensure_valid_config, ParticleSnapshot, SimulationConfig};
 
 use crate::app_state::VisualSettingsState;
 use crate::choices::BackdropChoice;
-use crate::cli::{BackendChoice, RunArgs};
+use crate::cli::RunArgs;
 use crate::config_io::{config_warnings, parse_and_validate_set_overrides, print_warnings};
 use crate::export_helpers::{resolve_analytics_params, resolve_materials_options};
 use crate::process_lock::ProcessLock;
@@ -196,10 +196,7 @@ pub fn cmd_run(args: RunArgs) -> Result<()> {
     print_warnings(plan.memory_warning(cfg.species_count(), &options));
     let start_frame = start.as_ref().map(|start| &start.provenance);
     let identity = RunIdentity {
-        backend: match args.backend {
-            BackendChoice::Gpu => "gpu",
-            BackendChoice::Cpu => "cpu",
-        },
+        backend: args.backend.label(),
         seed: args.seed,
         start_frame: start_frame.map(|start| (start.sha256.as_str(), start.frame, start.step)),
         overrides: &overrides,

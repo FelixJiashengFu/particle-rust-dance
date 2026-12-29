@@ -1,0 +1,92 @@
+# 切换模拟引擎 / Switching dynamics engines
+
+[English](#english) · [中文指南](USER-GUIDE.zh-CN.md) · [示例 YAML](../tools/examples/engine-switch.yml)
+
+## 中文
+
+正常打开工作室时，**Particle/Dance · GPU 永远是第一个选项，也是默认引擎**。选择只对本次会话生效。工作台标签栏下方有「引擎」菜单，旁边的「…」打开详细设置。可以先按空格暂停，切换后按 `.` 检查单步结果，再按空格继续。回放时请先回到实时模式。
+
+| 选项 | 适用场景 | 工作室启动参数 |
+| --- | --- | --- |
+| Particle/Dance · GPU | 原生 wgpu 计算，默认选择 | `--engine native` |
+| CPU · 常规网格 | Rayon 并行计算，用相邻网格寻找粒子对 | `--engine cpu` |
+| CPU · 稀疏网格 | 只索引有粒子的网格，适合稀疏体系 | `--engine cpu-sparse` |
+| CPU · 逐对计算 | 小体系核对，工作室最多 4,096 个粒子 | `--engine cpu-direct` |
+| OpenMM | 用 Reference 平台与自定义速度 Verlet 积分器推进 | `--engine openmm` |
+| LAMMPS | 用 `fix nve` 与 `lj/smooth/linear` 推进 | `--engine lammps` |
+
+**第一次尝试外部引擎**
+
+![工作室的引擎选择界面。Particle/Dance 位于第一项，下面列出三种 CPU 搜索方式及可选的 OpenMM 和 LAMMPS。](assets/engines-zh.png)
+
+**Windows 上的 LAMMPS**　[PyPI 预编译包](https://pypi.org/project/lammps/2025.7.22.4.0/)需要 [Microsoft MPI 运行库](https://www.microsoft.com/en-us/download/details.aspx?id=105289)中的 `msmpi.dll`。如果缺少运行库，请从微软下载并运行 `msmpisetup.exe`，然后重新执行可选安装脚本完成核验。此运行库由用户自行安装。OpenMM 和内置引擎可以独立使用。Linux 和 macOS 的对应预编译包使用 MPICH，可通过 `pip install "lammps[mpi]"` 一并安装。
+
+Windows 用户可先把 ZIP 完整解压到有写入权限的文件夹。`Studio-zh.cmd` 用中文打开原生引擎。`Try-Engines.cmd` 直接打开对比示例及引擎设置，仍从 Particle/Dance 开始。若本机安装了 64 位 Python 3.12，可自选运行 `Install-Engines.cmd`，从 PyPI 下载固定版本的 NumPy、OpenMM 和 LAMMPS 到程序旁的 `.engine-env`。两个启动脚本都会使用该环境，普通的 `particle-dance.exe` 也可通过「选择 Python」指向其中的 `Scripts\python.exe`。无需为内置引擎运行安装脚本。
+
+1. 在可信的本地 Python 环境中安装所需软件包。若已有对应环境，可直接进入下一步。[安装命令](#setup)
+2. 点击「引擎」旁的「…」，选取该环境中的 Python 解释器。也可在启动前把环境变量 `PARTICLE_DANCE_PYTHON` 设为解释器的绝对路径。常规启动不会导入外部引擎。
+3. 若当前模型不兼容，可点击「载入 LJ 示例 · 216 个粒子」。**载入示例会替换当前模拟和历史记录。** 如需保留数据，请先导出。尚有 YAML 修改或正在录制时，载入按钮会禁用。
+4. 选择 OpenMM 或 LAMMPS。核对第一帧期间可以取消。切换成功后菜单显示实际引擎，详细设置中可看到提供程序与版本。之后可直接从菜单换回 Particle/Dance。
+
+**兼容范围与实验记录**
+
+- 工作室始终需要支持 wgpu 的图形设备。CPU 和外部引擎会根据上一批耗时调低每帧步数上限，以便响应操作。积分步长 `dT` 保持不变。
+- 内置引擎共用力场和积分器。普通网格和稀疏网格访问相同的邻近单元。逐对搜索会检查远处粒子，未明确截断的势可能改变受力和能量。启用 `neighborSkin` 时，搜索方法用来构建可复用的邻居表。
+- 两个外部引擎支持 1 至 8,192 个粒子、二维或三维周期性定容 NVE、速度 Verlet 和多物种。每对物种需给出带 `shiftedForceCutoff` 的 Lennard-Jones 势或 WCA 势。截断半径须不大于 `minGridSize` 且小于最短有效盒边的一半。二维帧应在 z = 0 平面。导入帧的粒子 ID 必须唯一，质量必须与物种一致。
+- 外部引擎不接收其他势、外场、反应、退火、静电、控温控压、去漂移、补偿漂移或磁场旋转。编辑物理模型、重置、替换帧、生成粒子或使用施力工具会让外部计算返回原生引擎并提示。
+- 成功切换会保留粒子身份、位置、速度、未折回位移、步数、时间和时间线。目标引擎拒绝交接时，原模拟不变。外部运行中断时会暂停在最后一个已确认帧，可用原生引擎继续。浮点求和、作用范围和限幅策略可能不同。记录切换步数与引擎版本，定量比较时建议从同一个初始帧分别运行。
+
+## English
+
+**Particle/Dance · GPU is first in the list and starts every normal Studio session.** Find **Engine** below the Workbench tabs. Click **…** for details. To compare engines pause with Space, switch, step with `.`, then press Space to continue. Leave replay before switching. Studio always uses wgpu to draw the scene.
+
+The four built-in engines are GPU (`native`), the parallel CPU cell grid (`cpu`), an occupied-cell index (`cpu-sparse`) and a quadratic reference search (`cpu-direct`, up to 4,096 particles in Studio). The two grid searches share a stencil. The all-pairs search also includes distant interactions when no cutoff was defined, so forces and energy can change. With a positive `neighborSkin`, the chosen search builds the reusable list. CPU and external runs adapt their batch sizes to keep the interface responsive without changing the integration time step.
+
+**OpenMM and LAMMPS.** Choose the Python interpreter in **…** or set `PARTICLE_DANCE_PYTHON` to its absolute path before launch. Open the compatible 216-particle example if needed. **Loading the example replaces the simulation and timeline.** Export valuable data first. Studio blocks this action during recording or with unapplied YAML edits. Select the engine. You can cancel while Studio checks the first frame. Go back to **Particle/Dance · GPU** from the same menu at any time.
+
+Both adapters accept 1–8,192 particles in periodic 2D or 3D NVE dynamics with fixed volume and velocity Verlet. Every species pair needs a force-shifted LJ interaction (`shiftedForceCutoff`) or WCA. Each cutoff must fit `minGridSize` and be less than half the shortest active box edge. Imported positions must be in the box, IDs unique and masses consistent with species. Use z = 0 for a plane. External runs exclude other potentials, fields, reactions, annealing, electrostatics, thermostats, barostats, drift removal, compensated drift and magnetic rotation. Changing the physical model, resetting, replacing a frame, spawning or actuating a brush returns external runs to Particle/Dance with a notice.
+
+Switches retain particle identities, positions, full-step velocities, unwrapped displacement, step, time and timeline. An unsuccessful switch keeps the current solver. A worker failure pauses at the last accepted frame, ready to resume on the native engine. Rounding, force limits and interaction ranges can differ. Record the switch step and versions, and use separate runs from one initial frame for quantitative comparisons.
+
+## Setup
+
+The [LAMMPS Python wheel](https://pypi.org/project/lammps/2025.7.22.4.0/) on Windows needs [Microsoft MPI](https://www.microsoft.com/en-us/download/details.aspx?id=105289). Choose the runtime installer `msmpisetup.exe`. If Studio reports a missing runtime, install it and repeat the optional package check. The setup script leaves system-wide runtime installation to you. OpenMM and all built-in engines work independently of MPI. The Linux and macOS wheels use MPICH.
+
+On Windows, extract the entire ZIP to a writable folder. `Try-Engines.cmd` opens the comparison example and engine settings with Particle/Dance active. `Studio-zh.cmd` starts Studio in Chinese. The optional `Install-Engines.cmd` uses 64-bit Python 3.12 to download pinned NumPy, OpenMM and LAMMPS wheels into a dedicated `.engine-env` next to the executable. Both launchers recognize that environment. When starting `particle-dance.exe` directly, choose `.engine-env\Scripts\python.exe` in the engine settings.
+
+The four native engines need no Python packages. The optional engines use a local Python child process only after explicit selection. Install one or both providers with NumPy. LAMMPS needs the EXTRA-PAIR package.
+
+```powershell
+# Windows, PowerShell
+python -m venv .engine-env
+.\.engine-env\Scripts\python.exe -m pip install numpy openmm lammps
+$env:PARTICLE_DANCE_PYTHON = (Resolve-Path .\.engine-env\Scripts\python.exe).Path
+.\particle-dance.exe gui --lang zh --config tools/examples/engine-switch.yml
+```
+
+```sh
+# Linux / macOS
+python3 -m venv .engine-env
+.engine-env/bin/python -m pip install numpy openmm "lammps[mpi]"
+export PARTICLE_DANCE_PYTHON="$PWD/.engine-env/bin/python"
+./particle-dance gui --config tools/examples/engine-switch.yml --engine openmm
+```
+
+For a source checkout the binary is `target/release/particle-hive-rs` (add `.exe` on Windows). The optional Python extra is `.[engines]`. The local interpreter runs in isolated mode, so use an environment with packages installed in its own site-packages.
+
+**Batch runs.** Use `--backend gpu`, `cpu`, `cpu-sparse` or `cpu-direct` for `run`, `bench`, `sweep`, `fluid` and `check-forces`. OpenMM and LAMMPS are Studio options. Checkpoints and sweep resumes require the original backend. Keep all-pairs benchmark counts small.
+
+```sh
+./particle-dance run tools/examples/engine-switch.yml --backend cpu-sparse --steps 40 --seed 42
+./particle-dance check-forces tools/examples/engine-switch.yml --backend cpu-direct --steps 12 --strict
+./particle-dance bench --backend cpu-direct --counts 64,216,512 --steps 10
+```
+
+**Numerical conventions.** OpenMM uses a [custom pair energy](https://docs.openmm.org/latest/api-python/generated/openmm.openmm.CustomNonbondedForce.html) and [full-step velocity Verlet](https://docs.openmm.org/latest/api-python/generated/openmm.openmm.CustomIntegrator.html) on the Reference platform. LAMMPS uses [force-shifted LJ](https://docs.lammps.org/pair_lj_smooth_linear.html) and gathers records [in atom ID order](https://docs.lammps.org/Python_scatter.html). WCA uses the potential minimum as the cutoff. Reduced values map numerically to nm, ps, dalton and kJ/mol in OpenMM and LJ units in LAMMPS. This mapping does not establish physical units for the original model. The selected worker takes the integration steps. At returned frames Particle/Dance recomputes per-particle energy and virial for display and checks forces and potential energy before accepting the frame. Force and speed limits are checked at those frames and are not enforced on intermediate external steps.
+
+**Testing.** From a source checkout run the following with the optional packages available. The Rust integration test requires a wgpu device and `HIVE_ENGINE_TEST_PYTHON` set to the absolute interpreter path.
+
+```sh
+"$PARTICLE_DANCE_PYTHON" crates/hive-app/src/studio/engines/worker_test.py
+HIVE_ENGINE_TEST_PYTHON="$PARTICLE_DANCE_PYTHON" cargo test --locked -p hive-app --bin particle-hive-rs studio::engines:: -- --test-threads=1
+```

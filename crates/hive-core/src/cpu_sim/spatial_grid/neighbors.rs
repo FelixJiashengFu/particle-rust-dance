@@ -37,6 +37,15 @@ fn axis_neighbor_cells(coord: i32, nc: i32, stride: usize, is_pbc: bool) -> ([us
 }
 
 impl SpatialGrid {
+    #[inline]
+    fn cell_slot(&self, cell: usize) -> Option<usize> {
+        if self.engine == crate::CpuEngine::Sparse {
+            self.sparse.get(&cell).copied()
+        } else {
+            Some(cell)
+        }
+    }
+
     /// Visits every particle index `j` in the requested neighborhood of sorted
     /// particle `particle_idx`, stopping early if `visit` returns `ControlFlow::Break(())`.
     #[inline]
@@ -68,6 +77,16 @@ impl SpatialGrid {
         order: VisitOrder,
         mut visit: impl FnMut(std::ops::Range<usize>) -> ControlFlow<()>,
     ) {
+        if self.engine == crate::CpuEngine::Direct {
+            let start = match order {
+                VisitOrder::Half(i) => i + 1,
+                _ => 0,
+            };
+            if start < self.direct_count {
+                let _ = visit(start..self.direct_count);
+            }
+            return;
+        }
         let c = self.sorted_cell_coords[particle_idx];
         if let VisitOrder::Reactions(cutoff) = order {
             self.reaction_ranges(c, cutoff, is_pbc, visit);
@@ -93,12 +112,15 @@ impl SpatialGrid {
                 let ab = a + cy;
                 for &b in inner {
                     let nc = ab + b;
+                    let Some(slot) = self.cell_slot(nc) else {
+                        continue;
+                    };
                     let start = match order {
                         VisitOrder::Half(_) if nc < center => continue,
                         VisitOrder::Half(i) if nc == center => i + 1,
-                        _ => self.cell_starts[nc] as usize,
+                        _ => self.cell_starts[slot] as usize,
                     };
-                    let end = self.cell_ends[nc] as usize;
+                    let end = self.cell_ends[slot] as usize;
                     if start < end && visit(start..end).is_break() {
                         return;
                     }
@@ -144,7 +166,9 @@ impl SpatialGrid {
             for y in ys.clone() {
                 let base = (z * self.cells[1] as usize + y) * self.cells[0] as usize;
                 for x in xs.clone() {
-                    let cell = base + x;
+                    let Some(cell) = self.cell_slot(base + x) else {
+                        continue;
+                    };
                     let start = self.cell_starts[cell] as usize;
                     let end = self.cell_ends[cell] as usize;
                     if start < end && visit(start..end).is_break() {

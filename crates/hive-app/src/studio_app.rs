@@ -38,6 +38,7 @@ use crate::ui::{
     themes::Palette,
 };
 
+mod engines;
 mod workspaces;
 
 static APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
@@ -57,6 +58,7 @@ fn load_app_icon() -> Result<egui::IconData> {
 /// Interactive `eframe` + `wgpu` Liquid Glass Studio application shell.
 pub struct StudioApp {
     session: StudioSession<GpuSimHandle>,
+    engines: engines::Controls,
     laboratory: Option<crate::lab::view::Laboratory>,
     pending_lab_bundle: Option<PathBuf>,
     lab_focus: ModalFocusState,
@@ -180,11 +182,8 @@ impl StudioApp {
         );
 
         let (gpu_sim, snap) = startup::init_startup_gpu(&rs, &state, prepared.as_ref())?;
-        gpu_sim.watch_device();
-        let stats = gpu_sim
-            .readback_stats()
-            .context("initial GPU stats readback failed")?;
-        let initial_epoch = gpu_sim.sim_epoch();
+        let (sim, snap, stats) = engines::startup(&mut state, gpu_sim, snap, gui_args.engine)?;
+        let initial_epoch = sim.sim_epoch()?;
         if gui_args.ui_demo == Some(UiDemo::Inspect) && !snap.is_empty() {
             state.tool.selected_orig_id = Some(snap.orig_ids[snap.len() / 2]);
         }
@@ -197,7 +196,6 @@ impl StudioApp {
 
         let is_3d = state.sim.effective_config().simulation.three_dimensions;
         let box_arr = state.sim.effective_config().simulation.size.as_array(is_3d);
-        let sim = GpuSimHandle::new(gpu_sim);
         let mut camera = CameraController::new(box_arr, is_3d);
         let mut analytics = AnalyticsController::new(&state, snap, stats);
         analytics.attach_epoch(initial_epoch);
@@ -221,6 +219,7 @@ impl StudioApp {
         let mut io = IoWorker::new();
         io.attach_render_state(rs.clone());
         Ok(Self {
+            engines: Default::default(),
             session: StudioSession {
                 sim,
                 state,
@@ -318,56 +317,6 @@ impl StudioApp {
             self.session.state.timing.reset_frame_timer();
             self.lab_focus.on_close(&ctx);
             ctx.request_repaint();
-        }
-    }
-
-    fn step_simulation(&mut self, ctx: &egui::Context) -> (u64, f64, usize) {
-        let mut passes_executed = 0u32;
-        if !self.session.state.sim.paused && !self.session.state.runtime.has_gpu_fault() {
-            match self.session.state.sim.playback_mode() {
-                PlaybackMode::Live => {
-                    if self.session.state.sim.annealing_enabled
-                        && self.session.state.sim.annealing_stages_dirty
-                    {
-                        sync_overrides_to_gpu(&mut self.session.state, &self.session.sim);
-                    }
-                    let passes = self
-                        .session
-                        .state
-                        .sim
-                        .effective_config()
-                        .simulation
-                        .passes_per_frame
-                        .clamp(1, MAX_PASSES_PER_FRAME);
-                    match self.session.sim.step(passes) {
-                        Ok(()) => passes_executed = passes,
-                        Err(err) => self
-                            .session
-                            .sim
-                            .report_lock_error(&mut self.session.state, &err),
-                    }
-                }
-                // Replay walks the buffered frames; the GPU run is not advanced.
-                PlaybackMode::Replay => replay::tick_replay(
-                    &mut self.session.state,
-                    &self.session.sim,
-                    &mut self.session.analytics,
-                ),
-            }
-            ctx.request_repaint();
-        }
-        if self.session.state.record_frame_timing(passes_executed) {
-            sync_overrides_to_gpu(&mut self.session.state, &self.session.sim);
-        }
-        self.session.sim.report_gpu_fault(&mut self.session.state);
-        match self.session.sim.telemetry_counters() {
-            Ok(counters) => counters,
-            Err(err) => {
-                self.session
-                    .sim
-                    .report_lock_error(&mut self.session.state, &err);
-                (0, 0.0, 0)
-            }
         }
     }
 
@@ -528,7 +477,12 @@ impl eframe::App for StudioApp {
         self.lab_was_open = false;
 
         self.poll_background_io(&ctx);
-        let action = process_global_inputs(&ctx, &mut self.session);
+        let engine_open = self.session.state.chrome.engine.open;
+        let action = if engine_open {
+            crate::actions::StudioAction::None
+        } else {
+            process_global_inputs(&ctx, &mut self.session)
+        };
         let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.1);
         // Poll non-blocking GPU staging rings and background analytics worker results.
         self.session
@@ -557,8 +511,12 @@ impl eframe::App for StudioApp {
         // click should not pass through to a particle or to the active brush.
         let modal_was_open = self.session.palette.open || self.session.state.runtime.help_open;
         self.render_panels_and_dock(&ctx, &layout, counters, action, dt);
-        let modal_owns_input =
-            modal_was_open || self.session.palette.open || self.session.state.runtime.help_open;
+        self.engines.handle(&ctx, &mut self.session);
+        let modal_owns_input = modal_was_open
+            || self.session.palette.open
+            || self.session.state.runtime.help_open
+            || engine_open
+            || self.session.state.chrome.engine.open;
 
         let capture = next_capture_request(
             &ctx,

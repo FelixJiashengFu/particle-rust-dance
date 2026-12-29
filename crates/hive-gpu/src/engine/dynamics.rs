@@ -79,7 +79,7 @@ impl GpuSimulation {
         let s = &config.simulation;
         let d = if s.three_dimensions { 3.0 } else { 2.0 };
         let draw = RescaleDraw::new(
-            self.rng_seed,
+            self.rng_seed(),
             step,
             degrees_of_freedom(config, self.particle_count as usize),
             f64::from((target_v2 / d).max(0.0)),

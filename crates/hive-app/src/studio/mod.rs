@@ -4,6 +4,7 @@ pub mod automation;
 pub mod bundle;
 pub mod camera_controller;
 pub(crate) mod device;
+pub(crate) mod engines;
 pub mod export_worker;
 pub mod input;
 pub mod io_worker;

@@ -19,6 +19,7 @@ mod orchestration;
 mod paired_sweep;
 mod png_worker;
 mod process_lock;
+mod python;
 mod report;
 mod studio;
 mod studio_app;

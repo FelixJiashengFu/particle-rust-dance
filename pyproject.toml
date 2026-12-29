@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "particle-hive-tools"
-version = "0.21.0"
+version = "0.22.0"
 description = "Python analysis, quantum chemistry, and reproducible research tools for Particle/Dance"
 readme = "README.md"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -29,6 +29,11 @@ particle-umbrella-benchmark = "umbrella_benchmark:main"
 particle-fluid-benchmark = "fluid_benchmark:main"
 
 [project.optional-dependencies]
+engines = [
+    "openmm==8.6.1",
+    'lammps==2025.7.22.4.0 ; sys_platform == "win32"',
+    'lammps[mpi]==2025.7.22.4.0 ; sys_platform != "win32"',
+]
 umbrella = [
     "openmm==8.6.1",
     "pymbar==4.0.3",

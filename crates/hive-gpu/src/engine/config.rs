@@ -286,7 +286,7 @@ impl GpuSimulation {
             .any(|p| p.def.convert_to.is_some());
         self.step_count = 0;
         self.sim_time = 0.0;
-        self.rng_seed = hive_core::potentials::derive_rng_seed(seed);
+        self.seed = seed;
         self.grid_dirty = true;
         self.forces_dirty = true;
         self.local_count_fresh = false;
@@ -314,7 +314,7 @@ impl GpuSimulation {
         seed: u64,
     ) -> anyhow::Result<()> {
         self.reload_config_with_snapshot(config, &RuntimeOverrides::default(), snapshot)?;
-        self.rng_seed = hive_core::potentials::derive_rng_seed(seed);
+        self.seed = seed;
         self.initialize_forces();
         Ok(())
     }
@@ -373,7 +373,7 @@ impl GpuSimulation {
             .any(|p| p.def.convert_to.is_some());
         self.step_count = snapshot.step;
         self.sim_time = snapshot.sim_time;
-        self.rng_seed = hive_core::potentials::derive_rng_seed(snapshot.step);
+        self.seed = snapshot.step;
         self.grid_dirty = true;
         self.forces_dirty = true;
         self.local_count_fresh = false;

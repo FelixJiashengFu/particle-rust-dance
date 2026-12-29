@@ -91,6 +91,7 @@ pub enum RightTab {
 #[derive(Debug, Clone)]
 pub struct UiChromeState {
     pub lang: UiLang,
+    pub engine: crate::ui::engine_picker::EnginePanel,
     /// Where the two panels and the tool rail are, and whether they are open.
     pub panels: PanelPrefs,
     pub left_tab: LeftTab,
@@ -111,6 +112,7 @@ impl UiChromeState {
     pub fn new(lang: UiLang) -> Self {
         Self {
             lang,
+            engine: Default::default(),
             panels: PanelPrefs::default(),
             left_tab: LeftTab::Presets,
             right_tab: RightTab::Visuals,

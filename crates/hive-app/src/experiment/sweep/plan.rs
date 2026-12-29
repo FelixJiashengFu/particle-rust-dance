@@ -178,8 +178,5 @@ fn settings(recipe: &Map<String, Value>) -> BTreeMap<String, &Value> {
 }
 
 pub(super) fn backend_name(backend: BackendChoice) -> &'static str {
-    match backend {
-        BackendChoice::Cpu => "cpu",
-        BackendChoice::Gpu => "gpu",
-    }
+    backend.label()
 }

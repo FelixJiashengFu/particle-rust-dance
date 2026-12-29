@@ -5,6 +5,10 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Default, Args)]
 pub struct GuiArgs {
+    /// Dynamics engine for this session. The viewport always uses wgpu.
+    #[arg(long, value_enum, default_value_t)]
+    pub engine: crate::studio::engines::EngineChoice,
+
     /// Open Free Energy directly on the two-coordinate landscape
     #[arg(long, conflicts_with_all = [
         "umbrella", "deepmd", "energy", "energy_csv", "lab", "zao", "zao_bundle", "zao_smiles",

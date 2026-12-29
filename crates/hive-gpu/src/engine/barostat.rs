@@ -123,7 +123,7 @@ impl GpuSimulation {
             .effective_config
             .resolve_thermostat_targets(self.step_count, &self.overrides);
         let kt = f64::from(target_v2) / barostat.dimensions;
-        let (normal, uniform) = volume_move_draws(self.rng_seed, self.step_count);
+        let (normal, uniform) = volume_move_draws(self.rng_seed(), self.step_count);
         let Some(proposal) = barostat.propose(self.box_state(&before), kt, normal) else {
             return;
         };

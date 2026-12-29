@@ -7,6 +7,30 @@ use super::spatial_grid::storage_key;
 use super::CpuSimulation;
 
 impl CpuSimulation {
+    /// Transfer an in-progress run, including thermostat, minimizer and drift residuals.
+    /// Re-evaluate forces with the destination search before its first half-kick.
+    pub fn from_live_state(
+        base: &crate::SimulationConfig,
+        live: &crate::SimulationConfig,
+        overrides: &crate::RuntimeOverrides,
+        seed: u64,
+        engine: super::CpuEngine,
+        state: EngineState,
+    ) -> anyhow::Result<Self> {
+        state.ensure_layout(state.particles.len(), live.simulation.compensated_drift)?;
+        let mut config = live.clone();
+        config.simulation.size = state.box_size;
+        let mut sim = Self::try_from_particles(&config, state.particles, state.aux, seed, engine)?;
+        sim.base_config = base.clone();
+        sim.overrides = overrides.clone();
+        sim.step = state.step;
+        sim.sim_time = state.sim_time;
+        sim.nose_hoover_xi = state.nose_hoover_xi;
+        sim.volume_moves.counts = state.volume_moves;
+        sim.dynamics = state.dynamics;
+        Ok(sim)
+    }
+
     /// The state between two steps, with all its bits.
     ///
     /// With a neighbor list the particles come in the order of their persistent numbers, because

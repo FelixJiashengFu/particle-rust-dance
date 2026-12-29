@@ -8,6 +8,7 @@ use hive_core::{
 use hive_gpu::{BrushState, GpuSimulation, GpuStatsOut, InspectedParticle, RawSnapshotReadback};
 
 use crate::app_state::StudioState;
+use crate::studio::engines::{EngineChoice, Live};
 use crate::ui::i18n::Msg;
 
 /// Error returned when acquiring the simulation mutex fails due to poisoning.
@@ -105,8 +106,58 @@ impl<T> SimMutex<T> {
     }
 }
 
-/// Shared lock-safe handle to the live [`GpuSimulation`].
-pub type GpuSimHandle = SimMutex<GpuSimulation>;
+/// The display and the active dynamics solver share one lock, so a renderer never
+/// observes a partially transferred state.
+#[derive(Clone)]
+pub struct GpuSimHandle(SimMutex<Live>);
+
+impl GpuSimHandle {
+    pub fn new(gpu: GpuSimulation) -> Self {
+        Self(SimMutex::new(Live::new(gpu)))
+    }
+
+    /// Rendering and readback always use the committed display buffers.
+    pub fn with_sim<R>(
+        &self,
+        context: &'static str,
+        f: impl FnOnce(&mut GpuSimulation) -> R,
+    ) -> Result<R, SimLockError> {
+        self.0.with_sim(context, |live| f(&mut live.gpu))
+    }
+
+    pub fn select_engine(
+        &self,
+        choice: EngineChoice,
+        python: Option<&std::path::Path>,
+    ) -> anyhow::Result<()> {
+        self.0
+            .with_sim("switch engine", |live| live.select(choice, python))?
+    }
+
+    pub fn select_interactive(
+        &self,
+        choice: EngineChoice,
+        python: Option<&std::path::Path>,
+    ) -> anyhow::Result<bool> {
+        self.0.with_sim("prepare engine", |live| {
+            live.select_interactive(choice, python)
+        })?
+    }
+
+    pub fn cancel_connection(&self) -> Result<(), SimLockError> {
+        self.0.with_sim("cancel engine", Live::cancel_connection)
+    }
+
+    pub fn engine_status(&self) -> Result<(EngineChoice, String, Option<String>), SimLockError> {
+        self.0.with_sim("active engine", |live| {
+            (
+                live.current(),
+                live.provider().to_owned(),
+                live.failure.take(),
+            )
+        })
+    }
+}
 
 /// A reload either yields the fresh snapshot and stats, or the reason the new config was
 /// rejected (allocation or limit guard); the previous simulation is then left running.
@@ -254,15 +305,19 @@ impl SimulationBackend for GpuSimHandle {
     }
 
     fn step(&self, passes: u32) -> Result<(), SimLockError> {
-        self.with_sim("step", |sim| sim.step(passes))
+        self.0.with_sim("step", |live| {
+            // A failed batch keeps the last frame. Studio consumes the error and pauses.
+            let _ = live.step_or_pause(passes);
+        })
     }
 
     fn step_once_with_snapshot(
         &self,
         with_local_count: bool,
     ) -> Result<GpuReadback<(GpuStatsOut, ParticleSnapshot)>, SimLockError> {
-        self.with_sim("step_once", |sim| {
-            sim.step(1);
+        self.0.with_sim("step_once", |live| {
+            live.step_or_pause(1)?;
+            let sim = &mut live.gpu;
             if with_local_count {
                 sim.ensure_local_count();
             }
@@ -279,11 +334,12 @@ impl SimulationBackend for GpuSimHandle {
         &self,
         overrides: &RuntimeOverrides,
     ) -> Result<Result<(), OverrideUpdateError>, SimLockError> {
-        self.with_sim("update_overrides", |sim| sim.update_overrides(overrides))
+        self.0
+            .with_sim("update_overrides", |live| live.update_overrides(overrides))
     }
 
     fn set_brush(&self, brush: BrushState) -> Result<(), SimLockError> {
-        self.with_sim("set_brush", |sim| sim.set_brush(brush))
+        self.0.with_sim("set_brush", |live| live.set_brush(brush))
     }
 
     fn reload_config(
@@ -292,9 +348,11 @@ impl SimulationBackend for GpuSimHandle {
         overrides: &RuntimeOverrides,
         seed: u64,
     ) -> Result<ReloadResult, SimLockError> {
-        self.with_sim("reload_config", |sim| {
-            sim.reload_config_with_overrides(config, overrides, seed)?;
-            sim.readback_snapshot_with_stats()
+        self.0.with_sim("reload_config", |live| {
+            live.gpu
+                .reload_config_with_overrides(config, overrides, seed)?;
+            live.frame_replaced();
+            live.gpu.readback_snapshot_with_stats()
         })
     }
 
@@ -304,9 +362,11 @@ impl SimulationBackend for GpuSimHandle {
         overrides: &RuntimeOverrides,
         snapshot: &ParticleSnapshot,
     ) -> Result<anyhow::Result<GpuStatsOut>, SimLockError> {
-        self.with_sim("reload_config_with_snapshot", |sim| {
-            sim.reload_config_with_snapshot(config, overrides, snapshot)?;
-            sim.readback_stats()
+        self.0.with_sim("reload_config_with_snapshot", |live| {
+            live.gpu
+                .reload_config_with_snapshot(config, overrides, snapshot)?;
+            live.frame_replaced();
+            live.gpu.readback_stats()
         })
     }
 
@@ -316,8 +376,13 @@ impl SimulationBackend for GpuSimHandle {
         pos: [f32; 3],
         vel: [f32; 3],
     ) -> Result<u32, SimLockError> {
-        self.with_sim("spawn_particle", |sim| {
-            sim.spawn_particle(species_idx, pos, vel)
+        self.0.with_sim("spawn_particle", |live| {
+            let count = live.gpu.particle_count();
+            let id = live.gpu.spawn_particle(species_idx, pos, vel);
+            if live.gpu.particle_count() != count {
+                live.frame_replaced();
+            }
+            id
         })
     }
 
@@ -325,7 +390,11 @@ impl SimulationBackend for GpuSimHandle {
         &self,
         snapshot: &ParticleSnapshot,
     ) -> Result<anyhow::Result<()>, SimLockError> {
-        self.with_sim("upload_snapshot", |sim| sim.upload_snapshot(snapshot))
+        self.0.with_sim("upload_snapshot", |live| {
+            live.gpu.upload_snapshot(snapshot)?;
+            live.frame_replaced();
+            Ok(())
+        })
     }
 
     fn upload_clusters(&self, cluster_by_orig_id: &[i32]) -> Result<(), SimLockError> {
@@ -391,11 +460,11 @@ impl SimulationBackend for GpuSimHandle {
     }
 
     fn report_lock_error(&self, state: &mut StudioState, err: &SimLockError) {
-        SimMutex::report_lock_error(self, state, err);
+        self.0.report_lock_error(state, err);
     }
 
     fn recover_from_poison(&self) -> bool {
-        SimMutex::recover_from_poison(self)
+        self.0.recover_from_poison()
     }
 }
 

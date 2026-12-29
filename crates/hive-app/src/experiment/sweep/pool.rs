@@ -11,8 +11,8 @@ use super::*;
 /// Number of runs at a time if the user does not say.
 pub(super) fn default_workers(backend: BackendChoice) -> usize {
     match backend {
-        BackendChoice::Cpu => std::thread::available_parallelism().map_or(1, usize::from),
         BackendChoice::Gpu => 1,
+        _ => std::thread::available_parallelism().map_or(1, usize::from),
     }
 }
 
@@ -29,8 +29,8 @@ pub(super) fn run_jobs(
     finished: impl Fn(&SweepJob, Outcome) -> Result<()> + Sync,
 ) -> Result<()> {
     match ctx.backend {
-        BackendChoice::Cpu => run_on_cpu(ctx, jobs, workers, finished),
         BackendChoice::Gpu => run_on_gpu(ctx, jobs, max_particles, finished),
+        _ => run_on_cpu(ctx, jobs, workers, finished),
     }
 }
 

@@ -46,17 +46,42 @@ impl GpuSimulation {
 
     /// Continues from a state of a simulation with the same configuration, overrides and seed.
     pub fn restore_engine_state(&mut self, state: &EngineState) -> anyhow::Result<()> {
+        self.write_engine_state(state, true)
+    }
+
+    /// Present the next frame of the *same* run from another solver. Keep readbacks,
+    /// history, analysis jobs, selection and particle IDs alive across frame boundaries.
+    pub fn present_engine_state(&mut self, state: &EngineState) -> anyhow::Result<()> {
+        self.health.ensure_sound()?;
+        self.write_engine_state(state, false)
+    }
+
+    /// A direct pair search can have different tails than the GPU's cell stencil.
+    /// Rebuild the GPU forces before using them for a half-kick.
+    pub fn resume_gpu(&mut self) {
+        self.pacer.restart();
+        self.initialize_forces();
+        self.invalidate_visual_cache(false);
+    }
+
+    fn write_engine_state(&mut self, state: &EngineState, restart: bool) -> anyhow::Result<()> {
         state.ensure_layout(
             self.particle_count as usize,
             self.effective_config.simulation.compensated_drift,
         )?;
-        self.set_live_box(state.box_size)
-            .context("the saved box does not fit this GPU")?;
-        self.forget_previous_run();
-        // Checkpoints made from imported frames can have sparse IDs.
-        self.next_orig_id = state.particles.iter().fold(self.particle_count, |next, p| {
-            next.max(p.orig_id().saturating_add(1))
-        });
+        if restart || self.effective_config.simulation.size != state.box_size {
+            self.set_live_box(state.box_size)
+                .context("the saved box does not fit this GPU")?;
+        }
+        if restart {
+            self.forget_previous_run();
+            // Checkpoints made from imported frames can have sparse IDs.
+            self.next_orig_id = state.particles.iter().fold(self.particle_count, |next, p| {
+                next.max(p.orig_id().saturating_add(1))
+            });
+            self.invalidate_readback_rings();
+            self.sim_epoch = self.sim_epoch.wrapping_add(1);
+        }
         self.step_count = state.step;
         self.sim_time = state.sim_time;
         self.volume_moves.counts = state.volume_moves;
@@ -83,15 +108,13 @@ impl GpuSimulation {
         }
         self.write_uniforms(&self.build_step_uniforms(self.step_count));
 
-        self.invalidate_readback_rings();
-        self.sim_epoch = self.sim_epoch.wrapping_add(1);
         // The saved forces and neighbor counts belong to the saved positions. The cell grid is
         // built anew in every step, and by the passes that need it between two steps.
         self.grid_dirty = true;
         self.mark_list_stale();
         self.forces_dirty = false;
         self.local_count_fresh = self.effective_config.requires_local_count();
-        self.invalidate_visual_cache(true);
+        self.invalidate_visual_cache(restart);
         Ok(())
     }
 }

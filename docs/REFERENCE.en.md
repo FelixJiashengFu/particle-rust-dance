@@ -153,7 +153,7 @@ In a paired CPU run at seed 42, the mean ETL minus HTL position along y after 2,
 | --- | --- |
 | Force field | Radial interactions, including both simplified Tersoff modes, plus angular Stillinger–Weber and five external fields. The theory section specifies derivatives, cutoffs and clamping. |
 | Integration | Velocity Verlet, Langevin BAOAB and energy minimization. Boundary choices are periodic, reflecting or soft wall. The model supports annealing, mass-dependent reaction barriers and species conversion. |
-| Backends | The Studio advances on a compute-capable GPU. Headless runs and sweeps offer a Rayon CPU reference. Benchmarks report the selected backend and particle count. |
+| Backends | Studio defaults to Particle/Dance GPU dynamics and also offers three CPU searches, OpenMM and LAMMPS. All use the wgpu viewport. Batch runs and benchmarks support the four built-in backends. [Engine limits](ENGINE-SWITCHING.md#english) |
 | Rendering | Analytic sphere impostors, dynamic bond cylinders, three bond styles, seven color modes, six colormaps, clipping and species visibility. Rendered bonds follow the YAML distance rules. |
 | Measurement | Energy, temperature, virial pressure, speed distributions, RDF, MSD, bond-orientational order, DBSCAN, structure factors and density profiles. |
 | Experiment records | Seeded runs, parameter sweeps, ensemble comparisons, Extended XYZ trajectories, curve CSVs, summary JSON, offscreen PNGs and Studio frame sequences. |

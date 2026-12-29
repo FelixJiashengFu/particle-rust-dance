@@ -2,6 +2,12 @@ use super::*;
 use crate::init::init_particles;
 use crate::yaml_compat::parse_yaml_config;
 
+impl SpatialGrid {
+    pub(super) fn new() -> Self {
+        Self::for_engine(crate::CpuEngine::Grid)
+    }
+}
+
 fn assert_parallel_matches_serial(
     particles: &[ParticleGpu],
     aux: &[AuxParticleGpu],
