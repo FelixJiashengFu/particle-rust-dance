@@ -44,7 +44,7 @@ def _register_discovery_tools(mcp: Any, root: int, read_only: Any) -> None:
         sort_by: str | None = None,
         sort_order: str = "asc",
     ) -> dict[str, object]:
-        """Return paginated condition parameters, rigor metadata, power diagnostics, and observable summaries with optional filters, sorting, and observable projection. Limit 1..50."""
+        """Return paginated condition parameters, rigor metadata, power diagnostics, and observable summaries with optional filters, sorting, and observable projection. Rigor filters by study_kind: lab supports equilibration_status and caveat_filter['any_drift_significant'] (when equilibration drift data is present); sweep supports caveat_filter ('any_drift_significant', 'canonical_fluctuations'); research and zao support neither rigor filter. Limit 1..50."""
         return study_conditions_data(
             root,
             study,

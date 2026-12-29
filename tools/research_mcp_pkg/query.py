@@ -2,13 +2,30 @@
 
 from __future__ import annotations
 
-import math
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from research_mcp_lab import LAB_EQUILIBRATION_STATUSES
-from research_mcp_pkg.io import LAB_MODES, METRIC_RE, QueryValidationError, _numeric, _require
+from research_mcp_pkg.io import METRIC_RE, QueryValidationError, _numeric
+from research_mcp_pkg.query_streams import (
+    lab_modes_stream as lab_modes_stream,
+)
+from research_mcp_pkg.query_streams import (
+    parse_lab_key_int as parse_lab_key_int,
+)
+from research_mcp_pkg.query_streams import (
+    parse_required_float as parse_required_float,
+)
+from research_mcp_pkg.query_streams import (
+    parse_required_int as parse_required_int,
+)
+from research_mcp_pkg.query_streams import (
+    sk_stream as sk_stream,
+)
+from research_mcp_pkg.query_streams import (
+    step_time_stream as step_time_stream,
+)
 
 MAX_PARAM_FILTERS = 32
 MAX_OBSERVABLES = 64
@@ -17,6 +34,20 @@ MAX_STRIDE = 1_000_000
 VALID_CAVEAT_FLAGS = frozenset({"canonical_fluctuations", "any_drift_significant"})
 VALID_SORT_ORDERS = frozenset({"asc", "desc"})
 _RANGE_KEYS = frozenset({"min", "max"})
+_RIGOR_FILTERS_BY_KIND: dict[str, tuple[bool, frozenset[str], str]] = {
+    "lab": (
+        True,
+        frozenset({"any_drift_significant"}),
+        "equilibration_status, caveat_filter['any_drift_significant']",
+    ),
+    "sweep": (
+        False,
+        VALID_CAVEAT_FLAGS,
+        "caveat_filter ('any_drift_significant', 'canonical_fluctuations')",
+    ),
+    "research": (False, frozenset(), "none"),
+    "zao": (False, frozenset(), "none"),
+}
 
 
 @dataclass(frozen=True)
@@ -139,6 +170,46 @@ def validate_condition_query(
         sort_by=sort_by,
         sort_order=sort_order,
     )
+
+
+def _lab_missing_drift_caveats(all_conds: Sequence[dict[str, Any]]) -> bool:
+    if not all_conds:
+        return True
+    for cond in all_conds:
+        cav = cond.get("caveats")
+        if not isinstance(cav, dict) or type(cav.get("any_drift_significant")) is not bool:
+            return True
+    return False
+
+
+def validate_condition_query_for_kind(
+    query: ConditionQuery,
+    kind: str,
+    all_conds: Sequence[dict[str, Any]],
+) -> None:
+    allow_eq, allowed_caveats, supported = _RIGOR_FILTERS_BY_KIND.get(kind, (False, frozenset(), "none"))
+    if query.equilibration_statuses is not None and not allow_eq:
+        raise QueryValidationError(
+            f"equilibration_status is not supported for study_kind={kind!r}; "
+            f"supported rigor filters: {supported}"
+        )
+    if query.caveat_filter is None:
+        return
+    if not allowed_caveats:
+        raise QueryValidationError(
+            f"caveat_filter is not supported for study_kind={kind!r}; supported rigor filters: {supported}"
+        )
+    unsupported = sorted(k for k in query.caveat_filter if k not in allowed_caveats)
+    if unsupported:
+        raise QueryValidationError(
+            f"caveat_filter {unsupported!r} is not supported for study_kind={kind!r}; "
+            f"supported rigor filters: {supported}"
+        )
+    if kind == "lab" and _lab_missing_drift_caveats(all_conds):
+        raise QueryValidationError(
+            "caveat_filter is not supported for study_kind='lab' bundles lacking equilibration drift data; "
+            f"supported rigor filters: {supported}"
+        )
 
 
 def _validate_int_range(min_val: Any, max_val: Any, label: str) -> tuple[int | None, int | None]:
@@ -419,72 +490,3 @@ def paginate_curve_items(
         range_matches += 1
     next_offset = offset + limit if offset + limit < matched_rows else None
     return page_items, total_rows, matched_rows, next_offset
-
-
-def parse_lab_key_int(raw: str) -> int:
-    _require(len(raw) <= 32 and raw.isascii() and raw.isdigit())
-    return int(raw)
-
-
-def parse_required_int(raw: str) -> int:
-    _require(len(raw) <= 64 and raw.isascii() and raw.isdigit())
-    return int(raw)
-
-
-def parse_required_float(raw: str) -> float:
-    _require(len(raw) <= 64)
-    val = float(raw)
-    _require(_numeric(val))
-    return val
-
-
-def step_time_stream(
-    records: Iterator[list[str]],
-    width: int,
-    step_idx: int,
-    time_idx: int,
-    need_step: bool,
-    need_time: bool,
-) -> Iterator[tuple[list[str], int | None, float | None, float | None]]:
-    for rec in records:
-        _require(len(rec) == width)
-        step = parse_required_int(rec[step_idx]) if need_step else None
-        time = parse_required_float(rec[time_idx]) if need_time else None
-        yield rec, step, time, None
-
-
-def sk_stream(
-    records: Iterator[list[str]], width: int, k_idx: int, need_k: bool
-) -> Iterator[tuple[list[str], int | None, float | None, float | None]]:
-    for rec in records:
-        _require(len(rec) == width)
-        k_val = parse_required_float(rec[k_idx]) if need_k else None
-        yield rec, None, None, k_val
-
-
-def lab_modes_stream(
-    records: Iterator[list[str]],
-    condition: int | None,
-    seed: int | None,
-    need_step: bool,
-    need_k: bool,
-) -> Iterator[tuple[list[str], int | None, float | None, float | None]]:
-    for rec in records:
-        _require(len(rec) == len(LAB_MODES))
-        row_cond = parse_lab_key_int(rec[0])
-        row_seed = parse_lab_key_int(rec[1])
-        if condition is not None and row_cond != condition:
-            continue
-        if seed is not None and row_seed != seed:
-            continue
-        step = parse_required_int(rec[2]) if need_step else None
-        k_val = (
-            math.hypot(
-                parse_required_float(rec[6]),
-                parse_required_float(rec[7]),
-                parse_required_float(rec[8]),
-            )
-            if need_k
-            else None
-        )
-        yield rec, step, None, k_val
