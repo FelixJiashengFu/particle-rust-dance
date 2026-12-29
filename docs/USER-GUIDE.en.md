@@ -1,4 +1,4 @@
-# Particle/Dance v0.21.0 user guide
+# Particle/Dance v0.22.0 user guide
 
 [Research workflows, cross-checks and agent tools](RESEARCH.md)
 
@@ -73,6 +73,8 @@ Check that `results/smoke/summary.json` and `results/smoke.xyz` exist. The traje
 The scene fills the window. The workbench contains Presets, Live Parameters, Annealing and YAML tabs. The inspector contains Visuals, Analytics and Appearance. The command palette (`Ctrl/⌘ K`) exposes actions that may be hidden by the current panel arrangement. `F1` opens the current shortcut sheet.
 
 ### Switch simulation engines
+
+In the Windows ZIP, `Try-Engines.cmd` opens the comparison example on the native engine. `Studio-zh.cmd` opens Studio in Chinese. The optional `Install-Engines.cmd` uses 64-bit Python 3.12 to create a local environment and download the external engines.
 
 On a normal launch **Engine** under the Workbench tabs starts on Particle/Dance · GPU. Switch during a live run or while paused. The new engine continues from the current particles, velocities, step and time, keeping the timeline. The selection applies to this session only. Return from replay to live mode before switching.
 

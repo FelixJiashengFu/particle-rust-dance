@@ -17,6 +17,10 @@
 
 **第一次尝试外部引擎**
 
+![工作室的引擎选择界面。Particle/Dance 位于第一项，下面列出三种 CPU 搜索方式及可选的 OpenMM 和 LAMMPS。](assets/engines-zh.png)
+
+Windows 用户可先把 ZIP 完整解压到有写入权限的文件夹。`Studio-zh.cmd` 用中文打开原生引擎。`Try-Engines.cmd` 直接打开对比示例及引擎设置，仍从 Particle/Dance 开始。若本机安装了 64 位 Python 3.12，可自选运行 `Install-Engines.cmd`，从 PyPI 下载固定版本的 NumPy、OpenMM 和 LAMMPS 到程序旁的 `.engine-env`。两个启动脚本都会使用该环境，普通的 `particle-dance.exe` 也可通过「选择 Python」指向其中的 `Scripts\python.exe`。无需为内置引擎运行安装脚本。
+
 1. 在可信的本地 Python 环境中安装所需软件包。若已有对应环境，可直接进入下一步。[安装命令](#setup)
 2. 点击「引擎」旁的「…」，选取该环境中的 Python 解释器。也可在启动前把环境变量 `PARTICLE_DANCE_PYTHON` 设为解释器的绝对路径。常规启动不会导入外部引擎。
 3. 若当前模型不兼容，可点击「载入 LJ 示例 · 216 个粒子」。**载入示例会替换当前模拟和历史记录。** 如需保留数据，请先导出。尚有 YAML 修改或正在录制时，载入按钮会禁用。
@@ -43,6 +47,8 @@ Both adapters accept 1–8,192 particles in periodic 2D or 3D NVE dynamics with 
 Switches retain particle identities, positions, full-step velocities, unwrapped displacement, step, time and timeline. An unsuccessful switch keeps the current solver. A worker failure pauses at the last accepted frame, ready to resume on the native engine. Rounding, force limits and interaction ranges can differ. Record the switch step and versions, and use separate runs from one initial frame for quantitative comparisons.
 
 ## Setup
+
+On Windows, extract the entire ZIP to a writable folder. `Try-Engines.cmd` opens the comparison example and engine settings with Particle/Dance active. `Studio-zh.cmd` starts Studio in Chinese. The optional `Install-Engines.cmd` uses 64-bit Python 3.12 to download pinned NumPy, OpenMM and LAMMPS wheels into a dedicated `.engine-env` next to the executable. Both launchers recognize that environment. When starting `particle-dance.exe` directly, choose `.engine-env\Scripts\python.exe` in the engine settings.
 
 The four native engines need no Python packages. The optional engines use a local Python child process only after explicit selection. Install one or both providers with NumPy. LAMMPS needs the EXTRA-PAIR package.
 
