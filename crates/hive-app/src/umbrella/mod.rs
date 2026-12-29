@@ -10,7 +10,6 @@ mod tests;
 
 use std::{io::Read, path::PathBuf};
 
-use crate::ui::i18n::UiLang;
 use anyhow::{ensure, Context, Result};
 #[cfg(test)]
 use hive_analytics::umbrella::solve;
@@ -23,23 +22,6 @@ pub const SHORTCUT: &str = if cfg!(target_os = "macos") {
 } else {
     "Ctrl+Shift+U"
 };
-
-pub(crate) fn tr(
-    l: UiLang,
-    en: &'static str,
-    zh: &'static str,
-    fr: &'static str,
-    de: &'static str,
-    uk: &'static str,
-) -> &'static str {
-    match l {
-        UiLang::En => en,
-        UiLang::Zh => zh,
-        UiLang::Fr => fr,
-        UiLang::De => de,
-        UiLang::Uk => uk,
-    }
-}
 
 #[derive(Debug, clap::Args)]
 pub struct Args {

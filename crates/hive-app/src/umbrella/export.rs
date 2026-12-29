@@ -186,10 +186,9 @@ pub(super) fn write(
     fs::create_dir(&stage)?;
     write_tables(&stage, profile, bootstrap)?;
     let payload = serde_json::to_string(&report)?;
-    fs::write(
-        stage.join("index.html"),
-        HTML.replace("__WHAM_DATA__", &payload.replace('<', "\\u003c")),
-    )?;
+    let html =
+        crate::report::render_html(HTML, &report, crate::report::UMBRELLA_TRANSLATIONS_JSON)?;
+    fs::write(stage.join("index.html"), html)?;
     fs::write(stage.join("profile.json"), payload)?;
     let mut hashes = String::new();
     for name in ["profile.json", "index.html", "profile.csv", "overlap.csv"] {

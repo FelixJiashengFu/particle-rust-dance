@@ -1,18 +1,12 @@
-use super::{display, num, rows, theme, tr, Bin, Results, Ui, UiLang, Value};
+use super::{display, num, rows, theme, Bin, Results, Ui, UiLang, Value};
+use crate::ui::i18n::Msg;
 
 pub(super) fn show(ui: &mut Ui, l: UiLang, profile: &Value, bins: &[Bin], results: &mut Results) {
     let windows = rows(&profile["windows"]);
     let occupied = bins.iter().filter(|b| b.count > 0).count();
     let total = bins.iter().map(|b| b.count).sum::<u64>();
-    let coverage = tr(
-        l,
-        "Occupied bins",
-        "已采样分箱",
-        "Classes occupées",
-        "Belegte Intervalle",
-        "Заповнені інтервали",
-    );
-    let residual = tr(l, "Residual", "残差", "Résidu", "Residuum", "Залишок");
+    let coverage = l.tr(Msg::UmbrellaOccupiedBins);
+    let residual = l.tr(Msg::UmbrellaResidual);
     ui.add_space(6.);
     ui.horizontal_wrapped(|ui| {
         ui.weak(format!(
@@ -25,14 +19,7 @@ pub(super) fn show(ui: &mut Ui, l: UiLang, profile: &Value, bins: &[Bin], result
             display(num(&profile["residual"]))
         ));
     });
-    let nearby = tr(
-        l,
-        "Bins near selection",
-        "所选位置附近的分箱",
-        "Classes proches",
-        "Benachbarte Intervalle",
-        "Сусідні інтервали",
-    );
+    let nearby = l.tr(Msg::UmbrellaBinsNearSelection);
     ui.collapsing(nearby, |ui| {
         egui::ScrollArea::horizontal()
             .id_salt("wham-bins")
@@ -80,30 +67,16 @@ pub(super) fn show(ui: &mut Ui, l: UiLang, profile: &Value, bins: &[Bin], result
                     });
             });
     });
-    let title = tr(
-        l,
-        "Window overlap",
-        "窗口重叠度",
-        "Recouvrement",
-        "Fensterüberlappung",
-        "Перекриття вікон",
-    );
+    let title = l.tr(Msg::UmbrellaWindowOverlap);
     egui::CollapsingHeader::new(format!("{title}   ·   {}", windows.len()))
         .default_open(true)
         .show(ui, |ui| window_table(ui, l, profile, windows));
 }
 
 fn window_table(ui: &mut Ui, l: UiLang, profile: &Value, windows: &[Value]) {
-    let next = tr(
-        l,
-        "Overlap with next",
-        "与下一窗口的重叠度",
-        "Avec la suivante",
-        "Mit nächstem Fenster",
-        "З наступним вікном",
-    );
-    let center = tr(l, "Center", "中心", "Centre", "Zentrum", "Центр");
-    let stride = tr(l, "Stride", "步幅", "Pas", "Schrittweite", "Крок");
+    let next = l.tr(Msg::UmbrellaOverlapWithNext);
+    let center = l.tr(Msg::UmbrellaCenter);
+    let stride = l.tr(Msg::UmbrellaStride);
     egui::ScrollArea::horizontal()
         .id_salt("wham-windows")
         .show(ui, |ui| {

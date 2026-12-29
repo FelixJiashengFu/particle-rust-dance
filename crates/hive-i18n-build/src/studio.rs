@@ -55,6 +55,7 @@ pub fn shared_terms(locale_const: &str) -> &'static [&'static str] {
             "lab_conditions",
             "lab_coord",
             "lab_map",
+            "landscape_rotors",
             "langevin",
             "langevin_baoab",
             "local",

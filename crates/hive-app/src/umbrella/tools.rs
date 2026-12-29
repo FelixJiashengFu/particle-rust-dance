@@ -4,10 +4,9 @@ mod landscape;
 mod results;
 mod runner;
 
-use super::tr;
 use crate::ui::{
     file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
-    i18n::UiLang,
+    i18n::{Msg, UiLang},
     theme::{accent_dim, card_frame},
 };
 use egui::{Button, RichText, Ui};
@@ -65,78 +64,15 @@ impl Task {
             Self::External | Self::Rotors | Self::SurfaceCheck | Self::Frames | Self::Coverage => {
                 self.surface_title(l)
             }
-            Self::Check => tr(
-                l,
-                "Environment",
-                "运行环境",
-                "Environnement",
-                "Umgebung",
-                "Середовище",
-            ),
-            Self::Well => tr(
-                l,
-                "OpenMM · Double well",
-                "OpenMM · 双势阱",
-                "OpenMM · Double puits",
-                "OpenMM · Doppelmulde",
-                "OpenMM · Подвійна яма",
-            ),
-            Self::Pair => tr(
-                l,
-                "OpenMM · Confined LJ pair",
-                "OpenMM · 受限 LJ 二聚体",
-                "OpenMM · Paire LJ confinée",
-                "OpenMM · LJ-Paar mit Wand",
-                "OpenMM · Обмежена пара LJ",
-            ),
-            Self::Plumed => tr(
-                l,
-                "PLUMED · Import COLVAR",
-                "PLUMED · 导入 COLVAR",
-                "PLUMED · Importer COLVAR",
-                "PLUMED · COLVAR importieren",
-                "PLUMED · Імпорт COLVAR",
-            ),
-            Self::Distance => tr(
-                l,
-                "MDAnalysis · Pair distance",
-                "MDAnalysis · 粒子间距离",
-                "MDAnalysis · Distance de paire",
-                "MDAnalysis · Paarabstand",
-                "MDAnalysis · Відстань пари",
-            ),
-            Self::Mbar => tr(
-                l,
-                "PyMBAR · Reweight",
-                "PyMBAR · 重加权",
-                "PyMBAR · Repondérer",
-                "PyMBAR · Neu gewichten",
-                "PyMBAR · Перезважити",
-            ),
-            Self::Thin => tr(
-                l,
-                "PyMBAR · Thin windows",
-                "PyMBAR · 窗口抽稀",
-                "PyMBAR · Sous-échantillonner",
-                "PyMBAR · Ausdünnen",
-                "PyMBAR · Прорідити",
-            ),
-            Self::Benchmark => tr(
-                l,
-                "Analytic comparison",
-                "解析基准比较",
-                "Comparaison analytique",
-                "Analytischer Vergleich",
-                "Аналітичне порівняння",
-            ),
-            Self::Study => tr(
-                l,
-                "Validation study · Four runs",
-                "验证研究 · 四组实验",
-                "Validation · Quatre calculs",
-                "Validierung · Vier Läufe",
-                "Перевірка · Чотири запуски",
-            ),
+            Self::Check => l.tr(Msg::UmbrellaEnvironment),
+            Self::Well => l.tr(Msg::UmbrellaOpenmmDoubleWell),
+            Self::Pair => l.tr(Msg::UmbrellaOpenmmConfinedLjPair),
+            Self::Plumed => l.tr(Msg::UmbrellaPlumedImportColvar),
+            Self::Distance => l.tr(Msg::UmbrellaMdanalysisPairDistance),
+            Self::Mbar => l.tr(Msg::UmbrellaPymbarReweight),
+            Self::Thin => l.tr(Msg::UmbrellaPymbarThinWindows),
+            Self::Benchmark => l.tr(Msg::UmbrellaAnalyticComparison),
+            Self::Study => l.tr(Msg::UmbrellaValidationStudyFourRuns),
         }
     }
 }
@@ -334,17 +270,7 @@ impl Tools {
             let width = (ui.available_width() - 118.0).max(88.);
             ui.add(egui::TextEdit::singleline(self.options.field(key)).desired_width(width))
                 .labelled_by(label);
-            if ui
-                .button(tr(
-                    l,
-                    "Browse…",
-                    "浏览…",
-                    "Parcourir…",
-                    "Auswählen…",
-                    "Огляд…",
-                ))
-                .clicked()
-            {
+            if ui.button(l.tr(Msg::UmbrellaBrowse)).clicked() {
                 let spec = match key {
                     Picker::Saved | Picker::Folder => FileDialogSpec::pick_folder(),
                     Picker::Python => FileDialogSpec::pick_file(),
@@ -367,22 +293,41 @@ impl Tools {
         let mut check = false;
         card_frame(false).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            self.browse(ui, l, Picker::Python, tr(l, "Trusted Python 3.12+ executable", "可信的 Python 3.12+ 解释器", "Exécutable Python 3.12+ de confiance", "Vertrauenswürdiges Python 3.12+", "Довірений Python 3.12+"));
+            self.browse(
+                ui,
+                l,
+                Picker::Python,
+                l.tr(Msg::UmbrellaTrustedPython312Executable),
+            );
             ui.horizontal_wrapped(|ui| {
-                check = ui.add_enabled(!self.options.python.is_empty(),Button::new(tr(l,"Check environment","检查环境","Vérifier l’environnement","Umgebung prüfen","Перевірити середовище"))).clicked();
-                ui.weak(tr(l, "Installed modules only", "仅运行已安装模块", "Modules installés uniquement", "Nur installierte Module", "Лише встановлені модулі"));
+                check = ui
+                    .add_enabled(
+                        !self.options.python.is_empty(),
+                        Button::new(l.tr(Msg::UmbrellaCheckEnvironment)),
+                    )
+                    .clicked();
+                ui.weak(l.tr(Msg::UmbrellaInstalledModulesOnly));
             });
-            ui.collapsing(tr(l,"Set up the optional tools","安装可选工具","Installer les outils facultatifs","Optionale Werkzeuge installieren","Встановлення додаткових засобів"),|ui|{
-                ui.label(tr(l,"From the matching source folder, run this in a trusted virtual environment. Select its Python executable here.","在对应版本的源码目录中，用可信的虚拟环境运行以下命令，再选择该环境的 Python。","Dans le dossier source de la même version, utilisez un environnement virtuel de confiance puis sélectionnez son Python.","Im Quellordner dieser Version in einer vertrauenswürdigen virtuellen Umgebung ausführen und deren Python auswählen.","У теці вихідного коду цієї версії виконайте команду в довіреному віртуальному середовищі та виберіть його Python."));
+            ui.collapsing(l.tr(Msg::UmbrellaSetUpTheOptionalTools), |ui| {
+                ui.label(l.tr(Msg::UmbrellaFromTheMatchingSourceFolder));
                 let command = "python -m pip install \".[umbrella]\"";
                 ui.monospace(command);
-                if ui.small_button(tr(l, "Copy command", "复制命令", "Copier la commande", "Befehl kopieren", "Копіювати команду")).clicked() {
+                if ui.small_button(l.tr(Msg::UmbrellaCopyCommand)).clicked() {
                     ui.ctx().copy_text(command.into());
                 }
-                ui.monospace(if cfg!(windows) {".venv\\Scripts\\python.exe"} else {".venv/bin/python"});
+                ui.monospace(if cfg!(windows) {
+                    ".venv\\Scripts\\python.exe"
+                } else {
+                    ".venv/bin/python"
+                });
             });
             ui.add_space(6.);
-            self.browse(ui, l, Picker::Folder, tr(l,"Output folder · new subfolder per run","输出目录 · 每次新建子目录","Sortie · un dossier par calcul","Ausgabe · ein Ordner je Lauf","Вивід · окрема тека для кожного запуску"));
+            self.browse(
+                ui,
+                l,
+                Picker::Folder,
+                l.tr(Msg::UmbrellaOutputFolderNewSubfolderPer),
+            );
         });
         check
     }

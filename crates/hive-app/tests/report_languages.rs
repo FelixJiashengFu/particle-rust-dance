@@ -66,12 +66,42 @@ fn parse_quoted_ident(bytes: &[u8], quote_idx: usize) -> Option<(String, usize)>
     }
 }
 
+const REGISTERED_REPORT_HTML_PATHS: &[&str] = &[
+    "experiment/report.html",
+    "lab/report.html",
+    "landscape/report.html",
+    "umbrella/report.html",
+];
+
+// Legacy report templates not yet migrated to reports.json.
+// Any new report.html added under src/ must be migrated and registered above instead.
+const LEGACY_UNMIGRATED_REPORT_HTML_PATHS: &[&str] = &["fluid/report.html"];
+
+fn collect_report_html_files(root: &Path, dir: &Path, out: &mut BTreeSet<String>) {
+    for entry in std::fs::read_dir(dir).expect("read src directory") {
+        let entry = entry.expect("dir entry");
+        let path = entry.path();
+        if path.is_dir() {
+            collect_report_html_files(root, &path, out);
+        } else if path.file_name().and_then(|n| n.to_str()) == Some("report.html") {
+            let rel = path
+                .strip_prefix(root)
+                .expect("strip src prefix")
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.insert(rel);
+        }
+    }
+}
+
 #[test]
 fn standalone_reports_start_in_english_enforce_strict_csp_and_use_shared_placeholders() {
     for html in [
         include_str!("../src/lab/report.html"),
         include_str!("../src/trajectory/mixing.html"),
         include_str!("../src/experiment/report.html"),
+        include_str!("../src/umbrella/report.html"),
+        include_str!("../src/landscape/report.html"),
     ] {
         assert!(html.contains(r#"<html lang="en">"#));
         assert!(!html.contains("navigator.language"));
@@ -108,6 +138,8 @@ fn shared_report_catalog_translates_all_five_locales_and_normalizes_warning_alia
     assert!(!catalog.mixing.is_empty());
     assert!(!catalog.research.is_empty());
     assert!(!catalog.sweep.is_empty());
+    assert!(!catalog.umbrella.is_empty());
+    assert!(!catalog.landscape.is_empty());
 
     for &(alias, target) in REQUIRED_WARNING_ALIASES {
         assert_eq!(
@@ -140,6 +172,16 @@ fn html_report_templates_reference_existing_keys_in_reports_json() {
             include_str!("../src/experiment/report.html"),
             &catalog.sweep,
         ),
+        (
+            "umbrella",
+            include_str!("../src/umbrella/report.html"),
+            &catalog.umbrella,
+        ),
+        (
+            "landscape",
+            include_str!("../src/landscape/report.html"),
+            &catalog.landscape,
+        ),
     ];
 
     for (section, html, entries) in templates {
@@ -156,6 +198,39 @@ fn html_report_templates_reference_existing_keys_in_reports_json() {
         assert!(
             missing.is_empty(),
             "HTML template for `{section}` references missing keys in reports.json: {missing:?}"
+        );
+    }
+}
+
+#[test]
+fn all_report_html_templates_in_src_are_registered_for_validation() {
+    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut discovered = BTreeSet::new();
+    collect_report_html_files(&src_dir, &src_dir, &mut discovered);
+
+    let registered: BTreeSet<String> = REGISTERED_REPORT_HTML_PATHS
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    let legacy: BTreeSet<String> = LEGACY_UNMIGRATED_REPORT_HTML_PATHS
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+
+    let unregistered: Vec<&str> = discovered
+        .iter()
+        .filter(|path| !registered.contains(path.as_str()) && !legacy.contains(path.as_str()))
+        .map(String::as_str)
+        .collect();
+    assert!(
+        unregistered.is_empty(),
+        "discovered unregistered report.html template(s) under crates/hive-app/src/: {unregistered:?}; migrate them to reports.json and register them in tests/report_languages.rs"
+    );
+
+    for path in registered.union(&legacy) {
+        assert!(
+            discovered.contains(path),
+            "listed report template `{path}` no longer exists under crates/hive-app/src/"
         );
     }
 }

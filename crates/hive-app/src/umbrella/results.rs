@@ -5,8 +5,10 @@ mod tables;
 #[cfg(test)]
 mod tests;
 
-use super::tr;
-use crate::ui::{i18n::UiLang, theme};
+use crate::ui::{
+    i18n::{Msg, UiLang},
+    theme,
+};
 use egui::{RichText, Ui};
 use serde_json::Value;
 
@@ -177,29 +179,11 @@ impl Results {
 
     fn controls(&mut self, ui: &mut Ui, l: UiLang, bins: &[Bin]) {
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
-                &mut self.probability,
-                false,
-                tr(
-                    l,
-                    "Free energy",
-                    "自由能",
-                    "Énergie libre",
-                    "Freie Energie",
-                    "Вільна енергія",
-                ),
-            );
+            ui.selectable_value(&mut self.probability, false, l.tr(Msg::UmbrellaFreeEnergy));
             ui.selectable_value(
                 &mut self.probability,
                 true,
-                tr(
-                    l,
-                    "Probability mass",
-                    "概率质量",
-                    "Masse de probabilité",
-                    "Wahrscheinlichkeit",
-                    "Імовірність",
-                ),
+                l.tr(Msg::UmbrellaProbabilityMass),
             );
             ui.add_space(6.);
             ui.colored_label(
@@ -221,14 +205,7 @@ impl Results {
                 );
             }
             if !self.probability && bins.iter().any(|b| b.analytic.is_some()) {
-                let name = tr(
-                    l,
-                    "Analytic",
-                    "解析参考",
-                    "Analytique",
-                    "Analytisch",
-                    "Аналітично",
-                );
+                let name = l.tr(Msg::UmbrellaAnalytic);
                 ui.checkbox(
                     &mut self.analytic,
                     RichText::new(name).color(theme::plot_series(2)),
@@ -238,7 +215,7 @@ impl Results {
     }
 
     fn inspect(&mut self, ui: &mut Ui, l: UiLang, bins: &[Bin], unit: &str) {
-        let name = tr(l, "Bin", "分箱", "Classe", "Intervall", "Інтервал");
+        let name = l.tr(Msg::UmbrellaBin);
         ui.horizontal(|ui| {
             let label = ui.label(name);
             let mut position = self.cursor + 1;
@@ -251,14 +228,7 @@ impl Results {
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("CV   {} {unit}", display(Some(b.center))));
             if b.count == 0 {
-                ui.weak(tr(
-                    l,
-                    "Unsampled",
-                    "未采样",
-                    "Non échantillonné",
-                    "Keine Daten",
-                    "Немає даних",
-                ));
+                ui.weak(l.tr(Msg::UmbrellaUnsampled));
                 return;
             }
             ui.colored_label(
@@ -267,7 +237,7 @@ impl Results {
             );
             ui.monospace(format!("P  {}", display(b.probability)));
             ui.monospace(format!("N  {}", b.count));
-            let windows = tr(l, "Windows", "窗口", "Fenêtres", "Fenster", "Вікна");
+            let windows = l.tr(Msg::UmbrellaWindows);
             ui.label(format!("{windows}  {}", b.windows));
             if let Some((lo, hi)) = b.interval {
                 ui.monospace(format!(
@@ -295,14 +265,7 @@ impl Results {
                     ui.colored_label(c, format!("Kish ESS   {}", display(b.ess)));
                 }
                 if let Some((f, r)) = b.energy.zip(b.analytic) {
-                    let reference = tr(
-                        l,
-                        "Analytic",
-                        "解析参考",
-                        "Analytique",
-                        "Analytisch",
-                        "Аналітично",
-                    );
+                    let reference = l.tr(Msg::UmbrellaAnalytic);
                     ui.colored_label(
                         theme::plot_series(2),
                         format!("{reference}  {} kBT", display(Some(r))),
@@ -316,14 +279,7 @@ impl Results {
     fn comparison(&mut self, ui: &mut Ui, l: UiLang, bins: &[Bin], unit: &str) {
         let b = bins[self.cursor];
         ui.horizontal_wrapped(|ui| {
-            let use_here = tr(
-                l,
-                "Set reference",
-                "设为基准",
-                "Définir la référence",
-                "Als Referenz",
-                "Задати опору",
-            );
+            let use_here = l.tr(Msg::UmbrellaSetReference);
             if ui
                 .add_enabled(b.count > 0, egui::Button::new(use_here))
                 .clicked()
@@ -332,7 +288,7 @@ impl Results {
             }
             let Some(i) = self.anchor else { return };
             let a = bins[i];
-            let name = tr(l, "Reference", "基准", "Référence", "Referenz", "Опора");
+            let name = l.tr(Msg::UmbrellaReference);
             let text = format!("{name}   {} {unit}", display(Some(a.center)));
             if ui.button(text).clicked() {
                 self.cursor = i;

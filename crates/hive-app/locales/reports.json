@@ -1,5 +1,11 @@
 {
-  "locales": ["en", "zh", "uk", "fr", "de"],
+  "locales": [
+    "en",
+    "zh",
+    "uk",
+    "fr",
+    "de"
+  ],
   "warning_aliases": {
     "low_effective_count": "low_effective_samples",
     "high_rhat": "check_replica_agreement"
@@ -1680,6 +1686,575 @@
       "uk": "Зведені одиниці. Згенеровано безпосередньо з ансамблевої статистики hive sweep; працює повністю офлайн.",
       "fr": "Unités réduites. Généré directement à partir des statistiques d’ensemble natives de hive sweep ; fonctionne entièrement hors ligne.",
       "de": "Reduzierte Einheiten. Direkt aus den nativen hive-sweep-Ensemblestatistiken erzeugt; vollständig offline nutzbar."
+    }
+  },
+  "umbrella": {
+    "title": {
+      "en": "Free-energy profile",
+      "zh": "自由能剖面",
+      "uk": "Профіль вільної енергії",
+      "fr": "Profil d’énergie libre",
+      "de": "Freie-Energie-Profil"
+    },
+    "freeEnergy": "@studio:umbrella_free_energy",
+    "probMass": "@studio:umbrella_probability_mass",
+    "sliderAria": {
+      "en": "CV bin",
+      "zh": "坐标区间",
+      "uk": "Інтервал CV",
+      "fr": "Classe de CV",
+      "de": "CV-Klasse"
+    },
+    "samplesWindows": {
+      "en": "Samples / windows",
+      "zh": "采样点 / 贡献窗口",
+      "uk": "Вибірки / вікна",
+      "fr": "Échantillons / fenêtres",
+      "de": "Stichproben / Fenster"
+    },
+    "compareWith": {
+      "en": "Compare with",
+      "zh": "比较基准",
+      "uk": "Порівняти з",
+      "fr": "Comparer avec",
+      "de": "Vergleichen mit"
+    },
+    "plotHint": {
+      "en": "Click the plot or move the slider to inspect a bin. Bars show raw sample counts. Gaps are unsampled. Differences compare only the selected bins.",
+      "zh": "点击图中任一位置或用滑块查看分箱。下方柱高表示原始样本数，空白表示未采样。差值仅比较选定分箱的自由能。",
+      "uk": "Натисніть на графік або пересуньте повзунок для перегляду інтервалу. Стовпчики показують кількість вибірок. Пропуски не мають вибірок. Різниці порівнюють лише вибрані інтервали.",
+      "fr": "Cliquez sur le graphique ou déplacez le curseur pour examiner une classe. Les barres indiquent les effectifs bruts. Les vides ne sont pas échantillonnés. Les différences ne comparent que les classes sélectionnées.",
+      "de": "Klicken Sie in das Diagramm oder bewegen Sie den Regler, um eine Klasse zu prüfen. Balken zeigen rohe Stichprobenzahlen. Lücken sind unbesetzt. Differenzen vergleichen nur die ausgewählten Klassen."
+    },
+    "windowsOverlap": {
+      "en": "Windows and overlap",
+      "zh": "窗口与重叠度",
+      "uk": "Вікна та перекриття",
+      "fr": "Fenêtres et recouvrement",
+      "de": "Fenster und Überlappung"
+    },
+    "overlapHint": {
+      "en": "Overlap is the shared histogram mass with the next window. Values below 0.10 flag a pair for review. Numerical convergence does not establish equilibrium.",
+      "zh": "每一行与下一行的归一化直方图相交面积。低于 0.10 时提示检查。数值收敛不能证明已达到平衡。",
+      "uk": "Перекриття — спільна маса нормованих гістограм із наступним вікном. Значення нижче 0,10 позначають пару для перевірки. Числова збіжність не доводить рівновагу.",
+      "fr": "Le recouvrement est la masse d’histogramme partagée avec la fenêtre suivante. Les valeurs inférieures à 0,10 signalent une paire à vérifier. La convergence numérique ne prouve pas l’équilibre.",
+      "de": "Die Überlappung ist die gemeinsame Histogrammmasse mit dem nächsten Fenster. Werte unter 0,10 markieren ein Paar zur Prüfung. Numerische Konvergenz beweist kein Gleichgewicht."
+    },
+    "colWindow": {
+      "en": "Window",
+      "zh": "窗口",
+      "uk": "Вікно",
+      "fr": "Fenêtre",
+      "de": "Fenster"
+    },
+    "colCenter": "@studio:umbrella_center",
+    "colSamples": "@studio:samples",
+    "colStride": "@studio:umbrella_stride",
+    "colNextOverlap": {
+      "en": "Next overlap",
+      "zh": "相邻重叠",
+      "uk": "Наступне перекриття",
+      "fr": "Recouvrement suivant",
+      "de": "Nächste Überlappung"
+    },
+    "inspectBins": {
+      "en": "Inspect every bin",
+      "zh": "查看全部分箱",
+      "uk": "Переглянути всі інтервали",
+      "fr": "Examiner chaque classe",
+      "de": "Alle Klassen prüfen"
+    },
+    "colWindows": "@studio:umbrella_windows",
+    "footerNote": {
+      "en": "Assumes one temperature and a shared potential apart from static harmonic restraints. κ uses kBT per squared CV unit. Geometry factors are retained. Check equilibration, autocorrelation and independent replicas.",
+      "zh": "假定各窗口处于同一温度，除静态谐和偏置外势能相同。κ 的单位为 kBT / 坐标单位²。曲线保留坐标的几何因素。请另行检查平衡、时间相关性与独立副本。",
+      "uk": "Припускається однакова температура та спільний потенціал, окрім статичних гармонічних утримань. κ задано в kBT на квадрат одиниці CV. Геометричні фактори збережено. Перевірте рівновагу, автокореляцію та незалежні репліки.",
+      "fr": "Suppose une température unique et un potentiel commun hormis les contraintes harmoniques statiques. κ est en kBT par unité de CV au carré. Les facteurs géométriques sont conservés. Vérifiez l’équilibration, l’autocorrélation et les répliques indépendantes.",
+      "de": "Setzt eine einheitliche Temperatur und ein gemeinsames Potential abgesehen von statischen harmonischen Rückhaltekräften voraus. κ nutzt kBT pro quadrierter CV-Einheit. Geometriefaktoren bleiben erhalten. Prüfen Sie Äquilibrierung, Autokorrelation und unabhängige Replikate."
+    },
+    "unsampled": "@studio:umbrella_unsampled",
+    "exampleDoubleWell": {
+      "en": "Synthetic double well",
+      "zh": "双阱模型",
+      "uk": "Синтетична подвійна яма",
+      "fr": "Double puits synthétique",
+      "de": "Synthetisches Doppelmuldenpotential"
+    },
+    "exampleLjDimer": {
+      "en": "Unconfined LJ pair",
+      "zh": "无外壁 LJ 双粒子",
+      "uk": "Вільна пара LJ",
+      "fr": "Paire LJ libre",
+      "de": "Freies LJ-Paar"
+    },
+    "exampleConfinedLjDimer": "@studio:umbrella_confined_lj_pair",
+    "userData": {
+      "en": "USER DATA",
+      "zh": "用户数据",
+      "uk": "ДАНІ КОРИСТУВАЧА",
+      "fr": "DONNÉES UTILISATEUR",
+      "de": "NUTZERDATEN"
+    },
+    "summary": {
+      "en": "{windows} windows · {samples} samples · {occupied} / {total} bins occupied · Bin width {width} {unit}",
+      "zh": "{windows} 个窗口 · {samples} 个样本 · {occupied} / {total} 个分箱有采样 · 箱宽 {width} {unit}",
+      "uk": "{windows} вікон · {samples} вибірок · {occupied} / {total} зайнятих інтервалів · Ширина {width} {unit}",
+      "fr": "{windows} fenêtres · {samples} échantillons · {occupied} / {total} classes occupées · Largeur {width} {unit}",
+      "de": "{windows} Fenster · {samples} Stichproben · {occupied} / {total} Klassen belegt · Klassenbreite {width} {unit}"
+    },
+    "probPerBin": {
+      "en": "Probability per bin",
+      "zh": "每箱概率",
+      "uk": "Імовірність на інтервал",
+      "fr": "Probabilité par classe",
+      "de": "Wahrscheinlichkeit pro Klasse"
+    },
+    "ciLabel": {
+      "en": "95% interval / kBT",
+      "zh": "95% 区间 / kBT",
+      "uk": "95% інтервал / kBT",
+      "fr": "Intervalle à 95 % / kBT",
+      "de": "95-%-Intervall / kBT"
+    },
+    "bandNote": {
+      "en": "Orange bars · one contributing window",
+      "zh": "橙色柱 · 仅一个窗口贡献",
+      "uk": "Помаранчеві стовпчики · лише одне вікно",
+      "fr": "Barres orange · une seule fenêtre contributrice",
+      "de": "Orange Balken · nur ein beitragendes Fenster"
+    },
+    "bootstrapNote": {
+      "en": "95% pointwise block bootstrap intervals in mint. Block size {block} samples. Reference CV {ref} {unit} · {valid}/{requested} usable replicates. Changing the comparison point only changes ΔF.",
+      "zh": "浅绿色为逐箱分块重采样 95% 区间。块长 {block} 个采样点。固定基准 CV {ref} {unit} · {valid}/{requested} 个有效副本。切换比较基准只改变 ΔF，不改变区间。",
+      "uk": "М’ятним показано поточкові 95% інтервали блокового бутстрепу. Розмір блоку {block} вибірок. Опорний CV {ref} {unit} · {valid}/{requested} придатних реплік. Зміна точки порівняння змінює лише ΔF.",
+      "fr": "Intervalles de bootstrap par blocs à 95 % en vert menthe. Taille de bloc : {block} échantillons. CV de référence {ref} {unit} · {valid}/{requested} répliques utilisables. Changer le point de comparaison ne modifie que ΔF.",
+      "de": "Punktweise 95-%-Block-Bootstrap-Intervalle in Mintgrün. Blockgröße {block} Stichproben. Referenz-CV {ref} {unit} · {valid}/{requested} nutzbare Replikate. Ein Wechsel des Vergleichspunkts ändert nur ΔF."
+    },
+    "bootstrapDisabled": {
+      "en": "Bootstrap disabled.",
+      "zh": "未启用分块重采样。",
+      "uk": "Бутстреп вимкнено.",
+      "fr": "Bootstrap désactivé.",
+      "de": "Bootstrap deaktiviert."
+    },
+    "methodLine": {
+      "en": "WHAM · {iterations} iterations · residual {residual} · tolerance {tolerance}",
+      "zh": "WHAM · {iterations} 次迭代 · 残差 {residual} · 容差 {tolerance}",
+      "uk": "WHAM · {iterations} ітерацій · нев’язка {residual} · допуск {tolerance}",
+      "fr": "WHAM · {iterations} itérations · résidu {residual} · tolérance {tolerance}",
+      "de": "WHAM · {iterations} Iterationen · Residuum {residual} · Toleranz {tolerance}"
+    },
+    "weak_peak_support": {
+      "en": "A minimum rests on fewer than 20 samples or just one window. Check tail weights before interpreting it.",
+      "zh": "最低点的样本少于 20 个或只来自一个窗口。请先检查尾部权重。",
+      "uk": "Мінімум спирається менш ніж на 20 вибірок або лише на одне вікно. Перевірте хвостові ваги перед інтерпретацією.",
+      "fr": "Un minimum repose sur moins de 20 échantillons ou une seule fenêtre. Vérifiez les poids de queue avant toute interprétation.",
+      "de": "Ein Minimum stützt sich auf weniger als 20 Stichproben oder nur ein Fenster. Prüfen Sie die Randgewichte vor der Interpretation."
+    },
+    "low_adjacent_overlap": {
+      "en": "Weak overlap between adjacent windows.",
+      "zh": "存在相邻窗口重叠度偏低的情况。",
+      "uk": "Слабке перекриття між сусідніми вікнами.",
+      "fr": "Faible recouvrement entre fenêtres adjacentes.",
+      "de": "Schwache Überlappung zwischen benachbarten Fenstern."
+    },
+    "internal_sampling_gap": {
+      "en": "An internal region has no samples.",
+      "zh": "曲线内部存在未采样的区间。",
+      "uk": "Внутрішня область не містить вибірок.",
+      "fr": "Une région interne ne contient aucun échantillon.",
+      "de": "Ein innerer Bereich enthält keine Stichproben."
+    },
+    "incomplete_bootstrap": {
+      "en": "Some replicates failed or missed the reference bin.",
+      "zh": "部分重采样未能求解或缺少基准分箱。",
+      "uk": "Деякі репліки не зійшлися або пропустили опорний інтервал.",
+      "fr": "Certaines répliques ont échoué ou manqué la classe de référence.",
+      "de": "Einige Replikate sind fehlgeschlagen oder verfehlten die Referenzklasse."
+    },
+    "missing_intervals": {
+      "en": "Some bins lack enough successful replicates for an interval.",
+      "zh": "部分分箱缺乏足够的有效重采样，未给出区间。",
+      "uk": "Деяким інтервалам бракує успішних реплік для побудови довірчого інтервалу.",
+      "fr": "Certaines classes manquent de répliques valides pour un intervalle.",
+      "de": "Einigen Klassen fehlen genügend gültige Replikate für ein Intervall."
+    },
+    "probability_underflow": {
+      "en": "Some occupied probabilities underflow to zero.",
+      "zh": "部分已采样分箱的概率数值下溢。",
+      "uk": "Ймовірності деяких зайнятих інтервалів обнулилися через втрату точності.",
+      "fr": "Certaines probabilités occupées subissent un soupassement vers zéro.",
+      "de": "Einige belegte Wahrscheinlichkeiten laufen numerisch auf null unter."
+    }
+  },
+  "landscape": {
+    "title": {
+      "en": "Free-energy landscape",
+      "zh": "二维自由能面",
+      "uk": "Ландшафт вільної енергії",
+      "fr": "Paysage d’énergie libre",
+      "de": "Freie-Energie-Landschaft"
+    },
+    "observations": {
+      "en": "Observations",
+      "zh": "观测数",
+      "uk": "Спостереження",
+      "fr": "Observations",
+      "de": "Beobachtungen"
+    },
+    "kishWeightEss": {
+      "en": "Kish weight ESS",
+      "zh": "权重有效样本量",
+      "uk": "Ваговий ESS Кіша",
+      "fr": "ESS pondéré de Kish",
+      "de": "Kish-Gewichts-ESS"
+    },
+    "occupiedCells": "@studio:landscape_occupied_cells",
+    "splitTv": {
+      "en": "Split total variation",
+      "zh": "前后半程总变差距离",
+      "uk": "Загальна варіація половин",
+      "fr": "Variation totale entre moitiés",
+      "de": "Gesamtvariation der Hälften"
+    },
+    "cellQuantityAria": {
+      "en": "Cell quantity",
+      "zh": "网格指标",
+      "uk": "Величина комірки",
+      "fr": "Grandeur par cellule",
+      "de": "Zellengröße"
+    },
+    "btnEnergy": {
+      "en": "Energy",
+      "zh": "自由能",
+      "uk": "Енергія",
+      "fr": "Énergie",
+      "de": "Energie"
+    },
+    "btnProbability": "@studio:landscape_probability",
+    "btnCount": {
+      "en": "Count",
+      "zh": "计数",
+      "uk": "Кількість",
+      "fr": "Effectif",
+      "de": "Anzahl"
+    },
+    "guide": {
+      "en": "Hover, tap or use arrow keys to inspect a cell. Marginal probability bars above and at right each scale to their own peak. Dashed edges mark periodic boundaries.",
+      "zh": "悬停、轻触或用方向键逐格查看。上方和右侧为边际概率，各自按最高值缩放。虚线表示周期边界。",
+      "uk": "Наведіть, торкніться або скористайтеся стрілками для огляду комірки. Крайові стовпчики зверху і справа масштабуються до власного максимуму. Пунктир позначає періодичні межі.",
+      "fr": "Survolez, touchez ou utilisez les flèches pour examiner une cellule. Les barres marginales en haut et à droite sont mises à l’échelle de leur propre pic. Les bords pointillés indiquent des limites périodiques.",
+      "de": "Fahren Sie mit der Maus darüber, tippen Sie oder nutzen Sie die Pfeiltasten, um eine Zelle zu prüfen. Randbalken oben und rechts skalieren jeweils auf ihr eigenes Maximum. Gestrichelte Kanten markieren periodische Grenzen."
+    },
+    "cellInspector": {
+      "en": "Cell inspector",
+      "zh": "选中网格",
+      "uk": "Інспектор комірки",
+      "fr": "Inspecteur de cellule",
+      "de": "Zelleninspektor"
+    },
+    "energyKbt": {
+      "en": "Energy (kBT)",
+      "zh": "自由能 (kBT)",
+      "uk": "Енергія (kBT)",
+      "fr": "Énergie (kBT)",
+      "de": "Energie (kBT)"
+    },
+    "rawCount": {
+      "en": "Raw count",
+      "zh": "原始计数",
+      "uk": "Кількість точок",
+      "fr": "Effectif brut",
+      "de": "Rohanzahl"
+    },
+    "kishEss": {
+      "en": "Kish ESS",
+      "zh": "权重有效样本量",
+      "uk": "ESS Кіша",
+      "fr": "ESS de Kish",
+      "de": "Kish-ESS"
+    },
+    "xMarginal": {
+      "en": "X marginal",
+      "zh": "X 边际概率",
+      "uk": "Маргінал X",
+      "fr": "Marginale X",
+      "de": "X-Randverteilung"
+    },
+    "yMarginal": {
+      "en": "Y marginal",
+      "zh": "Y 边际概率",
+      "uk": "Маргінал Y",
+      "fr": "Marginale Y",
+      "de": "Y-Randverteilung"
+    },
+    "regionPopulations": "@studio:landscape_region_populations",
+    "outlines": {
+      "en": "Outlines",
+      "zh": "轮廓",
+      "uk": "Контури",
+      "fr": "Contours",
+      "de": "Umrisse"
+    },
+    "samplingDiagnostics": {
+      "en": "Sampling diagnostics",
+      "zh": "采样诊断",
+      "uk": "Діагностика вибірки",
+      "fr": "Diagnostics d’échantillonnage",
+      "de": "Stichprobendiagnostik"
+    },
+    "positiveWeights": {
+      "en": "Positive weights",
+      "zh": "正权重观测数",
+      "uk": "Додатні ваги",
+      "fr": "Poids positifs",
+      "de": "Positive Gewichte"
+    },
+    "largestWeightShare": {
+      "en": "Largest weight share",
+      "zh": "最大单帧权重占比",
+      "uk": "Найбільша частка ваги",
+      "fr": "Part du plus grand poids",
+      "de": "Größter Gewichtsanteil"
+    },
+    "massEssBelow5": {
+      "en": "Mass with ESS below 5",
+      "zh": "ESS 小于 5 的概率占比",
+      "uk": "Маса з ESS нижче 5",
+      "fr": "Masse avec ESS inférieur à 5",
+      "de": "Masse mit ESS unter 5"
+    },
+    "connectedComponents": {
+      "en": "Connected components",
+      "zh": "连通区域数",
+      "uk": "Зв’язні компоненти",
+      "fr": "Composantes connexes",
+      "de": "Zusammenhangskomponenten"
+    },
+    "diagnosticsNote": {
+      "en": "Kish ESS measures weight concentration and does not correct for time correlation. Total variation ranges from 0 to 1 and compares equal halves, dropping the middle row for odd lengths. Agreement alone cannot establish equilibrium.",
+      "zh": "Kish 有效样本量衡量权重是否集中，未校正时间相关性。前后半程比较取等长的首尾两段，奇数长度时跳过中间一帧。总变差距离范围为 0 到 1。即使两段分布一致，也不能证明已经达到平衡。",
+      "uk": "ESS Кіша вимірює концентрацію ваг і не коригує часову кореляцію. Загальна варіація лежить у межах від 0 до 1 і порівнює рівні половини, пропускаючи середній рядок за непарної довжини. Сама узгодженість не доводить рівновагу.",
+      "fr": "L’ESS de Kish mesure la concentration des poids sans corriger la corrélation temporelle. La variation totale va de 0 à 1 et compare deux moitiés égales en écartant la ligne centrale si le nombre est impair. L’accord seul ne prouve pas l’équilibre.",
+      "de": "Die Kish-ESS misst die Gewichtskonzentration und korrigiert keine Zeitkorrelation. Die Gesamtvariation liegt zwischen 0 und 1 und vergleicht gleiche Hälften, wobei bei ungerader Länge die mittlere Zeile entfällt. Übereinstimmung allein beweist kein Gleichgewicht."
+    },
+    "methodsProvenance": {
+      "en": "Methods and provenance",
+      "zh": "计算方法与来源",
+      "uk": "Методи та походження",
+      "fr": "Méthodes et provenance",
+      "de": "Methoden und Herkunft"
+    },
+    "methodsBody": {
+      "en": "Each probability is the bin weight divided by total weight. Relative free energy is −ln(P/Pmax) in kBT. Equal-width bins use no smoothing, interpolation, pseudocounts or geometric correction. Weight ESS is (Σw)²/Σw². Components connect positive-weight cells sharing an edge, including across periodic seams.",
+      "zh": "每格概率为该格权重之和除以所有权重之和。相对自由能为 −ln(P/Pmax)，单位 kBT。等宽分箱，不做插值、平滑、伪计数或几何修正。每格有效样本量为 (Σw)²/Σw²。连通性只考虑共边的正权重网格，跨周期边界的相邻网格也计入。",
+      "uk": "Імовірність комірки — це її вага, поділена на загальну вагу. Відносна вільна енергія дорівнює −ln(P/Pmax) у kBT. Рівномірні інтервали не використовують згладжування, інтерполяцію, псевдолічильники чи геометричну корекцію. Ваговий ESS дорівнює (Σw)²/Σw². Компоненти з’єднують комірки з додатною вагою зі спільним ребром, зокрема через періодичні шви.",
+      "fr": "Chaque probabilité est le poids de la cellule divisé par le poids total. L’énergie libre relative vaut −ln(P/Pmax) en kBT. Les classes de largeur égale n’utilisent ni lissage, ni interpolation, ni pseudocomptes, ni correction géométrique. L’ESS pondéré vaut (Σw)²/Σw². Les composantes relient les cellules de poids positif partageant une arête, y compris à travers les raccords périodiques.",
+      "de": "Jede Wahrscheinlichkeit ist das Zellgewicht geteilt durch das Gesamtgewicht. Die relative freie Energie ist −ln(P/Pmax) in kBT. Gleich breite Klassen verwenden weder Glättung noch Interpolation, Pseudozählungen oder geometrische Korrektur. Die Gewichts-ESS ist (Σw)²/Σw². Komponenten verbinden positiv gewichtete Zellen mit gemeinsamer Kante, einschließlich über periodische Nähte."
+    },
+    "regionMethodBody": {
+      "en": "A and B use fixed, inclusive zero-based bin ranges. Reversed ranges cross a periodic seam. A representative frame is the positive-weight observation nearest the most probable cell’s center in bin-width units. ΔF = −ln(PB/PA). Optional circular moving-block resampling of one continuous series uses the 2.5th and 97.5th percentiles. Only draws supporting both regions count. Choose a block length that covers the correlation time.",
+      "zh": "A、B 为固定矩形区域，网格编号从 0 开始，含两端。反向区间跨过周期边界。代表帧为概率最大网格中最靠近中心的正权重帧，距离以格宽为单位。ΔF = −ln(PB/PA)。如启用重采样，对单条连续序列循环抽取连续区块，取第 2.5 和 97.5 百分位数。仅两区均有正权重的抽样有效。区块长度应覆盖相关时间。",
+      "uk": "A і B задаються фіксованими включними діапазонами індексів від 0. Зворотні діапазони перетинають періодичний шов. Репрезентативний кадр — спостереження з додатною вагою, найближче до центру найімовірнішої комірки в одиницях ширини комірки. ΔF = −ln(PB/PA). Додатковий циклічний блоковий бутстреп для одного неперервного ряду використовує 2,5-й і 97,5-й перцентилі. Враховуються лише вибірки з підтримкою обох областей. Обирайте довжину блоку більшою за час кореляції.",
+      "fr": "A et B utilisent des plages d’indices fixes, inclusives et numérotées à partir de 0. Les plages inversées traversent un raccord périodique. Une image représentative est l’observation de poids positif la plus proche du centre de la cellule la plus probable en unités de largeur de cellule. ΔF = −ln(PB/PA). Le rééchantillonnage circulaire par blocs mobiles d’une série continue utilise les 2,5e et 97,5e centiles. Seuls les tirages couvrant les deux régions comptent. Choisissez une longueur de bloc couvrant le temps de corrélation.",
+      "de": "A und B verwenden feste, inklusive nullbasierte Klassenbereiche. Umgekehrte Bereiche überschreiten eine periodische Naht. Ein repräsentativer Frame ist die positiv gewichtete Beobachtung nächst dem Zentrum der wahrscheinlichsten Zelle in Klassenbreiten. ΔF = −ln(PB/PA). Optionales zirkuläres Block-Resampling einer zusammenhängenden Reihe nutzt das 2,5.- und 97,5.-Perzentil. Nur Ziehungen mit Unterstützung beider Regionen zählen. Wählen Sie eine Blocklänge, die die Korrelationszeit abdeckt."
+    },
+    "seeSourceCsv": {
+      "en": "See source CSV",
+      "zh": "见原始 CSV",
+      "uk": "Див. вихідний CSV",
+      "fr": "Voir le CSV source",
+      "de": "Siehe Quell-CSV"
+    },
+    "dihedralPrefix": {
+      "en": "Dihedral ",
+      "zh": "二面角 ",
+      "uk": "Діедральний кут ",
+      "fr": "Dièdre ",
+      "de": "Diederwinkel "
+    },
+    "periodicTag": {
+      "en": " · periodic",
+      "zh": " · 周期",
+      "uk": " · періодична",
+      "fr": " · périodique",
+      "de": " · periodisch"
+    },
+    "supportEmpty": {
+      "en": "No observations in this cell.",
+      "zh": "该格无观测。",
+      "uk": "У цій комірці немає спостережень.",
+      "fr": "Aucune observation dans cette cellule.",
+      "de": "Keine Beobachtungen in dieser Zelle."
+    },
+    "supportZeroWeight": {
+      "en": "All weights here are zero.",
+      "zh": "该格权重全为零。",
+      "uk": "Усі ваги тут дорівнюють нулю.",
+      "fr": "Tous les poids sont nuls ici.",
+      "de": "Alle Gewichte sind hier null."
+    },
+    "supportLimited": {
+      "en": "Limited support · ESS below 5",
+      "zh": "样本支持较弱 · ESS 小于 5",
+      "uk": "Обмежена підтримка · ESS нижче 5",
+      "fr": "Support limité · ESS inférieur à 5",
+      "de": "Begrenzte Unterstützung · ESS unter 5"
+    },
+    "supportPositive": {
+      "en": "Positive statistical weight",
+      "zh": "有正统计权重",
+      "uk": "Додатна статистична вага",
+      "fr": "Poids statistique positif",
+      "de": "Positives statistisches Gewicht"
+    },
+    "legendEmpty": {
+      "en": "Empty",
+      "zh": "无记录",
+      "uk": "Порожньо",
+      "fr": "Vide",
+      "de": "Leer"
+    },
+    "legendNoWeight": {
+      "en": "No weight",
+      "zh": "无正权重",
+      "uk": "Без ваги",
+      "fr": "Sans poids",
+      "de": "Kein Gewicht"
+    },
+    "regionLabel": {
+      "en": "Region {tag}",
+      "zh": "区域 {tag}",
+      "uk": "Область {tag}",
+      "fr": "Région {tag}",
+      "de": "Bereich {tag}"
+    },
+    "regionStats": {
+      "en": "Count {count} · ESS {ess}",
+      "zh": "计数 {count} · ESS {ess}",
+      "uk": "Кількість {count} · ESS {ess}",
+      "fr": "Effectif {count} · ESS {ess}",
+      "de": "Anzahl {count} · ESS {ess}"
+    },
+    "representativeFrame": {
+      "en": "Representative frame {frame}",
+      "zh": "代表帧 {frame}",
+      "uk": "Репрезентативний кадр {frame}",
+      "fr": "Image représentative {frame}",
+      "de": "Repräsentativer Frame {frame}"
+    },
+    "demoSource": {
+      "en": "Coupled rotors · synthetic benchmark",
+      "zh": "耦合转子 · 合成基准",
+      "uk": "Зв’язані ротори · синтетичний тест",
+      "fr": "Rotors couplés · référence synthétique",
+      "de": "Gekoppelte Rotoren · synthetischer Benchmark"
+    },
+    "sourceBins": {
+      "en": "{source} · {nx} × {ny} bins",
+      "zh": "{source} · {nx} × {ny} 网格",
+      "uk": "{source} · {nx} × {ny} комірок",
+      "fr": "{source} · {nx} × {ny} classes",
+      "de": "{source} · {nx} × {ny} Klassen"
+    },
+    "sourceIndexed": {
+      "en": " · Sample index, no physical time",
+      "zh": " · 样本索引，无物理时间",
+      "uk": " · Індекс вибірки, без фізичного часу",
+      "fr": " · Indice d’échantillon, sans temps physique",
+      "de": " · Stichprobenindex, keine physikalische Zeit"
+    },
+    "modeEnergy": {
+      "en": "Relative energy · kBT",
+      "zh": "相对自由能 · kBT",
+      "uk": "Відносна енергія · kBT",
+      "fr": "Énergie relative · kBT",
+      "de": "Relative Energie · kBT"
+    },
+    "modeProb": "@studio:umbrella_probability_mass",
+    "undefined": {
+      "en": "Undefined",
+      "zh": "无法估计",
+      "uk": "Невизначено",
+      "fr": "Indéfini",
+      "de": "Undefiniert"
+    },
+    "noBootstrap": {
+      "en": "No bootstrap requested",
+      "zh": "未启用重采样",
+      "uk": "Бутстреп не запитано",
+      "fr": "Aucun bootstrap demandé",
+      "de": "Kein Bootstrap angefordert"
+    },
+    "intervalWithheld": {
+      "en": "95% interval withheld",
+      "zh": "未报告 95% 区间",
+      "uk": "95% інтервал не наведено",
+      "fr": "Intervalle à 95 % omis",
+      "de": "95-%-Intervall zurückgehalten"
+    },
+    "ciRange": {
+      "en": "95% CI [{lo}, {hi}]",
+      "zh": "95% 置信区间 [{lo}, {hi}]",
+      "uk": "95% ДІ [{lo}, {hi}]",
+      "fr": "IC à 95 % [{lo}, {hi}]",
+      "de": "95-%-KI [{lo}, {hi}]"
+    },
+    "drawsSummary": {
+      "en": "{valid} / {requested} valid draws · block {block}",
+      "zh": "{valid} / {requested} 次有效 · 区块长度 {block}",
+      "uk": "{valid} / {requested} дійсних вибірок · блок {block}",
+      "fr": "{valid} / {requested} tirages valides · bloc {block}",
+      "de": "{valid} / {requested} gültige Ziehungen · Block {block}"
+    },
+    "selectionLine": {
+      "en": "Frames {first} – {last} · stride {stride}",
+      "zh": "帧范围 {first} – {last} · 步幅 {stride}",
+      "uk": "Кадри {first} – {last} · крок {stride}",
+      "fr": "Images {first} – {last} · pas {stride}",
+      "de": "Frames {first} – {last} · Schrittweite {stride}"
+    },
+    "disconnected_support": {
+      "en": "Gaps separate the occupied cells. Free-energy barriers across gaps are unresolved.",
+      "zh": "正权重网格间存在空隙，无法估计跨空隙的自由能垒。",
+      "uk": "Пропуски розділяють зайняті комірки. Бар’єри вільної енергії через пропуски невизначені.",
+      "fr": "Des vides séparent les cellules occupées. Les barrières d’énergie libre à travers ces vides ne sont pas résolues.",
+      "de": "Lücken trennen die belegten Zellen. Freie-Energie-Barrieren über Lücken hinweg sind unbestimmt."
+    },
+    "sparse_mass": {
+      "en": "More than 5% of probability is in cells with weight ESS below five.",
+      "zh": "超过 5% 的概率位于权重有效样本量小于 5 的网格中。",
+      "uk": "Понад 5% імовірності припадає на комірки з ваговим ESS нижче п’яти.",
+      "fr": "Plus de 5 % de la probabilité se trouve dans des cellules dont l’ESS pondéré est inférieur à cinq.",
+      "de": "Mehr als 5 % der Wahrscheinlichkeit liegen in Zellen mit einer Gewichts-ESS unter fünf."
+    },
+    "split_disagreement": {
+      "en": "Split variation exceeds 0.2 or one half lacks support. Inspect time windows and grid sensitivity.",
+      "zh": "前后半程总变差距离超过 0.2，或某一半没有正权重。请检查时间窗及网格敏感性。",
+      "uk": "Загальна варіація половин перевищує 0,2 або одна половина не має підтримки. Перевірте часові вікна та чутливість до сітки.",
+      "fr": "La variation entre moitiés dépasse 0,2 ou une moitié manque de support. Vérifiez les fenêtres temporelles et la sensibilité à la grille.",
+      "de": "Die Hälftenvariation überschreitet 0,2 oder einer Hälfte fehlt Unterstützung. Prüfen Sie Zeitfenster und Gitterempfindlichkeit."
+    },
+    "dominant_weight": {
+      "en": "A single observation carries more than 10% of the total weight.",
+      "zh": "单个观测占总权重的 10% 以上。",
+      "uk": "Одне спостереження несе понад 10% загальної ваги.",
+      "fr": "Une seule observation porte plus de 10 % du poids total.",
+      "de": "Eine einzelne Beobachtung trägt mehr als 10 % des Gesamtgewichts."
+    },
+    "empty_region": {
+      "en": "One or both regions lack positive weight. No finite difference is available.",
+      "zh": "至少一个区域无正权重，无法计算有限的自由能差。",
+      "uk": "Одна або обидві області не мають додатної ваги. Скінченна різниця недоступна.",
+      "fr": "Au moins une région n’a pas de poids positif. Aucune différence finie n’est disponible.",
+      "de": "Mindestens ein Bereich hat kein positives Gewicht. Keine endliche Differenz verfügbar."
+    },
+    "insufficient_blocks": {
+      "en": "Fewer than 90% of draws support both regions. The interval is omitted.",
+      "zh": "同时覆盖两个区域的有效抽样不足 90%，不报告置信区间。",
+      "uk": "Менш ніж 90% вибірок підтримують обидві області. Інтервал опущено.",
+      "fr": "Moins de 90 % des tirages couvrent les deux régions. L’intervalle est omis.",
+      "de": "Weniger als 90 % der Ziehungen decken beide Bereiche ab. Das Intervall wird weggelassen."
     }
   }
 }

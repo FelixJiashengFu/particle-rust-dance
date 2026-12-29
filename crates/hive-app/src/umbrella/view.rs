@@ -8,7 +8,6 @@ mod tests;
 use super::{
     results::Results,
     tools::{Event, Tools},
-    tr,
 };
 use crate::ui::{
     file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},

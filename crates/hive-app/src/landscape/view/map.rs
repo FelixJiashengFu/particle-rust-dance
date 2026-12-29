@@ -1,4 +1,5 @@
-use super::{theme, tr, Settings, Study, UiLang};
+use super::{theme, Settings, Study, UiLang};
+use crate::ui::i18n::Msg;
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui,
 };
@@ -210,39 +211,9 @@ impl Map {
     fn toolbar(&mut self, ui: &mut Ui, l: UiLang, draft: &mut Settings, edit: bool) {
         ui.horizontal_wrapped(|ui| {
             for (mode, title) in [
-                (
-                    Quantity::Energy,
-                    tr(
-                        l,
-                        "Free energy",
-                        "自由能",
-                        "Énergie libre",
-                        "Freie Energie",
-                        "Вільна енергія",
-                    ),
-                ),
-                (
-                    Quantity::Mass,
-                    tr(
-                        l,
-                        "Probability",
-                        "概率",
-                        "Probabilité",
-                        "Wahrscheinlichkeit",
-                        "Імовірність",
-                    ),
-                ),
-                (
-                    Quantity::Support,
-                    tr(
-                        l,
-                        "Weight ESS",
-                        "权重 ESS",
-                        "ESS pondéré",
-                        "Gewichtete ESS",
-                        "Зважена ESS",
-                    ),
-                ),
+                (Quantity::Energy, l.tr(Msg::UmbrellaFreeEnergy)),
+                (Quantity::Mass, l.tr(Msg::LandscapeProbability)),
+                (Quantity::Support, l.tr(Msg::LandscapeWeightEss)),
             ] {
                 if ui.selectable_value(&mut self.mode, mode, title).changed() {
                     self.texture = None;
@@ -252,13 +223,9 @@ impl Map {
             if !draft.compare {
                 self.select = 0;
             }
-            ui.selectable_value(
-                &mut self.select,
-                0,
-                tr(l, "Inspect", "查看", "Examiner", "Prüfen", "Огляд"),
-            );
+            ui.selectable_value(&mut self.select, 0, l.tr(Msg::ToolInspect));
             ui.add_enabled_ui(edit && draft.compare, |ui| {
-                let tag = tr(l, "Draw", "框选", "Tracer", "Markieren", "Вибрати");
+                let tag = l.tr(Msg::LandscapeDraw);
                 ui.selectable_value(&mut self.select, 1, format!("{tag} A"));
                 ui.selectable_value(&mut self.select, 2, format!("{tag} B"));
             });
@@ -421,14 +388,7 @@ impl Map {
             }
             self.legend(ui, outer);
             self.inspect(ui, s);
-            ui.weak(tr(
-                l,
-                "Grey = no support. Side traces show marginal probabilities.",
-                "灰色表示没有有效样本，边缘曲线显示边际概率。",
-                "Gris sans observations. Marginales sur les côtés.",
-                "Grau ohne Daten. Randkurven zeigen Randverteilungen.",
-                "Сірі клітинки без даних. На краях — маргінальні ймовірності.",
-            ));
+            ui.weak(l.tr(Msg::LandscapeGreyNoSupportSideTraces));
         });
     }
 }
