@@ -139,6 +139,7 @@ impl LayoutChoice {
 /// Interface states `--ui-demo` can open at startup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum UiDemo {
+    Engines,
     LabScan,
     Params,
     Palette,

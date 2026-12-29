@@ -611,13 +611,13 @@ impl PanelController {
         }
     }
 
-    /// The Workbench's contents: presets, live parameters, annealing and the YAML editor.
     fn workbench_contents(
         ui: &mut egui::Ui,
         state: &mut StudioState,
         cur_step: u64,
         out: &mut PanelEvents,
     ) {
+        crate::ui::engine_picker::show(ui, state);
         let StudioState {
             chrome, sim, yaml, ..
         } = state;

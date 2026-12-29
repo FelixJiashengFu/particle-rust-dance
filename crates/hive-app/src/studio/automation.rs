@@ -38,6 +38,7 @@ pub fn apply_startup_overrides(
         chrome.panels.apply_preset(layout.to_preset());
     }
     match gui_args.ui_demo {
+        Some(UiDemo::Engines) => chrome.engine.open = true,
         Some(UiDemo::LabScan) => runtime.lab_open = true,
         Some(UiDemo::Params) => {
             chrome.left_tab = LeftTab::LiveParams;

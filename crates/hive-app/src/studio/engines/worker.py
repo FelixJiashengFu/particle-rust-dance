@@ -1,0 +1,138 @@
+"""Local, isolated Studio worker for periodic force-shifted LJ dynamics.
+
+One JSON initialization message followed by integer step counts. Simulation units are
+numerically mapped to nm, ps, dalton and kJ/mol in OpenMM and LJ units in LAMMPS.
+"""
+
+import json
+import sys
+
+import numpy as np
+
+
+class OpenMM:
+    def __init__(self, data):
+        import openmm as mm
+
+        system = mm.System()
+        system.setDefaultPeriodicBoxVectors(*np.diag(data["box"]))
+        expression = (
+            "step(rc-r)*4*eps*(u*(u-1)-c*(c-1)+6*(r/rc-1)*c*(2*c-1));"
+            "u=(sig/r)^6; c=(sig/rc)^6;"
+            "sig=sigma(t1,t2); eps=epsilon(t1,t2); rc=cutoff(t1,t2)"
+        )
+        pairs = np.asarray(data["pairs"], dtype=float)
+        n = len(data["masses"])
+        force = mm.CustomNonbondedForce(expression)
+        force.addPerParticleParameter("t")
+        for name, values in zip(["sigma", "epsilon", "cutoff"], pairs.T, strict=True):
+            force.addTabulatedFunction(name, mm.Discrete2DFunction(n, n, values))
+        force.setNonbondedMethod(mm.CustomNonbondedForce.CutoffPeriodic)
+        force.setCutoffDistance(float(max(pairs[:, 2])))
+        force.setUseLongRangeCorrection(False)
+        for kind in data["types"]:
+            system.addParticle(data["masses"][kind])
+            force.addParticle([kind])
+        system.addForce(force)
+        # Export full-step velocities, not leapfrog's half-step velocities.
+        verlet = mm.CustomIntegrator(data["dt"])
+        verlet.addComputePerDof("v", "v+0.5*dt*f/m")
+        verlet.addComputePerDof("x", "x+dt*v")
+        verlet.addComputePerDof("v", "v+0.5*dt*f/m")
+        self.context = mm.Context(system, verlet, mm.Platform.getPlatformByName("Reference"))
+        self.context.setPositions(data["positions"])
+        self.context.setVelocities(data["velocities"])
+        self.provider = f"OpenMM {mm.__version__} / Reference"
+
+    def advance(self, steps):
+        from openmm import unit
+
+        if steps:
+            self.context.getIntegrator().step(steps)
+        state = self.context.getState(positions=True, velocities=True, forces=True, energy=True)
+        units = unit.md_unit_system
+        return {
+            "positions": state.getPositions(asNumpy=True).value_in_unit_system(units).tolist(),
+            "velocities": state.getVelocities(asNumpy=True).value_in_unit_system(units).tolist(),
+            "forces": state.getForces(asNumpy=True).value_in_unit_system(units).tolist(),
+            "energy": state.getPotentialEnergy().value_in_unit_system(units),
+        }
+
+
+class Lammps:
+    def __init__(self, data):
+        from lammps import lammps
+
+        self.sim = sim = lammps(cmdargs=["-screen", "none", "-log", "none", "-nocite"])
+        if not sim.has_style("pair", "lj/smooth/linear"):
+            raise RuntimeError("LAMMPS needs the EXTRA-PAIR package (lj/smooth/linear)")
+        self.provider = f"LAMMPS {sim.version()} / lj/smooth/linear"
+        self.box = np.asarray(data["box"], dtype=float)
+        lx, ly, lz = self.box
+        cmd = sim.command
+        cmd("units lj")
+        cmd("atom_style atomic")
+        cmd("atom_modify map array sort 0 0.0")
+        cmd("boundary p p p")
+        cmd(f"region cell block 0 {lx} 0 {ly} 0 {lz} units box")
+        count = len(data["masses"])
+        cmd(f"create_box {count} cell")
+        for i, mass in enumerate(data["masses"], start=1):
+            cmd(f"mass {i} {float(mass)}")
+        n = len(data["positions"])
+        types = [int(t) + 1 for t in data["types"]]
+        positions = np.asarray(data["positions"], dtype=float).ravel()
+        velocities = np.asarray(data["velocities"], dtype=float).ravel()
+        if sim.create_atoms(n, list(range(1, n + 1)), types, positions, velocities) != n:
+            raise RuntimeError("LAMMPS did not accept every particle")
+        cutoff = max(float(pair[2]) for pair in data["pairs"])
+        cmd(f"pair_style lj/smooth/linear {cutoff}")
+        for i in range(count):
+            for j in range(i, count):
+                sigma, eps, rc = map(float, data["pairs"][i * count + j])
+                cmd(f"pair_coeff {i + 1} {j + 1} {eps} {sigma} {rc}")
+        cmd("fix verlet all nve")
+        cmd(f"timestep {float(data['dt'])}")
+        cmd("thermo_style custom step pe")
+        cmd("thermo_modify norm no lost error")
+        cmd("neigh_modify every 1 delay 0 check yes")
+
+    def advance(self, steps):
+        self.sim.command(f"run {steps} post no")
+
+        def gather(name, kind=1):
+            return np.ctypeslib.as_array(self.sim.gather_atoms(name, kind, 3)).reshape(-1, 3).copy()
+
+        x = gather("x") + self.box * gather("image", 0)
+        return {
+            "positions": x.tolist(),
+            "velocities": gather("v").tolist(),
+            "forces": gather("f").tolist(),
+            "energy": self.sim.get_thermo("pe"),
+        }
+
+
+def main():
+    data = json.loads(sys.stdin.readline())
+    engine = {"openmm": OpenMM, "lammps": Lammps}[data["engine"]](data)
+    step = 0
+    increment = 0
+    while True:
+        frame = engine.advance(increment)
+        step += increment
+        frame.update(step=step, provider=engine.provider)
+        print(json.dumps(frame, allow_nan=False, separators=(",", ":")), flush=True)
+        line = sys.stdin.readline()
+        if not line:
+            return
+        increment = int(line)
+        if not 0 < increment <= 100000:
+            raise ValueError("Step count out of range")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        print(json.dumps({"error": str(error)[:1000]}), flush=True)
+        sys.exit(1)

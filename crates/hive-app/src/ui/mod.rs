@@ -2,6 +2,7 @@ pub mod analytics_tab;
 pub mod annealing_tab;
 pub mod appearance_tab;
 pub mod dock;
+pub mod engine_picker;
 pub mod file_dialog;
 pub mod glass;
 pub mod i18n;

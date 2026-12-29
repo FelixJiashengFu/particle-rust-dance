@@ -1,0 +1,22 @@
+# Fixed-volume, periodic NVE example supported by all Studio engines.
+name: "Engine comparison | Lennard-Jones fluid"
+description: "216 particles, force-shifted Lennard-Jones interactions, full-step velocities."
+simulation:
+  count: 216
+  threeDimensions: true
+  size: { width: 7.6, height: 7.6, depth: 7.6 }
+  boundary: periodic
+  initialLattice: true
+  initTemperature: 0.7
+  minGridSize: 2.5
+  dT: 0.002
+  integrator: velocityVerlet
+  thermostat: none
+  maxVelocity: 100
+  maxForce: 100000
+  passesPerFrame: 4
+particles:
+  Ar: { color: "42B9F5", radius: 0.5, mass: 1, distribution: 1 }
+interactions:
+  lennardJones:
+    Ar-Ar: { sigma: 1.0, epsilon: 1.0, shiftedForceCutoff: 2.5 }

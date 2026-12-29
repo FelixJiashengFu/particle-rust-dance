@@ -3,6 +3,36 @@ use crate::ui::i18n::UiLang;
 use hive_core::builtin_presets;
 
 #[test]
+fn studio_cpu_engine_survives_step_reset_spawn_and_time_travel() {
+    use crate::studio::engines::{EngineChoice, DEMO};
+    let cfg = hive_core::parse_yaml_config(DEMO).unwrap();
+    let Ok(gpu) = GpuSimulation::new_headless(&cfg, 123) else {
+        return;
+    };
+    let sim = GpuSimHandle::new(gpu);
+    sim.select_engine(EngineChoice::Sparse, None).unwrap();
+    let (_, first) = sim.step_once_with_snapshot(true).unwrap().unwrap();
+    sim.step(5).unwrap();
+    assert_eq!(sim.step_count().unwrap(), 6);
+    sim.upload_snapshot(&first).unwrap().unwrap();
+    sim.step(2).unwrap();
+    assert_eq!(sim.step_count().unwrap(), 3);
+    sim.spawn_particle(0, [0.1, 0.2, 0.3], [0.; 3]).unwrap();
+    sim.step(1).unwrap();
+    assert_eq!(sim.readback_snapshot().unwrap().unwrap().len(), 217);
+    sim.reload_config(&cfg, &Default::default(), 987)
+        .unwrap()
+        .unwrap();
+    sim.step(1).unwrap();
+    assert_eq!(sim.step_count().unwrap(), 1);
+    assert_eq!(sim.readback_snapshot().unwrap().unwrap().len(), 216);
+    assert_eq!(sim.engine_status().unwrap().0, EngineChoice::Sparse);
+    sim.select_engine(EngineChoice::Native, None).unwrap();
+    sim.step(2).unwrap();
+    assert_eq!(sim.step_count().unwrap(), 3);
+}
+
+#[test]
 fn sim_mutex_reports_poison_once_without_toast_spam() {
     let handle = SimMutex::new(42u32);
     let cloned = handle.clone();
