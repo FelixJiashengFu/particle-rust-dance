@@ -1,5 +1,6 @@
 /target
 .venv/
+.engine-env/
 __pycache__/
 *.py[cod]
 **/*.rs.bk

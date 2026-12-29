@@ -1,5 +1,6 @@
 *.pdf binary
 *.ttf binary
+.github/windows/*.cmd text eol=crlf
 docs/USER-GUIDE.*.md text eol=lf
 .github/manual/*.typ text eol=lf
 tools/examples/umbrella/*.gz binary

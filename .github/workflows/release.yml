@@ -372,6 +372,7 @@ jobs:
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target\${{ matrix.target }}\release\${{ matrix.bin_name }}" "$stage\particle-dance.exe"
+          Copy-Item ".github/windows/*.cmd" -Destination $stage
           Set-Content -Path "$stage\particle-hive-rs.cmd" -Value '@"%~dp0particle-dance.exe" %*' -Encoding Ascii
           Copy-Item -Recurse "presets" "$stage\presets"
           Copy-Item -Recurse "docs" "$stage\docs"
@@ -410,7 +411,7 @@ jobs:
           if (-not $expectedScripts.Count -or (Compare-Object $expectedScripts $toolScripts)) {
             throw "Archive tools differ from the production scripts"
           }
-          foreach ($required in @("$pkgName/particle-dance.exe", "$pkgName/particle-hive-rs.cmd", "$pkgName/pyproject.toml", "$pkgName/tools/examples/shifted-lj.yml", "$pkgName/crates/hive-app/locales/reports.json")) {
+          foreach ($required in @("$pkgName/particle-dance.exe", "$pkgName/particle-hive-rs.cmd", "$pkgName/Studio-zh.cmd", "$pkgName/Try-Engines.cmd", "$pkgName/Install-Engines.cmd", "$pkgName/pyproject.toml", "$pkgName/tools/examples/engine-switch.yml", "$pkgName/tools/examples/shifted-lj.yml", "$pkgName/crates/hive-app/locales/reports.json")) {
             if ($entries -notcontains $required) {
               throw "Release archive is missing required entry: $required"
             }
