@@ -5,7 +5,9 @@ numerically mapped to nm, ps, dalton and kJ/mol in OpenMM and LJ units in LAMMPS
 """
 
 import json
+import os
 import sys
+from pathlib import Path
 
 import numpy as np
 
@@ -59,11 +61,33 @@ class OpenMM:
         }
 
 
+def start_with_mpich_fallback(factory):
+    args = ["-screen", "none", "-log", "none", "-nocite"]
+    try:
+        return factory(cmdargs=args)
+    except OSError as error:
+        # PyPI installs MPICH under the venv, outside some Unix loader search paths.
+        # Preserve working system installations and never search the current directory.
+        name = {"linux": "libmpi.so.12", "darwin": "libmpi.12.dylib"}.get(sys.platform)
+        if not name or name not in str(error):
+            raise
+        library = Path(sys.prefix) / "lib" / name
+        if not library.is_absolute() or not library.is_file():
+            raise
+        import ctypes
+
+        ctypes.CDLL(str(library), mode=ctypes.RTLD_GLOBAL)
+        return factory(cmdargs=args)
+
+
 def open_lammps():
+    if sys.platform == "linux":
+        # This worker has a single MPI rank. Some VMs expose unusable RDMA interfaces.
+        os.environ.setdefault("UCX_TLS", "self,sm,tcp")
     try:
         from lammps import lammps
 
-        return lammps(cmdargs=["-screen", "none", "-log", "none", "-nocite"])
+        return start_with_mpich_fallback(lammps)
     except (ImportError, OSError) as error:
         dependency = (
             "The Windows wheel needs the Microsoft MPI runtime (msmpisetup.exe)."
