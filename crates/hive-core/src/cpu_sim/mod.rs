@@ -1,4 +1,5 @@
 mod barostat;
+mod brush;
 mod checkpoint;
 mod ensemble;
 mod exact;
@@ -31,6 +32,7 @@ use self::forces::{CpuPairCache, ExactScratch, FarField, ForceChunkScratch};
 use self::neighbor_list::NeighborList;
 use self::spatial_grid::SpatialGrid;
 
+pub use self::brush::{BrushMode, BrushState};
 pub use self::recording::StatsSample;
 pub(crate) use self::spatial_grid::pos_to_cell_id;
 
@@ -51,6 +53,7 @@ pub struct CpuSimulation {
     base_config: SimulationConfig,
     effective_config: SimulationConfig,
     overrides: RuntimeOverrides,
+    brush: BrushState,
     particles: Vec<ParticleGpu>,
     aux: Vec<AuxParticleGpu>,
     grid: SpatialGrid,
@@ -149,8 +152,9 @@ impl CpuSimulation {
         engine: CpuEngine,
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(
-            aux.len() == particles.len(),
-            "one primary auxiliary record is required per particle"
+            aux.len() == particles.len()
+                || (config.simulation.compensated_drift && aux.len() == 3 * particles.len()),
+            "invalid auxiliary particle layout"
         );
         ensure_features_fit(config)?;
         if config.simulation.compensated_drift {
@@ -164,6 +168,7 @@ impl CpuSimulation {
             base_config: config.clone(),
             effective_config: config.clone(),
             overrides: RuntimeOverrides::default(),
+            brush: BrushState::default(),
             particles,
             aux,
             grid: SpatialGrid::for_engine(engine),

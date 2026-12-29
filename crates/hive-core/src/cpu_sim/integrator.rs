@@ -152,6 +152,9 @@ impl CpuSimulation {
         self.update_grid();
         self.compute_local_counts();
         self.last_virial = self.compute_all_forces();
+        if self.brush.mode != super::BrushMode::Off {
+            self.apply_brush(params.rng_key, params.step_idx);
+        }
 
         // Stage 2: Second velocity half-step, thermostat, and velocity clamp
         if params.integrator != IntegratorMode::Fire {

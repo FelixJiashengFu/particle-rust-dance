@@ -1,5 +1,54 @@
 use hive_core::{parse_yaml_config, CpuEngine, CpuSimulation, SimulationConfig};
 
+#[test]
+fn transferring_a_live_run_preserves_clock_residuals_thermostat_and_seed() {
+    let mut cfg = fluid();
+    cfg.simulation.compensated_drift = true;
+    let seed = (1_u64 << 48) + 8;
+    let mut active = CpuSimulation::new(&cfg, seed);
+    active.step(8);
+    let state = active.engine_state();
+    assert_ne!(state.nose_hoover_xi, 0.0);
+    let mut next = CpuSimulation::from_live_state(
+        &cfg,
+        active.config(),
+        &Default::default(),
+        seed,
+        CpuEngine::Sparse,
+        state,
+    )
+    .unwrap();
+    active.step(3);
+    next.step(3);
+    assert!(next.engine_state().to_bytes() == active.engine_state().to_bytes());
+}
+
+#[test]
+fn cpu_brush_applies_a_periodic_kick_and_stops_when_released() {
+    use hive_core::{BrushMode, BrushState, ThermostatMode};
+    let mut cfg = fluid();
+    cfg.simulation.count = 1;
+    cfg.simulation.thermostat = ThermostatMode::None;
+    let mut frame = CpuSimulation::new(&cfg, 11).snapshot();
+    frame.positions[0] = [0.25, 2.0, 0.0];
+    frame.velocities[0] = [0.; 3];
+    let mut sim = CpuSimulation::from_snapshot(&cfg, &frame, 11).unwrap();
+    sim.set_brush(BrushState {
+        mode: BrushMode::Attract,
+        position: [15.75, 2., 0.],
+        radius: 1.,
+        strength: 8.,
+        ..Default::default()
+    });
+    sim.step(1);
+    let kick = sim.snapshot();
+    assert!((kick.forces[0][0] + 4.).abs() < 1e-6);
+    assert!(kick.velocities[0][0] < 0.0);
+    sim.set_brush(BrushState::default());
+    sim.step(1);
+    assert_eq!(sim.snapshot().forces[0], [0.; 3]);
+}
+
 fn fluid() -> SimulationConfig {
     parse_yaml_config(
         r#"
