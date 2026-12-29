@@ -61,6 +61,43 @@ fn energy(sim: &GpuSimulation) -> f64 {
 }
 
 #[test]
+fn cpu_frames_update_the_viewport_without_resetting_the_timeline() {
+    let cfg = fluid(|cfg| cfg.simulation.thermostat = ThermostatMode::NoseHoover);
+    let seed = 5 + (1_u64 << 40);
+    let Ok(mut gpu) = GpuSimulation::new_headless(&cfg, seed) else {
+        eprintln!("No wgpu adapter, skipping cross-engine test");
+        return;
+    };
+    gpu.step(4);
+    let (epoch, generation) = (gpu.sim_epoch(), gpu.buffer_generation());
+    assert_eq!(gpu.seed(), seed);
+    let mut cpu = hive_core::CpuSimulation::from_live_state(
+        gpu.base_config(),
+        gpu.config(),
+        gpu.overrides(),
+        gpu.seed(),
+        hive_core::CpuEngine::Sparse,
+        gpu.engine_state().unwrap(),
+    )
+    .unwrap();
+    for n in [2, 4, 6] {
+        cpu.step(n);
+        let frame = cpu.engine_state();
+        gpu.present_engine_state(&frame).unwrap();
+        assert_eq!(
+            (gpu.sim_epoch(), gpu.buffer_generation()),
+            (epoch, generation)
+        );
+        assert!(gpu.engine_state().unwrap().to_bytes() == frame.to_bytes());
+        assert_eq!(gpu.readback_snapshot().unwrap().step, cpu.step_count());
+    }
+    gpu.resume_gpu();
+    gpu.step(1);
+    assert_eq!(gpu.step_count(), 17);
+    assert!(gpu.readback_stats().unwrap().sum_pe.is_finite());
+}
+
+#[test]
 fn a_restored_run_keeps_the_energy_and_the_trajectory() {
     let cfg = fluid(|cfg| cfg.simulation.thermostat = ThermostatMode::None);
     let Some([mut whole, mut continued]) = restored(&cfg, 200) else {

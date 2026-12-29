@@ -79,7 +79,7 @@ pub struct GpuSimulation {
     pub(super) has_convert_to: bool,
     pub(super) step_count: u64,
     pub(super) sim_time: f64,
-    pub(super) rng_seed: u32,
+    seed: u64,
     pub(super) grid_dirty: bool,
     pub(super) forces_dirty: bool,
     pub(super) local_count_fresh: bool,
@@ -108,7 +108,7 @@ struct InitialPackedState {
     next_orig_id: u32,
     step_count: u64,
     sim_time: f64,
-    rng_seed: u32,
+    seed: u64,
 }
 
 impl GpuSimulation {
@@ -145,7 +145,7 @@ impl GpuSimulation {
                 next_orig_id: particle_count,
                 step_count: 0,
                 sim_time: 0.0,
-                rng_seed: hive_core::potentials::derive_rng_seed(seed),
+                seed,
             },
         )?;
         sim.initialize_forces();
@@ -173,7 +173,7 @@ impl GpuSimulation {
                 next_orig_id,
                 step_count: snapshot.step,
                 sim_time: snapshot.sim_time,
-                rng_seed: hive_core::potentials::derive_rng_seed(snapshot.step),
+                seed: snapshot.step,
             },
         )?;
         sim.refresh_snapshot_stats();
@@ -247,7 +247,7 @@ impl GpuSimulation {
             has_convert_to,
             step_count: state.step_count,
             sim_time: state.sim_time,
-            rng_seed: state.rng_seed,
+            seed: state.seed,
             grid_dirty: true,
             forces_dirty: true,
             local_count_fresh: false,
@@ -360,6 +360,15 @@ impl GpuSimulation {
         self.step_count
     }
 
+    /// The active run's input seed, including when it came from an imported frame.
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    fn rng_seed(&self) -> u32 {
+        hive_core::potentials::derive_rng_seed(self.seed)
+    }
+
     pub fn sim_time(&self) -> f64 {
         self.sim_time
     }
@@ -400,7 +409,7 @@ impl GpuSimulation {
     pub(super) fn build_step_uniforms(&self, step_idx: u64) -> SimUniformsGpu {
         let mut u = self
             .effective_config
-            .to_gpu_uniforms(step_idx, self.rng_seed);
+            .to_gpu_uniforms(step_idx, self.rng_seed());
         u.counts[0] = self.particle_count;
         let (target_v2, target_strength) = self
             .effective_config
