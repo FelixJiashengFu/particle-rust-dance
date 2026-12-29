@@ -170,10 +170,14 @@ class ResearchMCPNativeAdaptersTests(unittest.TestCase):
             self.assertNotIn("secret_key", ss_lab)
 
             sf_lab = structure_factor_data(root_fd, "rich-lab", seed=17, offset=0, limit=1, condition=0)
+            self.assertEqual(sf_lab["status"], "available")
+            self.assertEqual(sf_lab["available_seeds"], [17])
             self.assertEqual(sf_lab["rows"][0]["h"], -1)
             self.assertEqual(sf_lab["rows"][0]["s_k"], 1.25)
             self.assertEqual(sf_lab["next_offset"], 1)
             sf_lab_c1 = structure_factor_data(root_fd, "rich-lab", condition=1)
+            self.assertEqual(sf_lab_c1["status"], "available")
+            self.assertEqual(sf_lab_c1["available_seeds"], [17])
             self.assertEqual(len(sf_lab_c1["rows"]), 1)
             self.assertEqual(sf_lab_c1["rows"][0]["h"], -2)
 
@@ -392,6 +396,40 @@ class ResearchMCPNativeAdaptersTests(unittest.TestCase):
             pc_legacy8 = paired_comparison_data(root_fd, "legacy-lab", 0, 1, "angle_rms_deg")
             self.assertEqual(pc_legacy8["caveats"]["inconclusive_conditions"], [])
             self.assertEqual(pc_legacy8["caveats"]["not_equilibrated_conditions"], [])
+
+    def test_lab_structure_factor_status_and_available_seeds(self) -> None:
+        from research_mcp import _directory, structure_factor_data
+
+        empty_lab = make_rich_lab_bundle(self.root, "empty-modes-lab")
+        (empty_lab / "modes.csv").write_text("condition,seed,step,h,k,l,kx,ky,kz,s_k\n", encoding="utf-8")
+        c0_only = make_rich_lab_bundle(self.root, "c0-only-modes-lab")
+        (c0_only / "modes.csv").write_text(
+            "condition,seed,step,h,k,l,kx,ky,kz,s_k\n0,17,20,-1,0,0,-0.5,0.0,0.0,1.25\n", encoding="utf-8"
+        )
+        with _directory(self.root) as root_fd:
+            unexp = structure_factor_data(root_fd, "rich-lab", seed=42, condition=0)
+            self.assertEqual(unexp["status"], "unavailable")
+            self.assertEqual(unexp["reason"], "seed_not_exported")
+            self.assertEqual(unexp["condition"], 0)
+            self.assertEqual(unexp["seed"], 42)
+            self.assertEqual(unexp["available_seeds"], [17])
+            self.assertEqual(unexp["rows"], [])
+            self.assertIsNone(unexp["next_offset"])
+            self.assertTrue(unexp["message"] and str(self.root) not in unexp["message"])
+
+            past = structure_factor_data(root_fd, "rich-lab", seed=17, offset=10, limit=5, condition=0)
+            self.assertEqual(past["status"], "available")
+            self.assertEqual(past["available_seeds"], [17])
+            self.assertEqual(past["rows"], [])
+            self.assertIsNone(past["next_offset"])
+
+            for study, cond in (("empty-modes-lab", 0), ("empty-modes-lab", None), ("c0-only-modes-lab", 1)):
+                no_modes = structure_factor_data(root_fd, study, seed=17, condition=cond)
+                self.assertEqual(no_modes["status"], "unavailable")
+                self.assertEqual(no_modes["reason"], "modes_not_exported")
+                self.assertEqual(no_modes["available_seeds"], [])
+                self.assertEqual(no_modes["rows"], [])
+                self.assertIsNone(no_modes["next_offset"])
 
     @unittest.skipUnless(os.environ.get("HIVE_BIN"), "requires HIVE_BIN for native CLI parity")
     def test_paired_comparison_cli_parity_with_native_binary(self) -> None:

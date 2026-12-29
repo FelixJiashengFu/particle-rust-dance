@@ -468,6 +468,7 @@ def lab_modes_stream(
     seed: int | None,
     need_step: bool,
     need_k: bool,
+    available_seeds: set[int] | None = None,
 ) -> Iterator[tuple[list[str], int | None, float | None, float | None]]:
     for rec in records:
         _require(len(rec) == len(LAB_MODES))
@@ -475,6 +476,8 @@ def lab_modes_stream(
         row_seed = parse_lab_key_int(rec[1])
         if condition is not None and row_cond != condition:
             continue
+        if available_seeds is not None:
+            available_seeds.add(row_seed)
         if seed is not None and row_seed != seed:
             continue
         step = parse_required_int(rec[2]) if need_step else None

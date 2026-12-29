@@ -337,8 +337,9 @@ def _read_lab_modes_csv(
     offset: int,
     limit: int,
     query: CurveQuery | None = None,
-) -> tuple[list[dict[str, int | float]], int | None, int, int]:
+) -> tuple[tuple[list[dict[str, int | float]], int | None, int, int], list[int]]:
     active = query or CurveQuery()
+    seen_seeds: set[int] = set()
     with _read(directory, "modes.csv", MAX_CSV) as src:
         records = csv.reader(src, strict=True)
         keys = tuple(next(records, ()))
@@ -346,10 +347,45 @@ def _read_lab_modes_csv(
         cols = validate_columns_against_header(active.columns, keys)
         need_step = active.min_step is not None or active.max_step is not None
         need_k = active.min_k is not None or active.max_k is not None
-        stream = lab_modes_stream(records, condition, seed, need_step, need_k)
+        stream = lab_modes_stream(records, condition, seed, need_step, need_k, seen_seeds)
         page_recs, total_rows, matched_rows, next_offset = paginate_curve_items(stream, active, offset, limit)
         rows = [project_row(_parse_lab_mode_row(rec), cols) for rec in page_recs]
-        return rows, next_offset, total_rows, matched_rows
+        return (rows, next_offset, total_rows, matched_rows), sorted(seen_seeds)
+
+
+def _lab_structure_factor(
+    directory: int,
+    meta: dict[str, Any],
+    conditions: list[dict[str, Any]],
+    study: str,
+    condition: int | None,
+    seed: int | None,
+    offset: int,
+    limit: int,
+    query: CurveQuery,
+) -> dict[str, Any]:
+    if condition is not None:
+        _resolve_condition(meta, conditions, condition)
+    if seed is not None:
+        _require(seed in meta["seeds"])
+    extra: dict[str, Any] = dict(condition=condition, seed=seed)
+    try:
+        os.stat("modes.csv", dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        msg = "This lab bundle does not contain modes.csv."
+        return _unavailable_curve(study, "lab", "modes_csv_missing", msg, available_seeds=[], **extra)
+    res, avail = _read_lab_modes_csv(directory, condition, seed, offset, limit, query)
+    if not avail:
+        scope = f" for condition {condition}" if condition is not None else ""
+        msg = f"No reciprocal-space modes were exported in modes.csv{scope}."
+        return _unavailable_curve(study, "lab", "modes_not_exported", msg, available_seeds=[], **extra)
+    if seed is not None and seed not in avail:
+        shown = ", ".join(map(str, avail[:10])) + (", ..." if len(avail) > 10 else "")
+        msg = f"Seed {seed} was not exported to modes.csv; query an exported seed ({shown})."
+        return _unavailable_curve(study, "lab", "seed_not_exported", msg, available_seeds=avail, **extra)
+    return _curve_payload(
+        study, offset, res, study_kind="lab", status="available", available_seeds=avail, **extra
+    )
 
 
 def structure_factor_data(
@@ -385,18 +421,9 @@ def structure_factor_data(
             assert seed is not None
             return _curve(root, study, seed, "sk", offset, limit, query=query)
         if kind == "lab":
-            if condition is not None:
-                _resolve_condition(meta, conditions, condition)
-            if seed is not None:
-                _require(seed in meta["seeds"])
-            try:
-                os.stat("modes.csv", dir_fd=directory, follow_symlinks=False)
-            except FileNotFoundError:
-                return _unavailable_curve(
-                    study, "lab", "modes_csv_missing", "This lab bundle does not contain modes.csv."
-                )
-            res = _read_lab_modes_csv(directory, condition, seed, offset, limit, query)
-            return _curve_payload(study, offset, res, study_kind="lab", condition=condition, seed=seed)
+            return _lab_structure_factor(
+                directory, meta, conditions, study, condition, seed, offset, limit, query
+            )
         if kind == "sweep":
             cond = _resolve_condition(meta, conditions, condition)
             return sweep_structure_factor(
