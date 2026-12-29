@@ -396,6 +396,12 @@ class ResearchMCPQueryFiltersAndWindowingTests(unittest.TestCase):
                 ),
                 lambda: study_conditions_data(root_fd, "lab-01", equilibration_status="maybe"),
                 lambda: study_conditions_data(root_fd, "sweep-01", caveat_filter={"unknown_flag": True}),
+                lambda: study_conditions_data(root_fd, "sweep-01", caveat_filter={"unstable_runs": 1}),  # type: ignore[dict-item]
+                lambda: study_conditions_data(
+                    root_fd,
+                    "sweep-01",
+                    caveat_filter={"unconverged_observables": []},  # type: ignore[dict-item]
+                ),
                 lambda: study_conditions_data(root_fd, "sweep-01", observables=["no_such_metric"]),
                 lambda: study_conditions_data(root_fd, "sweep-01", sort_by="no_such_field"),
                 lambda: study_conditions_data(root_fd, "sweep-01", sort_order="sideways"),
@@ -431,7 +437,7 @@ class ResearchMCPQueryFiltersAndWindowingTests(unittest.TestCase):
                         "study_conditions",
                         study="sweep-01",
                         param_filters={"temperature": 1.0},
-                        caveat_filter={"any_drift_significant": False},
+                        caveat_filter={"any_drift_significant": False, "unstable_runs": False},
                         observables=["order_parameters.q6_global"],
                         sort_by="order_parameters.q6_global",
                         sort_order="desc",
