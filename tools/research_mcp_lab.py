@@ -22,7 +22,7 @@ LAB_OBSERVABLE_SUMMARY_FLOAT_FIELDS = (
     "mean_g",
 )
 LAB_WARNING_RE = re.compile(r"[a-z0-9_:-]{1,64}")
-METRIC_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+METRIC_RE = re.compile(r"\A[A-Za-z0-9_.#-]{1,128}\Z")
 
 
 def _require(condition: object) -> None:
