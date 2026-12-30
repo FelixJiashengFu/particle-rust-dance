@@ -88,6 +88,30 @@ impl Controls {
         }
         let state = &mut session.state;
         let picker = &mut state.chrome.engine;
+        // F8 is a live handover, never a reload. Ignore repeats, text entry,
+        // modal windows, replay, and a provider that is still connecting.
+        if !picker.open
+            && picker.connecting.is_none()
+            && picker.requested.is_none()
+            && !state.sim.is_replaying()
+            && !state.runtime.has_gpu_fault()
+            && matches!(picker.active, EngineChoice::Native | EngineChoice::Cuda)
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.memory(|m| m.top_modal_layer().is_none() && m.focused().is_none())
+            && ctx.input_mut(|i| {
+                i.events.iter().any(|e| {
+                    matches!(e, egui::Event::Key {
+                    key: egui::Key::F8, pressed: true, repeat: false, modifiers, ..
+                } if modifiers.is_none())
+                }) && i.consume_key(egui::Modifiers::NONE, egui::Key::F8)
+            })
+        {
+            picker.requested = Some(if picker.active == EngineChoice::Native {
+                EngineChoice::Cuda
+            } else {
+                EngineChoice::Native
+            });
+        }
         let pending = picker.connecting.take();
         let Some(choice) = pending.or_else(|| picker.requested.take()) else {
             return;

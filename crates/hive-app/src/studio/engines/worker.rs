@@ -107,9 +107,64 @@ pub(super) struct Worker {
     _dir: tempfile::TempDir,
 }
 
+// The local CUDA build can start the official LAMMPS/Kokkos library in WSL.
+// The process environment is controlled by the launcher, never by a model.
+fn command(path: Option<&Path>, provider: &str) -> Result<std::process::Command> {
+    if provider == "lammps" && std::env::var_os("PARTICLE_DANCE_LAMMPS_WSL").is_some() {
+        #[cfg(not(windows))]
+        bail!("The WSL launcher is only supported on Windows");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let root = std::env::var("PARTICLE_DANCE_LAMMPS_WSL")?;
+            ensure!(
+                (root.starts_with('/') || root == "home")
+                    && !root.contains("..")
+                    && root
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)),
+                "Invalid WSL engine root"
+            );
+            let mode =
+                std::env::var("PARTICLE_DANCE_KOKKOS_MODE").unwrap_or_else(|_| "mixed".to_owned());
+            ensure!(
+                matches!(mode.as_str(), "mixed" | "double" | "single" | "cpu"),
+                "Unknown Kokkos mode"
+            );
+            let system = std::env::var_os("SystemRoot").context("Missing Windows root")?;
+            let mut cmd = std::process::Command::new(Path::new(&system).join("System32/wsl.exe"));
+            let (cwd, entry) = if root == "home" {
+                (
+                    "~",
+                    ".local/share/particle-dance/lammps-kk-20260930/run-kk.sh",
+                )
+            } else {
+                (root.as_str(), "./run-kk.sh")
+            };
+            cmd.args([
+                "-d",
+                "Ubuntu",
+                "--cd",
+                cwd,
+                "--exec",
+                "/bin/bash",
+                entry,
+                &mode,
+                "--binary-v1",
+            ]);
+            cmd.creation_flags(0x0800_0000);
+            return Ok(cmd);
+        }
+    }
+    let path = path.context("No Python interpreter selected")?;
+    let mut cmd = interpreter(path.to_str().context("Invalid Python path")?)?;
+    cmd.args(["-c", include_str!("worker.py"), "--binary-v1"]);
+    Ok(cmd)
+}
+
 impl Worker {
-    pub fn start(path: &Path, count: usize) -> Result<Self> {
-        let mut cmd = interpreter(path.to_str().context("Invalid Python path")?)?;
+    pub fn start(path: Option<&Path>, count: usize, provider: &str) -> Result<Self> {
+        let mut cmd = command(path, provider)?;
         let dir = tempfile::Builder::new()
             .prefix("particle-engine-")
             .tempdir()?;
@@ -117,7 +172,6 @@ impl Worker {
         let (output, frames) = mpsc::channel();
         let child = cmd
             .current_dir(dir.path())
-            .args(["-c", include_str!("worker.py"), "--binary-v1"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

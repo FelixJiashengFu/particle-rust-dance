@@ -170,5 +170,50 @@ class TestLocalEngines(unittest.TestCase):
                     self.assertAlmostEqual(x, y, places=6)
 
 
+class TestPlatformSelection(unittest.TestCase):
+    def test_unknown_platform_or_device_never_falls_back(self):
+        worker = runpy.run_path(str(WORKER))
+        with patch.dict(os.environ, PARTICLE_DANCE_OPENMM_PLATFORM="unknown"):
+            with self.assertRaisesRegex(ValueError, "platform"):
+                worker["OpenMM"](REQUEST)
+        with patch.dict(os.environ, PARTICLE_DANCE_EXPECT_GPU="RTX 2080"):
+            with self.assertRaisesRegex(RuntimeError, "Requested GPU"):
+                worker["check_device"]("Another device")
+            worker["check_device"]("NVIDIA GeForce RTX 2080")
+
+    @unittest.skipUnless(os.getenv("HIVE_TEST_OPENMM_CUDA") == "1", "requires an NVIDIA test host")
+    def test_cuda_mixed_and_double_integrate_the_same_periodic_pair(self):
+        # Studio sends f32 interaction coefficients. Exercise both its
+        # multi-species table and the one-species benchmark expression.
+        table = np.asarray(REQUEST["pairs"], dtype=np.float32).astype(float).tolist()
+        self.check_cuda_pair(dict(REQUEST, pairs=table))
+        self.check_cuda_pair(dict(REQUEST, masses=[1.0], pairs=table[:1], types=[0, 0, 0]))
+
+    def check_cuda_pair(self, data):
+        with patch.dict(os.environ, PARTICLE_DANCE_OPENMM_PLATFORM="Reference"):
+            reference = run("openmm", data)
+        for precision in ("mixed", "double"):
+            with (
+                self.subTest(precision=precision, species=len(data["masses"])),
+                patch.dict(
+                    os.environ,
+                    PARTICLE_DANCE_OPENMM_PLATFORM="CUDA",
+                    PARTICLE_DANCE_OPENMM_PRECISION=precision,
+                ),
+            ):
+                frames = run("openmm", data)
+                for expected, actual in zip(reference, frames, strict=True):
+                    self.assertIn(f"CUDA 0 / {precision} /", actual["provider"])
+                    self.assertEqual(expected["step"], actual["step"])
+                    for key in ("positions", "velocities", "forces", "energy"):
+                        # Mixed CUDA computes forces in single precision. The
+                        # stricter Reference assertions above stay unchanged.
+                        limit = 1e-8
+                        if precision == "mixed":
+                            limit = 2e-5 if key == "forces" else 1e-6
+                        np.testing.assert_allclose(actual[key], expected[key], atol=limit, rtol=0)
+                self.assertGreater(frames[1]["positions"][0][0], REQUEST["box"][0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,8 @@
 *.pdf binary
+*.ptx.gz binary
+*.cuh text eol=lf
+benchmarks/*/*.sh text eol=lf
+docs/RTX2080-Comparison.*.html text eol=lf
 benchmarks/*/*.zip binary
 benchmarks/*/*.py text eol=lf
 benchmarks/*/*.md text eol=lf

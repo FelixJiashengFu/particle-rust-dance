@@ -160,8 +160,12 @@ pub(super) struct Connection {
 }
 
 impl Connection {
-    pub fn start(gpu: &GpuSimulation, choice: EngineChoice, path: &Path) -> Result<Self> {
+    pub fn start(gpu: &GpuSimulation, choice: EngineChoice, path: Option<&Path>) -> Result<Self> {
         choice.check(gpu.config(), gpu.particle_count())?;
+        ensure!(
+            !choice.needs_python() || path.is_some(),
+            "Select a Python interpreter with the requested engine installed."
+        );
         let start = gpu.engine_state()?;
         let n = start.particles.len();
         ensure!(n > 0, "The current frame is empty.");
@@ -176,7 +180,7 @@ impl Connection {
             "External engines require unique particle IDs."
         );
         let request = Request::new(gpu.config(), &start, choice)?;
-        let worker = Worker::start(path, n)?;
+        let worker = Worker::start(path, n, request.engine)?;
         worker.submit(serde_json::to_vec(&request)?)?;
         let engine = Box::new(External {
             worker,

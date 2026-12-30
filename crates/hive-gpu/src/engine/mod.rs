@@ -412,7 +412,9 @@ impl GpuSimulation {
         self.pipelines.prefix_sum.cached_count()
     }
 
-    pub(super) fn build_step_uniforms(&self, step_idx: u64) -> SimUniformsGpu {
+    /// Effective parameters for a step, including live brush, seed and annealing.
+    /// The CUDA backend uses the same packed values as the WGSL dispatch.
+    pub fn build_step_uniforms(&self, step_idx: u64) -> SimUniformsGpu {
         let mut u = self
             .effective_config
             .to_gpu_uniforms(step_idx, self.rng_seed());
