@@ -10,12 +10,23 @@ use hive_core::{
 };
 use hive_gpu::GpuSimulation;
 
+mod auto;
+mod cuda;
 mod external;
 mod worker;
+
+/// The actual native CUDA launch plan used for the last benchmark batch.
+#[derive(serde::Serialize)]
+pub(crate) struct CudaDispatch {
+    threads_per_particle: u32,
+    graph_steps: u32,
+}
 
 pub(crate) const DEMO: &str = include_str!("../../../../tools/examples/engine-switch.yml");
 pub(crate) const DIRECT_LIMIT: u32 = 4096;
 pub(crate) const EXTERNAL_LIMIT: u32 = 8192;
+pub(crate) const AUTO_GRID: &str = "Rayon · CPU Auto → Grid";
+pub(crate) const AUTO_SPARSE: &str = "Rayon · CPU Auto → Sparse";
 
 #[derive(Debug)]
 pub(crate) struct Unsupported(pub Msg);
@@ -31,8 +42,11 @@ impl std::error::Error for Unsupported {}
 #[derive(Debug, Default, Clone, Copy, Eq, PartialEq, clap::ValueEnum)]
 pub(crate) enum EngineChoice {
     #[default]
-    #[value(alias = "gpu")]
+    #[value(alias = "gpu", alias = "wgpu")]
     Native,
+    Cuda,
+    #[value(name = "cpu-auto")]
+    Auto,
     Cpu,
     #[value(name = "cpu-sparse")]
     Sparse,
@@ -44,8 +58,10 @@ pub(crate) enum EngineChoice {
 }
 
 impl EngineChoice {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Native,
+        Self::Cuda,
+        Self::Auto,
         Self::Cpu,
         Self::Sparse,
         Self::Direct,
@@ -55,6 +71,16 @@ impl EngineChoice {
 
     pub fn external(self) -> bool {
         matches!(self, Self::Openmm | Self::Lammps)
+    }
+
+    pub(crate) fn uses_wsl(self) -> bool {
+        cfg!(windows)
+            && self == Self::Lammps
+            && std::env::var_os("PARTICLE_DANCE_LAMMPS_WSL").is_some()
+    }
+
+    pub(crate) fn needs_python(self) -> bool {
+        self.external() && !self.uses_wsl()
     }
 
     fn cpu(self) -> Option<CpuEngine> {
@@ -67,6 +93,9 @@ impl EngineChoice {
     }
 
     pub fn check(self, cfg: &SimulationConfig, count: u32) -> Result<(), Unsupported> {
+        if self == EngineChoice::Cuda && !cuda::supported(cfg, count) {
+            return Err(Unsupported(Msg::EngineCudaLimit));
+        }
         if self == Self::Direct && count > DIRECT_LIMIT {
             return Err(Unsupported(Msg::EngineDirectHint));
         }
@@ -82,6 +111,7 @@ impl EngineChoice {
 
 enum Solver {
     Gpu,
+    Cuda(Option<Box<cuda::Simulation>>),
     Cpu(EngineChoice, Option<Box<CpuSimulation>>),
     External(Box<external::External>),
 }
@@ -89,6 +119,7 @@ enum Solver {
 pub(crate) struct Live {
     pub gpu: GpuSimulation,
     solver: Solver,
+    cuda_cache: cuda::Cache,
     pending: Option<Box<external::Connection>>,
     brush: BrushState,
     pub failure: Option<String>,
@@ -99,13 +130,19 @@ fn transfer(
     choice: EngineChoice,
     brush: BrushState,
 ) -> Result<Box<CpuSimulation>> {
+    let state = gpu.engine_state()?;
+    let engine = if choice == EngineChoice::Auto {
+        auto::choose(gpu, &state)?
+    } else {
+        choice.cpu().context("Expected a CPU engine")?
+    };
     let mut cpu = CpuSimulation::from_live_state(
         gpu.base_config(),
         gpu.config(),
         gpu.overrides(),
         gpu.seed(),
-        choice.cpu().context("Expected a CPU engine")?,
-        gpu.engine_state()?,
+        engine,
+        state,
     )?;
     cpu.set_brush(brush);
     Ok(Box::new(cpu))
@@ -116,6 +153,7 @@ impl Live {
         Self {
             gpu,
             solver: Solver::Gpu,
+            cuda_cache: cuda::Cache::default(),
             pending: None,
             brush: BrushState::default(),
             failure: None,
@@ -125,6 +163,7 @@ impl Live {
     pub fn current(&self) -> EngineChoice {
         match &self.solver {
             Solver::Gpu => EngineChoice::Native,
+            Solver::Cuda(_) => EngineChoice::Cuda,
             Solver::Cpu(kind, _) => *kind,
             Solver::External(ext) => ext.choice,
         }
@@ -133,13 +172,34 @@ impl Live {
     pub fn provider(&self) -> &str {
         match &self.solver {
             Solver::Gpu => self.gpu.adapter_name(),
+            Solver::Cuda(Some(cuda)) => cuda.name(),
+            Solver::Cuda(None) => "Particle/Dance CUDA",
+            Solver::Cpu(EngineChoice::Auto, Some(cpu)) => match cpu.engine() {
+                CpuEngine::Sparse => AUTO_SPARSE,
+                _ => AUTO_GRID,
+            },
             Solver::Cpu(_, _) => "Particle/Dance · Rayon",
             Solver::External(ext) => &ext.provider,
         }
     }
 
+    pub(crate) fn cuda_dispatch(&self) -> Option<CudaDispatch> {
+        match &self.solver {
+            Solver::Cuda(Some(cuda)) => Some(cuda.dispatch()),
+            _ => None,
+        }
+    }
+
     pub fn cancel_connection(&mut self) {
         self.pending = None;
+        self.cuda_cache.cancel();
+    }
+
+    fn activate(&mut self, solver: Solver) {
+        if let Solver::Cuda(Some(old)) = std::mem::replace(&mut self.solver, solver) {
+            self.cuda_cache.park(*old);
+        }
+        self.failure = None;
     }
 
     /// Keep rendering the current solver while a Python package imports and prepares
@@ -149,22 +209,28 @@ impl Live {
         choice: EngineChoice,
         python: Option<&Path>,
     ) -> Result<bool> {
+        if choice == EngineChoice::Cuda && choice != self.current() {
+            self.pending = None;
+            choice.check(self.gpu.config(), self.gpu.particle_count())?;
+            if !self.cuda_cache.prepare()? {
+                return Ok(false);
+            }
+        } else {
+            self.cuda_cache.cancel();
+        }
         if !choice.external() || choice == self.current() {
             self.select(choice, python)?;
             return Ok(true);
         }
         if let Some(mut pending) = self.pending.take().filter(|p| p.engine.choice == choice) {
             if pending.ready(&self.gpu, false)? {
-                self.solver = Solver::External(pending.engine);
-                self.failure = None;
+                self.activate(Solver::External(pending.engine));
                 return Ok(true);
             }
             self.pending = Some(pending);
         } else {
-            let path = python
-                .context("Select a Python interpreter with the requested engine installed.")?;
             self.pending = Some(Box::new(external::Connection::start(
-                &self.gpu, choice, path,
+                &self.gpu, choice, python,
             )?));
         }
         Ok(false)
@@ -184,10 +250,12 @@ impl Live {
                 gpu.resume_gpu();
                 Solver::Gpu
             }
+            EngineChoice::Cuda => {
+                let cuda = cuda::Simulation::new(gpu, &mut self.cuda_cache)?;
+                Solver::Cuda(Some(Box::new(cuda)))
+            }
             EngineChoice::Openmm | EngineChoice::Lammps => {
-                let path = python
-                    .context("Select a Python interpreter with the requested engine installed.")?;
-                let mut opening = external::Connection::start(gpu, choice, path)?;
+                let mut opening = external::Connection::start(gpu, choice, python)?;
                 opening.ready(gpu, true)?;
                 Solver::External(opening.engine)
             }
@@ -197,8 +265,7 @@ impl Live {
                 Solver::Cpu(choice, Some(cpu))
             }
         };
-        self.solver = next;
-        self.failure = None;
+        self.activate(next);
         Ok(())
     }
 
@@ -209,6 +276,15 @@ impl Live {
         let gpu = &mut self.gpu;
         match &mut self.solver {
             Solver::Gpu => gpu.step(passes),
+            Solver::Cuda(cached) => {
+                let cuda = match cached {
+                    Some(cuda) => cuda,
+                    None => {
+                        cached.insert(Box::new(cuda::Simulation::new(gpu, &mut self.cuda_cache)?))
+                    }
+                };
+                cuda.advance(gpu, passes)?;
+            }
             Solver::Cpu(choice, cached) => {
                 let cpu = match cached {
                     Some(cpu) => cpu,
@@ -257,6 +333,14 @@ impl Live {
     pub fn frame_replaced(&mut self) {
         match &mut self.solver {
             Solver::Gpu => return,
+            Solver::Cuda(cache)
+                if cuda::supported(self.gpu.config(), self.gpu.particle_count()) =>
+            {
+                if let Some(old) = cache.take() {
+                    self.cuda_cache.park(*old);
+                }
+                return;
+            }
             Solver::Cpu(choice, cache)
                 if *choice != EngineChoice::Direct || self.gpu.particle_count() <= DIRECT_LIMIT =>
             {

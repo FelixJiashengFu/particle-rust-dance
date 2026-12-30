@@ -2,6 +2,7 @@
 //! Each invocation creates one engine. No window, playback or analytics jobs are run.
 use std::path::PathBuf;
 use std::time::Instant;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{ensure, Context, Result};
 use clap::ValueEnum;
@@ -120,6 +121,9 @@ struct Batch {
     submit_ms: f64,
     elapsed_ms: f64,
     energy: f64,
+    kinetic: f64,
+    potential: f64,
+    virial: f64,
 }
 
 // Serialize the trace directly. Expanding every sample and coordinate into
@@ -131,6 +135,10 @@ struct Report<'a> {
     engine: &'a str,
     provider: &'a str,
     adapter: &'a str,
+    adapter_backend: String,
+    adapter_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cuda_dispatch: Option<crate::studio::engines::CudaDispatch>,
     seed: u64,
     side: u32,
     count: u32,
@@ -142,6 +150,10 @@ struct Report<'a> {
     steps: u32,
     device_ms: f64,
     activation_ms: f64,
+    // Optional external samplers can select the integration interval. All
+    // elapsed durations and rates below still use the monotonic clock.
+    timed_start_unix_us: u64,
+    timed_end_unix_us: u64,
     elapsed_ms: f64,
     steps_per_second: f64,
     initial: Endpoint,
@@ -154,6 +166,13 @@ fn milliseconds(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1e3
 }
 
+fn wall_micros() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros() as u64
+}
+
 fn run_batch(live: &mut Live, steps: u32) -> Result<Batch> {
     let before = live.gpu.step_count();
     let start = Instant::now();
@@ -161,12 +180,17 @@ fn run_batch(live: &mut Live, steps: u32) -> Result<Batch> {
     let submit_ms = milliseconds(start);
     // All providers commit to the same GPU buffers. Block for those writes as well
     // as any asynchronous integration kernels before stopping the clock.
-    let GpuStatsOut { sum_ke, sum_pe, .. } = live.gpu.readback_stats()?;
+    let GpuStatsOut {
+        sum_ke,
+        sum_pe,
+        sum_virial,
+        ..
+    } = live.gpu.readback_stats()?;
     let elapsed_ms = milliseconds(start);
     let step = live.gpu.step_count();
     let energy = f64::from(sum_ke) + f64::from(sum_pe);
     ensure!(
-        step == before + u64::from(steps) && energy.is_finite(),
+        step == before + u64::from(steps) && energy.is_finite() && sum_virial.is_finite(),
         "Invalid benchmark frame"
     );
     Ok(Batch {
@@ -175,10 +199,13 @@ fn run_batch(live: &mut Live, steps: u32) -> Result<Batch> {
         submit_ms,
         elapsed_ms,
         energy,
+        kinetic: f64::from(sum_ke),
+        potential: f64::from(sum_pe),
+        virial: f64::from(sum_virial),
     })
 }
 
-pub fn run(args: Args) -> Result<()> {
+fn prepare(args: &Args) -> Result<(SimulationConfig, Option<PathBuf>)> {
     if let Some(path) = &args.out_json {
         ensure!(
             !path.try_exists()?,
@@ -191,8 +218,9 @@ pub fn run(args: Args) -> Result<()> {
     args.engine.check(&cfg, s.count)?;
     let python = args
         .python
+        .clone()
         .or_else(|| std::env::var_os("PARTICLE_DANCE_PYTHON").map(PathBuf::from));
-    if args.engine.external() {
+    if args.engine.needs_python() {
         ensure!(
             python
                 .as_deref()
@@ -200,6 +228,12 @@ pub fn run(args: Args) -> Result<()> {
             "Select a trusted Python interpreter with --python"
         );
     }
+    Ok((cfg, python))
+}
+
+pub fn run(args: Args) -> Result<()> {
+    let (cfg, python) = prepare(&args)?;
+    let s = &cfg.simulation;
     let setup = Instant::now();
     let mut live = Live::new(GpuSimulation::new_headless(&cfg, args.seed)?);
     let start_state = live.gpu.engine_state()?;
@@ -222,6 +256,7 @@ pub fn run(args: Args) -> Result<()> {
         batches.reserve(frame_count as usize);
     }
     let mut elapsed_ms = 0.;
+    let timed_start_unix_us = wall_micros();
     while remaining > 0 {
         let steps = remaining.min(args.batch);
         let sample = run_batch(&mut live, steps)?;
@@ -231,6 +266,7 @@ pub fn run(args: Args) -> Result<()> {
         }
         remaining -= steps;
     }
+    let timed_end_unix_us = wall_micros();
     let final_state = endpoint(&live.gpu.engine_state()?, args.coordinates)?;
     ensure!(
         elapsed_ms > 0.
@@ -259,6 +295,9 @@ pub fn run(args: Args) -> Result<()> {
                 engine: engine.get_name(),
                 provider: live.provider(),
                 adapter: live.gpu.adapter_name(),
+                adapter_backend: format!("{:?}", live.gpu.adapter_info().backend),
+                adapter_type: format!("{:?}", live.gpu.adapter_info().device_type),
+                cuda_dispatch: live.cuda_dispatch(),
                 seed: args.seed,
                 side: args.side,
                 count: s.count,
@@ -270,6 +309,8 @@ pub fn run(args: Args) -> Result<()> {
                 steps: args.steps,
                 device_ms,
                 activation_ms,
+                timed_start_unix_us,
+                timed_end_unix_us,
                 elapsed_ms,
                 steps_per_second: rate,
                 initial,
@@ -400,6 +441,7 @@ mod tests {
         }
         for engine in [
             EngineChoice::Native,
+            EngineChoice::Auto,
             EngineChoice::Cpu,
             EngineChoice::Sparse,
             EngineChoice::Direct,

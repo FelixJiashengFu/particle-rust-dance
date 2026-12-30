@@ -71,6 +71,10 @@ def check_trial(archive, row):
 def check(directory, tag):
     manifest = json.loads((directory / "artifacts.json").read_text(encoding="utf-8"))
     require(manifest["tag"] == tag, "Stale study version")
+    if manifest.get("protocol") == "rtx2080-v1":
+        from validate_rtx_study import verify_study
+
+        return verify_study(directory, tag, manifest)
     stem = f"Particle-Dance-{tag}-Engine-"
     files = [directory / (stem + suffix) for suffix in ("Comparison-zh-CN.pdf", "Data.zip")]
     for file in files:

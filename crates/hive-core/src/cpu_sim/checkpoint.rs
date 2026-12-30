@@ -7,6 +7,24 @@ use super::spatial_grid::storage_key;
 use super::CpuSimulation;
 
 impl CpuSimulation {
+    /// Apply only the discrete events due at a frame already advanced by the
+    /// CUDA integrator. Never integrate or increment the clock a second time.
+    pub fn finish_device_events(&mut self) {
+        if self.has_reactions()
+            && self
+                .effective_config
+                .should_run_reactions_at_step(self.step)
+        {
+            self.rebuild_grid();
+            if self.apply_reactions() {
+                self.rebuild_grid();
+                self.compute_local_counts();
+                self.last_virial = self.compute_all_forces();
+            }
+        }
+        self.apply_barostat();
+    }
+
     /// Transfer an in-progress run, including thermostat, minimizer and drift residuals.
     /// Re-evaluate forces with the destination search before its first half-kick.
     pub fn from_live_state(

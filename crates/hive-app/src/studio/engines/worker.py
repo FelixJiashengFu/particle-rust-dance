@@ -4,6 +4,7 @@ One JSON initialization message followed by integer step counts. Simulation unit
 numerically mapped to nm, ps, dalton and kJ/mol in OpenMM and LJ units in LAMMPS.
 """
 
+import atexit
 import json
 import os
 import sys
@@ -12,8 +13,43 @@ from pathlib import Path
 import numpy as np
 
 
+def cuda_libraries():
+    """Expose the selected venv's CUDA DLLs only to this process."""
+    if sys.platform != "win32":
+        return []
+    root = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
+    parts = ["cuda_nvrtc", "cuda_runtime", "nvjitlink", "cufft", "cuda_nvcc"]
+    folders = [str(root / name / "bin") for name in parts if (root / name / "bin").is_dir()]
+    if folders:
+        os.environ["PATH"] = os.pathsep.join([*folders, os.environ.get("PATH", "")])
+    return [os.add_dll_directory(folder) for folder in folders]
+
+
+def active_cuda_device():
+    """Require an active CUDA context, not just a CUDA-capable build."""
+    import ctypes as ct
+
+    driver = ct.CDLL("libcuda.so.1")
+    dev = ct.c_int()
+    buf = ct.create_string_buffer(160)
+    if driver.cuCtxGetDevice(ct.byref(dev)) or driver.cuDeviceGetName(buf, len(buf), dev):
+        raise RuntimeError("Kokkos did not establish a CUDA device context")
+    return dev.value, buf.value.decode()
+
+
+def check_device(name):
+    target = os.getenv("PARTICLE_DANCE_EXPECT_GPU", "")
+    if target and target.lower() not in name.lower():
+        raise RuntimeError(f"Requested GPU {target}, actual device {name}")
+
+
 class OpenMM:
     def __init__(self, data):
+        platform = os.getenv("PARTICLE_DANCE_OPENMM_PLATFORM", "Reference")
+        if platform not in ("Reference", "CUDA"):
+            raise ValueError("Allowed OpenMM platforms are Reference and CUDA")
+        if platform == "CUDA":
+            self.dlls = cuda_libraries()
         import openmm as mm
 
         system = mm.System()
@@ -45,10 +81,25 @@ class OpenMM:
         verlet.addComputePerDof("v", "v+0.5*dt*f/m")
         verlet.addComputePerDof("x", "x+dt*v")
         verlet.addComputePerDof("v", "v+0.5*dt*f/m")
-        self.context = mm.Context(system, verlet, mm.Platform.getPlatformByName("Reference"))
+        backend = mm.Platform.getPlatformByName(platform)
+        if platform == "CUDA":
+            mode = os.getenv("PARTICLE_DANCE_OPENMM_PRECISION", "mixed")
+            if mode not in ("mixed", "single", "double"):
+                raise ValueError("Bad precision request")
+            props = {"DeviceIndex": "0", "Precision": mode}
+            self.context = mm.Context(system, verlet, backend, props)
+            device = backend.getPropertyValue(self.context, "DeviceName")
+            check_device(device)
+            if self.context.getPlatform().getName() != "CUDA" or not all(
+                backend.getPropertyValue(self.context, k) == v for k, v in props.items()
+            ):
+                raise RuntimeError("OpenMM did not honor CUDA device/precision")
+            self.provider = f"OpenMM {mm.__version__} / CUDA 0 / {mode} / {device}"
+        else:
+            self.context = mm.Context(system, verlet, backend)
+            self.provider = f"OpenMM {mm.__version__} / Reference"
         self.context.setPositions(data["positions"])
         self.context.setVelocities(data["velocities"])
-        self.provider = f"OpenMM {mm.__version__} / Reference"
 
     def advance(self, steps):
         from openmm import unit
@@ -67,6 +118,8 @@ class OpenMM:
 
 def start_with_mpich_fallback(factory):
     args = ["-screen", "none", "-log", "none", "-nocite"]
+    if os.getenv("PARTICLE_DANCE_KOKKOS_CUDA"):
+        args += ["-k", "on", "g", "1", "-sf", "kk", "-pk", "kokkos", "neigh", "full", "newton", "off"]
     try:
         return factory(cmdargs=args)
     except OSError as error:
@@ -104,9 +157,29 @@ def open_lammps():
 class Lammps:
     def __init__(self, data):
         self.sim = sim = open_lammps()
+        self.cuda = os.getenv("PARTICLE_DANCE_KOKKOS_CUDA", "")
+        if self.cuda:
+            # One Kokkos instance per worker. Finalize it before the CUDA
+            # runtime starts unloading, including on startup/pipe errors.
+            atexit.register(sim.finalize)
         if not sim.has_style("pair", "lj/smooth/linear"):
             raise RuntimeError("LAMMPS needs the EXTRA-PAIR package (lj/smooth/linear)")
-        self.provider = f"LAMMPS {sim.version()} / lj/smooth/linear"
+        pair_style, fix_style = "lj/smooth/linear", "nve"
+        if self.cuda:
+            cap = sim.accelerator_config["KOKKOS"]
+            if (
+                "cuda" not in cap["api"]
+                or self.cuda not in cap["precision"]
+                or sim.extract_setting("kokkos_active") != 1
+                or sim.extract_setting("kokkos_ngpus") != 1
+                or sim.extract_setting("world_size") != 1
+            ):
+                raise RuntimeError(f"Expected Kokkos/CUDA with one GPU, got {cap}")
+            pair_style += "/kk/device"
+            fix_style += "/kk/device"
+            if not (sim.has_style("pair", pair_style) and sim.has_style("fix", fix_style)):
+                raise RuntimeError("This LAMMPS lacks the GPU pair or integration kernel")
+        self.provider = f"LAMMPS {sim.version()} / {pair_style} + {fix_style}"
         self.box = np.asarray(data["box"], dtype=float)
         lx, ly, lz = self.box
         cmd = sim.command
@@ -126,12 +199,12 @@ class Lammps:
         if sim.create_atoms(n, list(range(1, n + 1)), types, positions, velocities) != n:
             raise RuntimeError("LAMMPS did not accept every particle")
         cutoff = max(float(pair[2]) for pair in data["pairs"])
-        cmd(f"pair_style lj/smooth/linear {cutoff}")
+        cmd(f"pair_style {pair_style} {cutoff}")
         for i in range(count):
             for j in range(i, count):
                 sigma, eps, rc = map(float, data["pairs"][i * count + j])
                 cmd(f"pair_coeff {i + 1} {j + 1} {eps} {sigma} {rc}")
-        cmd("fix verlet all nve")
+        cmd(f"fix verlet all {fix_style}")
         cmd(f"timestep {float(data['dt'])}")
         cmd("thermo_style custom step pe")
         cmd("thermo_modify norm no lost error")
@@ -142,6 +215,10 @@ class Lammps:
         # The worker only integrates and reads. Every model edit creates a new worker.
         pre = "no" if self.initialized else "yes"
         self.sim.command(f"run {steps} pre {pre} post no")
+        if self.cuda and not self.initialized:
+            index, device = active_cuda_device()
+            check_device(device)
+            self.provider += f" / Kokkos CUDA {index} / {self.cuda} / {device}"
         self.initialized = True
 
         def gather(name, kind=1):
