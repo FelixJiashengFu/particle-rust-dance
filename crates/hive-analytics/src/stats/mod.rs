@@ -22,6 +22,7 @@ pub use rhat::{rhat_limit, split_rhat, typical_effective_samples, SplitRhat, MIN
 pub use series::{blocked_sem, linear_fit, series_stats, SeriesStats, MIN_EFFECTIVE_SAMPLES};
 pub(crate) use series::{inefficiency, linear_trend};
 pub use special::{bessel_j0, regularized_incomplete_beta};
+pub(crate) use structure::structure_factor_with_self_term;
 pub use structure::{
     density_profile, number_density, rdf_shells, structure_factor, DensityProfile, RdfShells,
     StructureFactor,

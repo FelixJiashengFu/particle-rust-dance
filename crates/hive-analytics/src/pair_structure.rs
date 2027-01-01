@@ -4,7 +4,7 @@ use hive_core::{ParticleSnapshot, SimulationConfig};
 
 use crate::rdf::RdfResult;
 use crate::spatial::effective_box_volume;
-use crate::stats::{rdf_shells, structure_factor, RdfShells, StructureFactor};
+use crate::stats::{rdf_shells, structure_factor_with_self_term, RdfShells, StructureFactor};
 
 struct SpeciesPairCounts {
     vol: f64,
@@ -53,21 +53,24 @@ impl SpeciesPairCounts {
         })
     }
 
-    /// Resolves `(count_a, count_b)` for a `pair_name` like `"Na-Cl"` (handling hyphenated names).
-    fn pair_counts(&self, pair_name: &str) -> (usize, usize) {
+    /// Resolves `(count_a, count_b, same_species)` for a `pair_name` like `"Na-Cl"`
+    /// (handling hyphenated names).
+    fn pair_counts(&self, pair_name: &str) -> (usize, usize, bool) {
         self.names_by_id
             .iter()
             .enumerate()
             .find_map(|(a, name_a)| {
                 let rest = pair_name.strip_prefix(name_a)?.strip_prefix('-')?;
-                let name_b = self
+                let (b, name_b) = self
                     .names_by_id
                     .iter()
+                    .enumerate()
                     .skip(a)
-                    .find(|name_b| name_b.as_str() == rest)?;
+                    .find(|(_, name_b)| name_b.as_str() == rest)?;
                 Some((
                     self.species_counts.get(name_a).copied().unwrap_or(0),
                     self.species_counts.get(name_b).copied().unwrap_or(0),
+                    a == b,
                 ))
             })
             .or_else(|| {
@@ -75,10 +78,11 @@ impl SpeciesPairCounts {
                     (
                         self.species_counts.get(a).copied().unwrap_or(0),
                         self.species_counts.get(b).copied().unwrap_or(0),
+                        a == b,
                     )
                 })
             })
-            .unwrap_or((0, 0))
+            .unwrap_or((0, 0, false))
     }
 }
 
@@ -94,7 +98,7 @@ pub fn pair_rdf_shells(
     };
     let is_3d = snapshot.is_3d;
     for (pair_name, gr) in &rdf.pair_gr {
-        let (_, partner_count) = table.pair_counts(pair_name);
+        let (_, partner_count, _) = table.pair_counts(pair_name);
         if partner_count > 0 {
             let rho_b = partner_count as f64 / table.vol;
             if let Some(sh) = rdf_shells(&rdf.r_bins, gr, rho_b, is_3d) {
@@ -105,8 +109,9 @@ pub fn pair_rdf_shells(
     out
 }
 
-/// Computes per-pair partial static structure factors `S_ab(q)` from `rdf.pair_gr`
-/// using species-specific number density `sqrt(rho_a * rho_b)` without extra neighbor searches.
+/// Computes Ashcroft-Langreth per-pair partial static structure factors `S_ab(q)` from
+/// `rdf.pair_gr` using species-specific number density `sqrt(rho_a * rho_b)` and a Kronecker
+/// delta self-term (`1.0` for same-species pairs, `0.0` for cross-species pairs).
 pub fn pair_structure_factors(
     rdf: &RdfResult,
     snapshot: &ParticleSnapshot,
@@ -119,10 +124,13 @@ pub fn pair_structure_factors(
     };
     let is_3d = snapshot.is_3d;
     for (pair_name, gr) in &rdf.pair_gr {
-        let (count_a, count_b) = table.pair_counts(pair_name);
+        let (count_a, count_b, same_species) = table.pair_counts(pair_name);
         if count_a > 0 && count_b > 0 {
             let rho_ab = ((count_a as f64) * (count_b as f64)).sqrt() / table.vol;
-            if let Some(sq) = structure_factor(&rdf.r_bins, gr, rho_ab, is_3d, q_points) {
+            let self_term = if same_species { 1.0 } else { 0.0 };
+            if let Some(sq) =
+                structure_factor_with_self_term(&rdf.r_bins, gr, rho_ab, is_3d, q_points, self_term)
+            {
                 out.insert(pair_name.clone(), sq);
             }
         }
