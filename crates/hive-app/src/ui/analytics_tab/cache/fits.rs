@@ -120,4 +120,40 @@ impl AnalyticsCache {
             .expect("cached per-species diffusion fits populated")
             .1
     }
+
+    /// Hydrates optional curve fields parsed from a `run_files` `SummaryReport` JSON.
+    pub fn apply_hydrated_run_curves(&mut self, curves: crate::studio::bundle::HydratedRunCurves) {
+        if curves.particle_count > 0 {
+            self.n_particles = curves.particle_count;
+        }
+        if curves.velocity_hist.is_some() {
+            self.set_velocity_hist(curves.velocity_hist);
+        }
+        if curves.rdf.is_some() || curves.structure.is_some() || !curves.pair_structure.is_empty() {
+            self.rdf = curves.rdf;
+            self.structure = curves.structure;
+            self.pair_structure = curves.pair_structure;
+            self.shells = None;
+            self.pair_shells.clear();
+            self.rdf_gen = self.rdf_gen.wrapping_add(1);
+        }
+        if !curves.msd.is_empty() {
+            let mut tracker = hive_analytics::MsdTracker::new();
+            for pt in curves.msd {
+                tracker.push_sample(pt);
+            }
+            self.replace_msd_tracker(tracker);
+        }
+        if !curves.order_history.is_empty() {
+            self.order_history = curves.order_history;
+            self.order_gen = self.order_gen.wrapping_add(1);
+        }
+        if curves.density.is_some() {
+            self.set_density_profile(curves.density);
+        }
+        if curves.materials.is_some() {
+            self.materials = curves.materials;
+            self.materials_error = None;
+        }
+    }
 }

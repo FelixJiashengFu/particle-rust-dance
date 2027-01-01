@@ -11,7 +11,7 @@ use anyhow::Result;
 use self::export_dispatch::{
     apply_analytics_export, apply_export_outcome, apply_image_capture, apply_save_yaml,
     apply_trajectory_export, error_msg_for_kind, poll_pending_readback_exports,
-    PendingReadbackExport,
+    stage_export_snapshot_for_worker, PendingReadbackExport,
 };
 use crate::app_state::{RecordingState, RuntimeStatusState, StudioState, UiChromeState};
 use crate::config_io::read_yaml_file_bounded;
@@ -69,6 +69,7 @@ pub enum DialogKind {
     ExportDensityProfileCsv,
     ExportMaterialsCsv,
     ExportMixingCsv,
+    ExportSweepSummaryCsv,
     PickRecordingDir,
 }
 
@@ -129,6 +130,7 @@ pub struct IoWorker {
     /// Freeze the displayed measurement while its native save dialog is open.
     pub(super) materials_to_export: Option<hive_analytics::MaterialMorphology>,
     pub(super) mixing_to_export: Option<crate::export_helpers::MixingExportSnapshot>,
+    pub(super) sweep_summary_to_export: Option<crate::studio::bundle::SweepSummaryExportSnapshot>,
 }
 
 impl Default for IoWorker {
@@ -166,25 +168,18 @@ impl IoWorker {
             pending_readback_exports: Vec::new(),
             materials_to_export: None,
             mixing_to_export: None,
+            sweep_summary_to_export: None,
         }
     }
 
     pub(super) fn stage_export_snapshot(
         &mut self,
         kind: DialogKind,
+        ctx: &egui::Context,
         cache: &crate::ui::analytics_tab::AnalyticsCache,
         state: &StudioState,
     ) {
-        match kind {
-            DialogKind::ExportMaterialsCsv => self.materials_to_export = cache.materials.clone(),
-            DialogKind::ExportMixingCsv => {
-                self.mixing_to_export = crate::export_helpers::MixingExportSnapshot::from_cache(
-                    cache,
-                    state.analytics_sim.materials.cutoff,
-                );
-            }
-            _ => {}
-        }
+        stage_export_snapshot_for_worker(self, kind, ctx, cache, state);
     }
 
     /// Attaches the `egui_wgpu::RenderState` so recording stop/finalize can drain the
@@ -648,6 +643,7 @@ impl IoWorker {
             match outcome.kind() {
                 DialogKind::ExportMaterialsCsv => session.io.materials_to_export = None,
                 DialogKind::ExportMixingCsv => session.io.mixing_to_export = None,
+                DialogKind::ExportSweepSummaryCsv => session.io.sweep_summary_to_export = None,
                 _ => {}
             }
             return;
@@ -675,7 +671,8 @@ impl IoWorker {
             | DialogKind::ExportStructureFactorCsv
             | DialogKind::ExportDensityProfileCsv
             | DialogKind::ExportMaterialsCsv
-            | DialogKind::ExportMixingCsv => {
+            | DialogKind::ExportMixingCsv
+            | DialogKind::ExportSweepSummaryCsv => {
                 apply_analytics_export(kind, path, ctx, session, lang);
             }
             DialogKind::PickRecordingDir => apply_recording_dir(path, ctx, session, lang),

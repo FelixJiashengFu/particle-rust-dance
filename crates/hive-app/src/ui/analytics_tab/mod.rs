@@ -4,6 +4,8 @@ pub(super) use brush::{
 };
 pub(crate) mod bundle_panel;
 mod bundle_sweep;
+mod bundle_sweep_plot;
+pub(crate) mod bundle_sweep_state;
 mod cache;
 mod clusters;
 mod distributions;
@@ -235,6 +237,7 @@ pub enum AnalyticsAction {
     SaveClustersCsv,
     SaveStructureFactorCsv,
     SaveDensityProfileCsv,
+    SaveSweepSummaryCsv,
 }
 
 /// Formats a localized contextual AccessKit label for a CSV export button that begins with the

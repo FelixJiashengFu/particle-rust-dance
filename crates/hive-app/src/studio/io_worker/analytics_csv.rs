@@ -36,6 +36,7 @@ fn failed_label(kind: DialogKind, lang: UiLang) -> &'static str {
         DialogKind::ExportStructureFactorCsv => lang.tr(Msg::SQCsvFailed),
         DialogKind::ExportMaterialsCsv => lang.tr(Msg::MaterialsCsvFailed),
         DialogKind::ExportMixingCsv => lang.tr(Msg::MixingCsvFailed),
+        DialogKind::ExportSweepSummaryCsv => lang.tr(Msg::BundleSweepCsvFailed),
         _ => lang.tr(Msg::DensityCsvFailed),
     }
 }
@@ -293,6 +294,9 @@ pub(super) fn route_synchronous_csv_export<B: SimulationBackend>(
     session: &mut StudioSession<B>,
     lang: UiLang,
 ) -> Option<PathBuf> {
+    if kind == DialogKind::ExportSweepSummaryCsv {
+        return Some(path);
+    }
     if kind == DialogKind::ExportMixingCsv {
         apply_full_system_csv_export(kind, path, session, lang);
     } else if session.state.export_uses_active_selection() {
@@ -308,4 +312,16 @@ pub(super) fn route_synchronous_csv_export<B: SimulationBackend>(
         return Some(path);
     }
     None
+}
+
+pub(super) fn take_sweep_summary_snapshot<B: SimulationBackend>(
+    session: &mut StudioSession<B>,
+    ctx: &egui::Context,
+) -> Option<crate::studio::bundle::SweepSummaryExportSnapshot> {
+    session.io.sweep_summary_to_export.take().or_else(|| {
+        let b = session.analytics.cache.bundle.as_deref()?;
+        let obs =
+            crate::ui::analytics_tab::bundle_sweep_state::read_active_sweep_observable(ctx, b);
+        crate::studio::bundle::SweepSummaryExportSnapshot::from_bundle(b, Some(&obs))
+    })
 }

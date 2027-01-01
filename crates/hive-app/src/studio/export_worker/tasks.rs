@@ -240,6 +240,10 @@ pub(super) fn run_csv_export(kind: DialogKind, sim_epoch: u64, task: ExportTask)
             let res = save_materials_csv(&path, &morphology);
             (path, res)
         }
+        ExportTask::ExportSweepSummaryCsv { path, snapshot } => {
+            let res = crate::studio::bundle::write_sweep_summary_csv(&path, &snapshot);
+            (path, res)
+        }
         ExportTask::SaveYaml { .. }
         | ExportTask::SavePng { .. }
         | ExportTask::ExportXyz { .. }

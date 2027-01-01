@@ -35,7 +35,7 @@ pub(super) fn format_param(value: f64) -> String {
 }
 
 /// Fills an open combo box and draws only its visible entries, as a sweep can have thousands.
-fn show_long_list(ui: &mut Ui, len: usize, mut entry: impl FnMut(&mut Ui, usize)) {
+pub(super) fn show_long_list(ui: &mut Ui, len: usize, mut entry: impl FnMut(&mut Ui, usize)) {
     let row_height = ui.spacing().interact_size.y;
     ScrollArea::vertical()
         .max_height(ui.spacing().combo_height)

@@ -196,6 +196,10 @@ pub enum ExportTask {
         path: PathBuf,
         morphology: MaterialMorphology,
     },
+    ExportSweepSummaryCsv {
+        path: PathBuf,
+        snapshot: crate::studio::bundle::SweepSummaryExportSnapshot,
+    },
 }
 
 pub struct ExportJob {

@@ -49,6 +49,21 @@ pub(super) fn statistics_card(
     let Some(sum) =
         cache.thermo_summary(n_particles, is_3d, ensemble, analytics.stats_discard as f64)
     else {
+        if let Some(saved) = cache
+            .bundle
+            .as_deref()
+            .and_then(|b| b.saved_run_summary.as_ref())
+            .cloned()
+        {
+            show_saved_statistics_card(
+                ui,
+                (analytics, analytics_sim, sim),
+                chrome,
+                (ensemble, canonical, kinetic_only_pressure_through_step),
+                &saved,
+            );
+            return;
+        }
         ui.label(
             RichText::new(lang.tr(Msg::NotEnoughSamplesYet4Needed))
                 .size(11.0)
@@ -71,6 +86,88 @@ pub(super) fn statistics_card(
             sum,
             kinetic_only_pressure_through_step,
         );
+    });
+}
+
+fn show_saved_statistics_card(
+    ui: &mut Ui,
+    (analytics, analytics_sim, sim): (&AnalyticsUiState, &AnalyticsSimState, &SimConfigState),
+    chrome: &mut UiChromeState,
+    (fallback_ensemble, fallback_canonical, kinetic_only_pressure_through_step): (
+        Ensemble,
+        bool,
+        Option<u64>,
+    ),
+    saved: &crate::studio::bundle::SavedRunSummary,
+) {
+    let lang = chrome.lang;
+    card_frame(false).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let note = match saved.equilibration_discard {
+            Some(d) if d.is_finite() => format!(
+                "{} ({} {:.0}%)",
+                lang.tr(Msg::BundleSavedSummaryNote),
+                lang.tr(Msg::StatisticsDiscardFirst),
+                d * 100.0
+            ),
+            _ => lang.tr(Msg::BundleSavedSummaryNote).to_string(),
+        };
+        ui.label(RichText::new(note).size(10.5).color(text_muted()));
+        ui.add_space(2.0);
+        if let Some(sum) = &saved.thermo_summary {
+            let ens = saved.ensemble.unwrap_or(fallback_ensemble);
+            let canonical = saved.canonical_fluctuations.unwrap_or(fallback_canonical);
+            statistics_grid(ui, lang, sum);
+            ui.add_space(3.0);
+            statistics_cv_row(ui, lang, ens, canonical, sum);
+            statistics_samples_and_copy(
+                ui,
+                (analytics, analytics_sim, sim),
+                chrome,
+                canonical,
+                sum,
+                kinetic_only_pressure_through_step,
+            );
+        } else if let Some(t) = &saved.thermodynamics {
+            egui::Grid::new("saved_thermo_snapshot_grid")
+                .num_columns(2)
+                .striped(true)
+                .spacing([10.0, 3.0])
+                .show(ui, |ui| {
+                    for (name, symbol, val) in [
+                        (lang.tr(Msg::Temp), "T", t.temperature as f64),
+                        (lang.tr(Msg::Kinetic), "K", t.kinetic_energy as f64),
+                        (lang.tr(Msg::Potential), "U", t.potential_energy as f64),
+                        (
+                            lang.tr(Msg::TotalEnergyShort),
+                            r"E_{\mathrm{tot}}",
+                            t.total_energy as f64,
+                        ),
+                        (lang.tr(Msg::Press), "P", t.pressure as f64),
+                    ] {
+                        formula_styled(
+                            ui,
+                            &format!(r"\text{{{name}}}\; {symbol}"),
+                            13.0,
+                            text_primary(),
+                        );
+                        formula_styled(ui, &format_short(val), 12.5, accent());
+                        ui.end_row();
+                    }
+                });
+            if t.samples_recorded > 0 {
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(format!(
+                        "{}: n = {}",
+                        lang.tr(Msg::Samples),
+                        t.samples_recorded
+                    ))
+                    .size(10.5)
+                    .color(text_secondary()),
+                );
+            }
+        }
     });
 }
 

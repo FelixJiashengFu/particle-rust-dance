@@ -314,22 +314,19 @@ pub(super) fn apply_analytics_export<B: SimulationBackend>(
         return;
     };
     let sim_epoch = session.sim.sim_epoch().unwrap_or(0);
+    let cache = &session.analytics.cache;
     let task = match kind {
         DialogKind::ExportCsv => Some(ExportTask::ExportThermoCsv {
             path,
-            history: session.analytics.cache.thermo_history.clone(),
+            history: cache.thermo_history.clone(),
             species_names: session.state.sim.effective_config().species_names(),
         }),
-        DialogKind::ExportClustersCsv => session
-            .analytics
-            .cache
+        DialogKind::ExportClustersCsv => cache
             .clusters
             .clone()
             .map(|clusters| ExportTask::ExportClustersCsv { path, clusters }),
         DialogKind::ExportSpeedsCsv => {
-            session
-                .analytics
-                .cache
+            cache
                 .velocity_hist
                 .clone()
                 .map(|velocity_hist| ExportTask::ExportSpeedsCsv {
@@ -337,20 +334,18 @@ pub(super) fn apply_analytics_export<B: SimulationBackend>(
                     velocity_hist,
                 })
         }
-        DialogKind::ExportRdfCsv => session
-            .analytics
-            .cache
+        DialogKind::ExportRdfCsv => cache
             .rdf
             .clone()
             .map(|rdf| ExportTask::ExportRdfCsv { path, rdf }),
         DialogKind::ExportMsdCsv => Some(ExportTask::ExportMsdCsv {
             path,
-            history: session.analytics.cache.msd_tracker.history().to_vec(),
+            history: cache.msd_tracker.history().to_vec(),
             species_names: session.state.sim.effective_config().species_names(),
         }),
         DialogKind::ExportOrderHistoryCsv => Some(ExportTask::ExportOrderHistoryCsv {
             path,
-            history: session.analytics.cache.order_history.clone(),
+            history: cache.order_history.clone(),
             is_3d: session
                 .state
                 .sim
@@ -359,7 +354,6 @@ pub(super) fn apply_analytics_export<B: SimulationBackend>(
                 .three_dimensions,
         }),
         DialogKind::ExportStructureFactorCsv => {
-            let cache = &session.analytics.cache;
             cache
                 .structure
                 .clone()
@@ -374,9 +368,11 @@ pub(super) fn apply_analytics_export<B: SimulationBackend>(
             .materials_to_export
             .take()
             .map(|morphology| ExportTask::ExportMaterialsCsv { path, morphology }),
-        _ => session
-            .analytics
-            .cache
+        DialogKind::ExportSweepSummaryCsv => {
+            super::analytics_csv::take_sweep_summary_snapshot(session, ctx)
+                .map(|snapshot| ExportTask::ExportSweepSummaryCsv { path, snapshot })
+        }
+        _ => cache
             .density
             .clone()
             .map(|profile| ExportTask::ExportDensityProfileCsv { path, profile }),
@@ -455,5 +451,33 @@ fn apply_summary_or_bundle_export<B: SimulationBackend>(
             session,
             PendingReadbackKind::SummaryOrBundle { bundle_ctx },
         );
+    }
+}
+
+pub(super) fn stage_export_snapshot_for_worker(
+    io: &mut crate::studio::io_worker::IoWorker,
+    kind: DialogKind,
+    ctx: &egui::Context,
+    cache: &crate::ui::analytics_tab::AnalyticsCache,
+    state: &StudioState,
+) {
+    match kind {
+        DialogKind::ExportMaterialsCsv => io.materials_to_export = cache.materials.clone(),
+        DialogKind::ExportMixingCsv => {
+            io.mixing_to_export = crate::export_helpers::MixingExportSnapshot::from_cache(
+                cache,
+                state.analytics_sim.materials.cutoff,
+            );
+        }
+        DialogKind::ExportSweepSummaryCsv => {
+            io.sweep_summary_to_export = cache.bundle.as_deref().and_then(|b| {
+                let obs =
+                    crate::ui::analytics_tab::bundle_sweep_state::read_active_sweep_observable(
+                        ctx, b,
+                    );
+                crate::studio::bundle::SweepSummaryExportSnapshot::from_bundle(b, Some(&obs))
+            });
+        }
+        _ => {}
     }
 }

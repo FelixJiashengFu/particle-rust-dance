@@ -8,6 +8,8 @@
 //! to their respective offline loaders.
 
 mod io;
+mod run_summary;
+mod sweep_csv;
 mod sweep_data;
 mod thermo_csv;
 
@@ -32,6 +34,9 @@ use crate::study_bundle::{ReplicaDiagnosticsV2, RunDiagnosticsV2};
 
 use self::io::read_text_bounded;
 pub use self::io::resolve_bundle_relative_path;
+use self::run_summary::load_analytics_only_sources;
+pub use self::run_summary::{HydratedRunCurves, SavedRunSummary};
+pub use self::sweep_csv::{write_sweep_summary_csv, SweepSummaryExportSnapshot};
 
 use self::sweep_data::{
     build_sweep_summary_rows, extract_active_diagnostics, read_all_diagnostics,
@@ -95,6 +100,7 @@ pub struct BundleRunContext {
     pub sweep_observable_names: Vec<String>,
     pub sweep_rows: Vec<SweepConditionSummaryRow>,
     pub used_saved_thermo: bool,
+    pub saved_run_summary: Option<SavedRunSummary>,
 }
 
 /// Hydrated analytics-only bundle payload ready to attach to `AnalyticsCache` without GPU upload.
@@ -102,6 +108,7 @@ pub struct PreparedAnalyticsBundle {
     pub bundle_dir: PathBuf,
     pub config: Option<SimulationConfig>,
     pub thermo_history: ThermoHistory,
+    pub curves: Option<Box<HydratedRunCurves>>,
     pub bundle: Box<BundleRunContext>,
 }
 
@@ -302,6 +309,7 @@ fn build_bundle_context(
         sweep_observable_names,
         sweep_rows,
         used_saved_thermo,
+        saved_run_summary: None,
     }))
 }
 
@@ -455,37 +463,30 @@ pub fn prepare_bundle_run(
         return Ok(BundleLoadResult::Trajectory(Box::new(prepared)));
     }
 
-    let (thermo_history, used_saved_thermo) = if let Some(rel) = run_opt.thermo_file.as_deref() {
-        let thermo_path =
-            resolve_bundle_relative_path(bundle_root, rel).map_err(|e| format!("{e:#}"))?;
-        let saved = parse_thermo_csv_bounded(&thermo_path, thermo_capacity)
-            .map_err(|e| format!("{e:#}"))?;
-        (saved, true)
-    } else if let Some(rel) = run_opt.run_file.as_deref() {
-        resolve_bundle_relative_path(bundle_root, rel).map_err(|e| format!("{e:#}"))?;
-        (ThermoHistory::new(thermo_capacity.max(1)), false)
-    } else {
-        return Err(format!(
-            "Run {} in condition {} has no trajectory, thermo CSV, or run summary file",
-            run_opt.run_index, cond_opt.condition_index
-        ));
-    };
+    let parsed = load_analytics_only_sources(
+        bundle_root,
+        cond_opt.condition_index,
+        &run_opt,
+        thermo_capacity,
+    )?;
 
-    let bundle = build_bundle_context(
+    let mut bundle = build_bundle_context(
         bundle_root,
         manifest,
         sweep_summary,
         runnable,
         &cond_opt,
         &run_opt,
-        used_saved_thermo,
+        parsed.used_saved_thermo,
     )?;
+    bundle.saved_run_summary = parsed.saved_summary;
 
     Ok(BundleLoadResult::AnalyticsOnly(Box::new(
         PreparedAnalyticsBundle {
             bundle_dir: bundle_root.to_path_buf(),
             config: resolved_config,
-            thermo_history,
+            thermo_history: parsed.thermo_history,
+            curves: parsed.curves,
             bundle,
         },
     )))
