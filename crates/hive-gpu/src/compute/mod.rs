@@ -60,6 +60,7 @@ pub struct PadSimUniform(pub SimUniformsGpu, pub [u32; 20]);
 pub struct ComputePipelines {
     pub(crate) pair_precision: PairPrecision,
     pub prefix_sum: PrefixSumPipeline,
+    pub(crate) compact_cells: wgpu::ComputePipeline,
     pub zero_cells: wgpu::ComputePipeline,
     pub count_cells: wgpu::ComputePipeline,
     pub list_particles: wgpu::ComputePipeline,
@@ -123,6 +124,7 @@ impl ComputePipelines {
         Ok(Self {
             pair_precision: PairPrecision::default(),
             prefix_sum,
+            compact_cells: spatial_hash.compact_cells,
             zero_cells: spatial_hash.zero_cells,
             count_cells: spatial_hash.count_cells,
             list_particles: spatial_hash.list_particles,

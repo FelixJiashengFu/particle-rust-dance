@@ -88,6 +88,30 @@ impl Controls {
         }
         let state = &mut session.state;
         let picker = &mut state.chrome.engine;
+        // F8 is a live handover, never a reload. Ignore repeats, text entry,
+        // modal windows, replay, and a provider that is still connecting.
+        if !picker.open
+            && picker.connecting.is_none()
+            && picker.requested.is_none()
+            && !state.sim.is_replaying()
+            && !state.runtime.has_gpu_fault()
+            && matches!(picker.active, EngineChoice::Native | EngineChoice::Cuda)
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.memory(|m| m.top_modal_layer().is_none() && m.focused().is_none())
+            && ctx.input_mut(|i| {
+                i.events.iter().any(|e| {
+                    matches!(e, egui::Event::Key {
+                    key: egui::Key::F8, pressed: true, repeat: false, modifiers, ..
+                } if modifiers.is_none())
+                }) && i.consume_key(egui::Modifiers::NONE, egui::Key::F8)
+            })
+        {
+            picker.requested = Some(if picker.active == EngineChoice::Native {
+                EngineChoice::Cuda
+            } else {
+                EngineChoice::Native
+            });
+        }
         let pending = picker.connecting.take();
         let Some(choice) = pending.or_else(|| picker.requested.take()) else {
             return;
@@ -185,14 +209,23 @@ impl StudioApp {
                         passes.min(self.engines.batch_limit.max(1))
                     };
                     let start = std::time::Instant::now();
-                    match self.session.sim.step(passes) {
-                        Ok(()) => {
+                    let external = self.session.state.chrome.engine.active.external();
+                    let result = if external {
+                        self.session.sim.interactive_external(passes)
+                    } else {
+                        self.session.sim.step(passes).map(|()| passes)
+                    };
+                    match result {
+                        Ok(0) => self.engines.batch_limit = 1,
+                        Ok(completed) => {
                             if !native {
-                                let target = passes as f64 * 0.025 / start.elapsed().as_secs_f64();
+                                let budget = if external { 0.012 } else { 0.025 };
+                                let target =
+                                    completed as f64 * budget / start.elapsed().as_secs_f64();
                                 self.engines.batch_limit = (target as u32)
-                                    .clamp(1, (passes * 2).min(MAX_PASSES_PER_FRAME));
+                                    .clamp(1, (completed * 2).min(MAX_PASSES_PER_FRAME));
                             }
-                            passes_executed = passes;
+                            passes_executed = completed;
                         }
                         Err(err) => self
                             .session

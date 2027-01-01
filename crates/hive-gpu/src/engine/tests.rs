@@ -341,10 +341,18 @@ fn forces_dirty_coalesces_burst_spawns_and_survives_grid_refresh() {
 
 #[test]
 fn invalid_scan_never_produces_a_completed_step_or_checkpoint() {
-    let Ok(mut sim) = super::GpuSimulation::new_headless(&sample_config(), 7) else {
+    // Use enough cells to require the multi-pass prefix scan. A small grid
+    // computes its own offsets and never dispatches the scan we corrupt below.
+    let mut cfg = sample_config();
+    let size = &mut cfg.simulation.size;
+    size.width = 64.;
+    size.height = 64.;
+    size.depth = 64.;
+    let Ok(mut sim) = super::GpuSimulation::new_headless(&cfg, 7) else {
         eprintln!("Skipping prefix sum failure test: no wgpu adapter available");
         return;
     };
+    assert!(sim.buffers.total_cells > 256);
     sim.buffers.prefix_sum_dispatch.num_l2 = u32::MAX;
     let before = sim.step_count();
     sim.step(3);

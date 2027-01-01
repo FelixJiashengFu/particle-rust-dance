@@ -7,7 +7,7 @@
 @group(0) @binding(1) var<storage, read> particles_src: array<ParticleGpu>;
 @group(0) @binding(2) var<storage, read> aux_src: array<AuxParticleGpu>;
 @group(0) @binding(3) var<storage, read_write> cell_counts: array<atomic<u32>>;
-@group(0) @binding(4) var<storage, read> cell_offsets: array<u32>;
+@group(0) @binding(4) var<storage, read_write> cell_offsets: array<u32>;
 @group(0) @binding(5) var<storage, read_write> cell_cursor: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> particles_dst: array<ParticleGpu>;
 @group(0) @binding(7) var<storage, read_write> aux_dst: array<AuxParticleGpu>;
@@ -18,6 +18,46 @@ fn cell_index_for_pos(pos: vec3<f32>) -> u32 {
     let cells = max(uniforms.grid_cells.xyz, vec3<u32>(1u));
     let coord = grid_cell_coord(pos, cells, uniforms.box_size.xyz, uniforms.counts.w, uniforms.counts.z != 0u);
     return grid_cell_id(coord, cells);
+}
+
+// Small grids fit in one workgroup. The counters start at zero. Compute an
+// inclusive scan in workgroup memory, then use the exclusive starts as cursors.
+// The regular scatter kernel still sorts each cell by persistent ID.
+var<workgroup> compact_hist: array<atomic<u32>, 256>;
+var<workgroup> compact_scan: array<u32, 256>;
+
+@compute @workgroup_size(256, 1, 1)
+fn compact_cells(@builtin(local_invocation_index) lane: u32) {
+    let n = uniforms.counts.x;
+    for (var i = lane; i < n; i += 256u) {
+        let cell = cell_index_for_pos(particles_src[i].pos_radius.xyz);
+        atomicAdd(&compact_hist[cell], 1u);
+    }
+    workgroupBarrier();
+    let size = atomicLoad(&compact_hist[lane]);
+    compact_scan[lane] = size;
+    for (var stride = 1u; stride < 256u; stride *= 2u) {
+        workgroupBarrier();
+        var left = 0u;
+        if (lane >= stride) {
+            left = compact_scan[lane - stride];
+        }
+        workgroupBarrier();
+        compact_scan[lane] += left;
+    }
+    let start = compact_scan[lane] - size;
+    if (lane < uniforms.grid_cells.w) {
+        atomicStore(&cell_counts[lane], size);
+        cell_offsets[lane] = start;
+        atomicStore(&cell_cursor[lane], size);
+    }
+    atomicStore(&compact_hist[lane], start);
+    workgroupBarrier();
+    for (var i = lane; i < n; i += 256u) {
+        let cell = cell_index_for_pos(particles_src[i].pos_radius.xyz);
+        let slot = atomicAdd(&compact_hist[cell], 1u);
+        cell_items[slot] = vec2<u32>(particles_src[i].p_meta.y, i);
+    }
 }
 
 @compute @workgroup_size(64, 1, 1)

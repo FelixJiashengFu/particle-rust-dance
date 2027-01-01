@@ -1,4 +1,12 @@
 *.pdf binary
+*.ptx.gz binary
+*.cuh text eol=lf
+benchmarks/*/*.sh text eol=lf
+docs/RTX2080-Comparison.*.html text eol=lf
+benchmarks/*/*.zip binary
+benchmarks/*/*.py text eol=lf
+benchmarks/*/*.md text eol=lf
+docs/Engine-Comparison.*.html text eol=lf
 *.ttf binary
 .github/windows/*.cmd text eol=crlf
 docs/USER-GUIDE.*.md text eol=lf

@@ -50,12 +50,32 @@ fn choosing_a_cpu_engine_sends_a_request_without_faking_the_active_backend() {
         let button = center(&frame, "Particle/Dance");
         render(&ctx, &mut state, click_events(button));
         let menu = render(&ctx, &mut state, vec![]);
+        center(&menu, label(EngineChoice::Cuda, lang));
+        center(&menu, label(EngineChoice::Native, lang));
+        center(&menu, label(EngineChoice::Auto, lang));
         center(&menu, "OpenMM");
         center(&menu, "LAMMPS");
         let sparse = center(&menu, label(EngineChoice::Sparse, lang));
         render(&ctx, &mut state, click_events(sparse));
         assert_eq!(state.chrome.engine.requested, Some(EngineChoice::Sparse));
         assert_eq!(state.chrome.engine.active, EngineChoice::Native);
+    }
+}
+
+#[test]
+fn auto_reports_the_localized_index_after_selection() {
+    for lang in UiLang::ALL {
+        let mut picker = EnginePanel {
+            active: EngineChoice::Auto,
+            ..Default::default()
+        };
+        assert_eq!(active_label(&picker, lang), label(EngineChoice::Auto, lang));
+        picker.provider = AUTO_SPARSE.into();
+        let sparse = active_label(&picker, lang);
+        picker.provider = AUTO_GRID.into();
+        let grid = active_label(&picker, lang);
+        assert_ne!(sparse, grid);
+        assert!(grid.starts_with(label(EngineChoice::Auto, lang)));
     }
 }
 
