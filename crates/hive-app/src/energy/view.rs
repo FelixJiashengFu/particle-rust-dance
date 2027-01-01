@@ -1,6 +1,7 @@
 use super::{analyze_for_ui, export, transport, AnalysisOutcome, Mode, Settings};
 use crate::ui::{
     file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
+    glass,
     i18n::{Msg, UiLang},
     palette::ModalFocusState,
     theme::*,
@@ -376,14 +377,17 @@ impl Panel {
                 self.dialog(ui, Dialog::Export);
             }
         });
-        if let Some(path) = self.active().saved.clone() {
-            ui.label(RichText::new(path.display().to_string()).color(emerald()));
+        if let Some(path) = &self.active().saved {
+            let saved_text = path.display().to_string();
+            let resp = ui.label(RichText::new(&saved_text).color(emerald()));
+            glass::a11y_live_region(&resp, false, &saved_text);
             if ui.button(l.tr(Msg::EnergyCopypath)).clicked() {
-                ui.ctx().copy_text(path.display().to_string());
+                ui.ctx().copy_text(saved_text);
             }
         }
         if let Some(err) = &self.active().error {
-            ui.colored_label(rose(), err);
+            let resp = ui.colored_label(rose(), err);
+            glass::a11y_live_region(&resp, true, err);
         }
     }
 
@@ -416,6 +420,12 @@ impl Panel {
             ui.add_space(9.);
             ui.allocate_ui_with_layout(ui.available_size(), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(ui.available_width());
+                let busy_msg = if self.active_busy() {
+                    l.tr(Msg::Running)
+                } else {
+                    ""
+                };
+                glass::a11y_live_status(ui, ui.make_persistent_id("energy-busy-status"), busy_msg);
                 if self.active_busy() {
                     ui.spinner();
                 }
@@ -423,7 +433,9 @@ impl Panel {
                 let pending = self.active().applied != self.active().settings
                     && (self.active().result.is_some() || self.active().preview.is_some());
                 if pending {
-                    ui.colored_label(amber(), l.tr(Msg::EnergyPending));
+                    let msg = l.tr(Msg::EnergyPending);
+                    let resp = ui.colored_label(amber(), msg);
+                    glass::a11y_live_region(&resp, false, msg);
                 } else if let Some(result) = self.active().result.clone() {
                     self.active_mut().display.show(ui, l, mode, &result);
                 } else if let Some(preview) = self.active().preview.clone() {

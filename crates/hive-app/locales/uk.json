@@ -294,6 +294,7 @@
   "energy_preview_title": "Вікно апроксимації поза доступними затримками",
   "energy_preview_too_short": "Менше 4 затримок у файлі; лінійна апроксимація неможлива.",
   "energy_survival": "Ще не досягнуто (%)",
+  "energy_trace": "Крива",
   "energy_transport": "Перенесення заряду",
   "enable_annealing_schedule": "Увімкнути розклад відпалу",
   "enabled": "Увімкнено",

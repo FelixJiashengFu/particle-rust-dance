@@ -190,6 +190,56 @@ fn matching_indices(rows: &[Value], condition: Option<&str>) -> Vec<usize> {
         .collect()
 }
 
+fn trace_picker(
+    ui: &mut Ui,
+    l: UiLang,
+    rows: &[Value],
+    matching: &[usize],
+    view: &mut PlotView<'_>,
+) {
+    let label = l.tr(Msg::EnergyTrace);
+    let all = l.tr(Msg::EnergyAll);
+    let selected = &mut *view.selected_traces;
+    let title = match selected.len() {
+        0 => all.to_owned(),
+        1 => selected
+            .first()
+            .and_then(|&i| rows.get(i).map(|row| series_label(row, l, i)))
+            .unwrap_or_default(),
+        n => format!("{label} × {n}"),
+    };
+    let inner = labeled_combo_box(
+        ui,
+        label,
+        ("energy-trace", view.mode),
+        title,
+        Some(164.),
+        |ui| {
+            if ui.selectable_label(selected.is_empty(), all).clicked() {
+                selected.clear();
+                *view.reset_view = true;
+            }
+            egui::ScrollArea::vertical().max_height(225.).show_rows(
+                ui,
+                ui.spacing().interact_size.y,
+                matching.len(),
+                |ui, range| {
+                    for &i in &matching[range] {
+                        if ui
+                            .selectable_label(selected.contains(&i), series_label(&rows[i], l, i))
+                            .clicked()
+                        {
+                            toggle_set(selected, i);
+                            *view.reset_view = true;
+                        }
+                    }
+                },
+            );
+        },
+    );
+    crate::ui::glass::a11y_name(&inner.response, label);
+}
+
 fn legend_and_active_traces(
     ui: &mut Ui,
     l: UiLang,
@@ -210,6 +260,7 @@ fn legend_and_active_traces(
         }
     }
     ui.horizontal_wrapped(|ui| {
+        trace_picker(ui, l, rows, &matching, view);
         for &i in &legend_ids {
             let active = view.selected_traces.is_empty() || view.selected_traces.contains(&i);
             let color = if active { plot_series(i) } else { text_muted() };
@@ -354,7 +405,9 @@ pub(super) fn show(ui: &mut Ui, l: UiLang, view: &mut PlotView<'_>) {
         }
     });
     if !available {
-        ui.weak(l.tr(Msg::EnergyEmpty));
+        let empty = l.tr(Msg::EnergyEmpty);
+        let resp = ui.weak(empty);
+        crate::ui::glass::a11y_live_region(&resp, false, empty);
     }
     if truncated {
         ui.weak(l.tr(Msg::EnergyCases));

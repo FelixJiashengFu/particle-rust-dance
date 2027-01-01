@@ -294,6 +294,7 @@
   "energy_preview_title": "Fenêtre d’ajustement hors des délais disponibles",
   "energy_preview_too_short": "Moins de 4 délais dans le fichier ; ajustement linéaire impossible.",
   "energy_survival": "Pas encore atteint (%)",
+  "energy_trace": "Courbe",
   "energy_transport": "Transport de charge",
   "enable_annealing_schedule": "Activer le programme de recuit",
   "enabled": "Activé",

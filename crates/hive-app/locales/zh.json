@@ -294,6 +294,7 @@
   "energy_preview_title": "拟合窗口超出可用时延范围",
   "energy_preview_too_short": "文件中的时延少于 4 个，无法执行线性拟合。",
   "energy_survival": "尚未触及阈值 (%)",
+  "energy_trace": "曲线",
   "energy_transport": "电荷输运",
   "enable_annealing_schedule": "启用退火调度",
   "enabled": "启用",

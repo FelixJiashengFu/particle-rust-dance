@@ -294,6 +294,7 @@
   "energy_preview_title": "Fit window outside available lag times",
   "energy_preview_too_short": "Fewer than 4 lag times in file; cannot run linear fit.",
   "energy_survival": "No detection yet (%)",
+  "energy_trace": "Trace",
   "energy_transport": "Charge transport",
   "enable_annealing_schedule": "Enable annealing schedule",
   "enabled": "Enabled",

@@ -294,6 +294,7 @@
   "energy_preview_title": "Anpassungsfenster außerhalb der verfügbaren Verzögerungen",
   "energy_preview_too_short": "Weniger als 4 Verzögerungen in der Datei; lineare Anpassung nicht möglich.",
   "energy_survival": "Noch nicht erreicht (%)",
+  "energy_trace": "Kurve",
   "energy_transport": "Ladungstransport",
   "enable_annealing_schedule": "Temperaturprogramm aktivieren",
   "enabled": "Aktiviert",

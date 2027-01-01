@@ -338,3 +338,5 @@ fn transport_preview_recovers_from_out_of_range_lag_window() {
     let study = panel.active().result.as_ref().expect("valid Transport fit");
     assert!(study["fits"][0]["n_lags"].as_u64().unwrap() >= 4);
 }
+
+mod a11y;

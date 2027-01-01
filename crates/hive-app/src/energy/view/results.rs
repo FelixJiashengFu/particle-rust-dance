@@ -1,6 +1,6 @@
 use super::super::{Mode, Msg, UiLang};
 use super::{plot, table};
-use crate::ui::theme::*;
+use crate::ui::{glass, theme::*};
 use egui::Ui;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -48,10 +48,14 @@ impl Display {
                 let all_cond = l.tr(Msg::EnergyAllConditions);
                 let current = self.condition.as_deref().unwrap_or(all_cond).to_owned();
                 let prev = self.condition.clone();
-                egui::ComboBox::from_id_salt(("energy-condition", mode))
-                    .width(156.)
-                    .selected_text(current)
-                    .show_ui(ui, |ui| {
+                let label = l.tr(Msg::BundleCondition);
+                let inner = labeled_combo_box(
+                    ui,
+                    label,
+                    ("energy-condition", mode),
+                    current,
+                    Some(156.),
+                    |ui| {
                         ui.selectable_value(&mut self.condition, None, all_cond);
                         for cond in &conditions {
                             ui.selectable_value(
@@ -60,7 +64,9 @@ impl Display {
                                 *cond,
                             );
                         }
-                    });
+                    },
+                );
+                glass::a11y_name(&inner.response, label);
                 if self.condition != prev {
                     self.selected_traces.clear();
                     self.selected_conditions.clear();
