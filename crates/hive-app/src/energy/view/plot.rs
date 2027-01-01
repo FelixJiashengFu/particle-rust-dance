@@ -1,5 +1,5 @@
 use super::super::{Mode, Msg, UiLang};
-use crate::ui::theme::{amber, plot_series, text_muted};
+use crate::ui::theme::{amber, labeled_combo_box, plot_series, text_muted};
 use egui::{Button, RichText, Ui};
 use egui_plot::{HLine, Line, LineStyle, Plot, PlotUi, Points};
 use serde_json::Value;
