@@ -3,6 +3,7 @@ use crate::{deformation, spatial::SpatialGrid};
 use anyhow::{ensure, Context, Result};
 use glam::DVec3;
 use hive_core::{BoundaryMode, ParticleSnapshot};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -106,26 +107,37 @@ fn delta(s: &ParticleSnapshot, i: usize, j: usize) -> DVec3 {
     )
 }
 
-fn neighbors(
+#[derive(Default)]
+struct SiteScratch {
+    cur_neighbors: Vec<usize>,
+    ref_neighbors: Vec<usize>,
+    sorted_neighbors: Vec<usize>,
+    unit: Vec<DVec3>,
+    pairs: Vec<(DVec3, DVec3)>,
+}
+
+fn neighbors_into(
     s: &ParticleSnapshot,
     grid: &SpatialGrid,
     probe: Probe,
     i: usize,
-) -> Result<Vec<usize>> {
-    let mut list = Vec::new();
+    out: &mut Vec<usize>,
+) -> Result<()> {
+    out.clear();
+    let cutoff_sq = f64::from(probe.cutoff).powi(2);
     grid.for_each_candidate(s.positions[i], |j| {
         if i != j
             && probe.neighbor.is_none_or(|v| v == s.types[j] as usize)
-            && delta(s, i, j).length_squared() < f64::from(probe.cutoff).powi(2)
+            && delta(s, i, j).length_squared() < cutoff_sq
         {
-            list.push(j);
+            out.push(j);
         }
     });
     ensure!(
-        list.len() <= 96,
+        out.len() <= 96,
         "More than 96 neighbors per site. Reduce the cutoff"
     );
-    Ok(list)
+    Ok(())
 }
 
 /// Reference-to-current index maps are sparse-ID safe and invariant to GPU sorting.
@@ -202,20 +214,27 @@ impl<'a> Alignment<'a> {
         now: &ParticleSnapshot,
         probe: Probe,
         i: usize,
-        list: &[usize],
         site: &mut Site,
+        scratch: &mut SiteScratch,
     ) -> Result<()> {
         let j = self.initial[i];
-        let old = neighbors(self.start, &self.grid, probe, j)?;
+        neighbors_into(self.start, &self.grid, probe, j, &mut scratch.ref_neighbors)?;
+        scratch.sorted_neighbors.clear();
+        scratch
+            .sorted_neighbors
+            .extend_from_slice(&scratch.cur_neighbors);
+        scratch.sorted_neighbors.sort_unstable();
+        scratch.pairs.clear();
         let mut lost = 0;
-        let mut pairs = Vec::with_capacity(old.len());
-        for q in old {
+        for &q in &scratch.ref_neighbors {
             let p = self.current[q];
-            lost += usize::from(!list.contains(&p));
-            pairs.push((delta(self.start, j, q), delta(now, i, p)));
+            lost += usize::from(scratch.sorted_neighbors.binary_search(&p).is_err());
+            scratch
+                .pairs
+                .push((delta(self.start, j, q), delta(now, i, p)));
         }
         site.lost = Some(lost);
-        if let Some((d2, dilation)) = deformation::fit(&pairs, now.is_3d) {
+        if let Some((d2, dilation)) = deformation::fit(&scratch.pairs, now.is_3d) {
             site.d2_min = Some(d2);
             site.dilation = Some(dilation);
         }
@@ -223,7 +242,7 @@ impl<'a> Alignment<'a> {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Moments {
     n: usize,
     mean: f64,
@@ -237,9 +256,86 @@ impl Moments {
         self.mean += d / self.n as f64;
         self.m2 += d * (value - self.mean);
     }
+
+    fn combine(&mut self, other: Self) {
+        if other.n == 0 {
+            return;
+        }
+        if self.n == 0 {
+            *self = other;
+            return;
+        }
+        let total = self.n + other.n;
+        let delta = other.mean - self.mean;
+        let n_a = self.n as f64;
+        let n_b = other.n as f64;
+        let n_total = total as f64;
+        self.mean += delta * (n_b / n_total);
+        self.m2 += other.m2 + delta * delta * (n_a * n_b / n_total);
+        self.n = total;
+    }
+
     fn average(&self) -> Option<f64> {
         (self.n > 0).then_some(self.mean)
     }
+}
+
+struct SiteEval {
+    site: Site,
+    distances: Moments,
+    angle_errors: Moments,
+}
+
+fn evaluate_site(
+    now: &ParticleSnapshot,
+    grid: &SpatialGrid,
+    alignment: Option<&Alignment<'_>>,
+    probe: Probe,
+    i: usize,
+    scratch: &mut SiteScratch,
+) -> Result<SiteEval> {
+    let kind = now.types[i];
+    let shift = alignment
+        .and_then(|a| a.displacements.as_ref())
+        .map(|d| d[i].length());
+    let mut site = Site {
+        id: now.orig_ids[i],
+        kind,
+        position: now.positions[i],
+        neighbors: None,
+        mean_distance: None,
+        shift,
+        d2_min: None,
+        dilation: None,
+        lost: None,
+    };
+    let mut distances = Moments::default();
+    let mut angle_errors = Moments::default();
+    if probe.center.is_none_or(|v| v == kind as usize) {
+        neighbors_into(now, grid, probe, i, &mut scratch.cur_neighbors)?;
+        scratch.unit.clear();
+        for &j in &scratch.cur_neighbors {
+            let r = delta(now, i, j);
+            distances.add(r.length());
+            if let (Some(deg), Some(direction)) = (probe.angle_deg, r.try_normalize()) {
+                for &other in &scratch.unit {
+                    let theta = other.dot(direction).clamp(-1., 1.).acos().to_degrees();
+                    angle_errors.add((theta - deg).powi(2));
+                }
+                scratch.unit.push(direction);
+            }
+        }
+        site.mean_distance = distances.average();
+        if let Some(a) = alignment {
+            a.compare(now, probe, i, &mut site, scratch)?;
+        }
+        site.neighbors = Some(scratch.cur_neighbors.clone());
+    }
+    Ok(SiteEval {
+        site,
+        distances,
+        angle_errors,
+    })
 }
 
 /// Neighbors use a strict radius. Distances and angles are directed from each selected center.
@@ -261,6 +357,12 @@ pub fn local_map(
         .map(|old| Alignment::new(old, now, probe, &ids))
         .transpose()?;
     let grid = SpatialGrid::build(now, None, probe.cutoff);
+    let evals: Vec<SiteEval> = (0..now.len())
+        .into_par_iter()
+        .map_init(SiteScratch::default, |scratch, i| {
+            evaluate_site(now, &grid, alignment.as_ref(), probe, i, scratch)
+        })
+        .collect::<Result<Vec<_>>>()?;
     let mut sites = Vec::with_capacity(now.len());
     let (mut distances, mut angle_errors, mut shifts, mut residuals) = (
         Moments::default(),
@@ -270,59 +372,26 @@ pub fn local_map(
     );
     let (mut centers, mut contacts, mut mismatches) = (0usize, 0usize, 0usize);
     let mut histogram = vec![0usize];
-    for (i, &kind) in now.types.iter().enumerate() {
-        let shift = alignment
-            .as_ref()
-            .and_then(|a| a.displacements.as_ref())
-            .map(|d| d[i].length());
-        let mut site = Site {
-            id: now.orig_ids[i],
-            kind,
-            position: now.positions[i],
-            neighbors: None,
-            mean_distance: None,
-            shift,
-            d2_min: None,
-            dilation: None,
-            lost: None,
-        };
-        if probe.center.is_none_or(|v| v == kind as usize) {
-            let list = neighbors(now, &grid, probe, i)?;
+    for eval in evals {
+        if let Some(list) = eval.site.neighbors.as_deref() {
+            let count = list.len();
             centers += 1;
-            contacts += list.len();
-            if histogram.len() <= list.len() {
-                histogram.resize(list.len() + 1, 0);
+            contacts += count;
+            if histogram.len() <= count {
+                histogram.resize(count + 1, 0);
             }
-            histogram[list.len()] += 1;
-            mismatches += usize::from(probe.target.is_some_and(|x| x as usize != list.len()));
-            if let Some(d) = shift {
+            histogram[count] += 1;
+            mismatches += usize::from(probe.target.is_some_and(|x| x as usize != count));
+            if let Some(d) = eval.site.shift {
                 shifts.add(d * d);
             }
-            let mut local = Moments::default();
-            let mut unit: Vec<DVec3> = Vec::new();
-            for &j in &list {
-                let r = delta(now, i, j);
-                let d = r.length();
-                local.add(d);
-                distances.add(d);
-                if let (Some(deg), Some(direction)) = (probe.angle_deg, r.try_normalize()) {
-                    for &other in &unit {
-                        let theta = other.dot(direction).clamp(-1., 1.).acos().to_degrees();
-                        angle_errors.add((theta - deg).powi(2));
-                    }
-                    unit.push(direction);
-                }
+            distances.combine(eval.distances);
+            angle_errors.combine(eval.angle_errors);
+            if let Some(d2) = eval.site.d2_min {
+                residuals.add(d2);
             }
-            site.mean_distance = local.average();
-            if let Some(a) = &alignment {
-                a.compare(now, probe, i, &list, &mut site)?;
-                if let Some(d2) = site.d2_min {
-                    residuals.add(d2);
-                }
-            }
-            site.neighbors = Some(list);
         }
-        sites.push(site);
+        sites.push(eval.site);
     }
     ensure!(centers > 0, "No matching centers");
     let stats = ShellStats {
