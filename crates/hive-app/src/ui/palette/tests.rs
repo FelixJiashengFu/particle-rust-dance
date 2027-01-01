@@ -460,9 +460,9 @@ fn help_focuses_close_button_traps_tab_restores_focus_and_exposes_accesskit_butt
     assert_eq!(close_node_zh.role(), egui::accesskit::Role::Button);
     assert_eq!(close_node_zh.label(), Some("关闭快捷键一览"));
 
-    // Tab cycles through close button, the 3 shortcut mode buttons, and the scroll region, then wraps back.
+    // Tab cycles through close button, the 3 shortcut mode buttons, the scroll region, and the project link, then wraps back.
     let mut visited = vec![close_id];
-    for _ in 0..(SingleKeyShortcutMode::ALL.len() + 1) {
+    for _ in 0..(SingleKeyShortcutMode::ALL.len() + 2) {
         let _ = run_frame(
             vec![key_event(Key::Tab, Modifiers::NONE)],
             &mut help_open,
@@ -475,7 +475,7 @@ fn help_focuses_close_button_traps_tab_restores_focus_and_exposes_accesskit_butt
         assert!(!visited.contains(&focused));
         visited.push(focused);
     }
-    assert_eq!(visited.len(), 2 + SingleKeyShortcutMode::ALL.len());
+    assert_eq!(visited.len(), 3 + SingleKeyShortcutMode::ALL.len());
     let _ = run_frame(
         vec![key_event(Key::Tab, Modifiers::NONE)],
         &mut help_open,
