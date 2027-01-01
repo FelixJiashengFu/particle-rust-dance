@@ -7,6 +7,21 @@ impl GpuSimulation {
     pub(super) fn encode_spatial_hash(&self, encoder: &mut wgpu::CommandEncoder, dyn_offset: u32) {
         let cell_wg = self.buffers.total_cells.div_ceil(64).max(1);
         let part_wg = self.particle_count.div_ceil(64).max(1);
+        let compact = self.buffers.total_cells <= 256 && (1..=4096).contains(&self.particle_count);
+        #[cfg(test)]
+        let compact = compact && !self.general_grid_only;
+        if compact {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("compact_spatial_hash"),
+                timestamp_writes: None,
+            });
+            pass.set_bind_group(0, &self.buffers.bg_spatial_hash, &[dyn_offset]);
+            pass.set_pipeline(&self.pipelines.compact_cells);
+            pass.dispatch_workgroups(1, 1, 1);
+            pass.set_pipeline(&self.pipelines.scatter_particles);
+            pass.dispatch_workgroups(part_wg, 1, 1);
+            return;
+        }
         {
             let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("spatial_hash_count"),

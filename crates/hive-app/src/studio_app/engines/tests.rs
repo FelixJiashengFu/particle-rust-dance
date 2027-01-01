@@ -97,6 +97,62 @@ impl Workbench {
 }
 
 #[test]
+fn cuda_f8_ignores_auto_repeat_and_retains_identical_steps() {
+    if std::env::var_os("HIVE_TEST_CUDA").is_none() {
+        return;
+    }
+    let mut app = Workbench::new(PathBuf::new());
+    app.session.state.chrome.engine.python = None;
+    let f8 = |pressed, repeat| egui::Event::Key {
+        key: egui::Key::F8,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers: egui::Modifiers::NONE,
+    };
+    app.frame(vec![]);
+    app.session.sim.step(12).unwrap();
+    app.frame(vec![f8(true, false)]);
+    app.await_switch(EngineChoice::Cuda);
+    assert_eq!(app.session.sim.step_count().unwrap(), 12);
+    app.frame(vec![f8(true, true)]);
+    app.await_switch(EngineChoice::Cuda);
+    app.frame(vec![f8(false, false)]);
+    app.session.sim.step(9).unwrap();
+    app.frame(vec![f8(true, false)]);
+    app.await_switch(EngineChoice::Native);
+    assert_eq!(app.session.sim.step_count().unwrap(), 21);
+}
+
+#[test]
+fn cuda_clicks_keep_the_committed_step_and_cached_snapshot_without_python() {
+    if std::env::var_os("HIVE_TEST_CUDA").is_none() {
+        return;
+    }
+    let mut app = Workbench::new(PathBuf::new());
+    app.session.state.chrome.engine.python = None;
+    app.session.sim.step(11).unwrap();
+    for (previous, next, step) in [
+        (EngineChoice::Native, EngineChoice::Cuda, 11),
+        (EngineChoice::Cuda, EngineChoice::Native, 18),
+        (EngineChoice::Native, EngineChoice::Cuda, 25),
+        (EngineChoice::Cuda, EngineChoice::Native, 32),
+    ] {
+        app.click(&format!("Engine · {}", label(previous, UiLang::En)));
+        app.click(label(next, UiLang::En));
+        app.await_switch(next);
+        assert_eq!(app.session.sim.step_count().unwrap(), step);
+        assert_eq!(
+            app.session.analytics.cached_snapshot.as_ref().unwrap().step,
+            step
+        );
+        assert!(app.session.state.chrome.engine.python.is_none());
+        app.session.sim.step(7).unwrap();
+    }
+    assert_eq!(app.session.sim.step_count().unwrap(), 39);
+}
+
+#[test]
 fn clicks_from_the_default_preset_load_the_example_and_switch_both_workers() {
     let Some(path) = std::env::var_os("HIVE_ENGINE_TEST_PYTHON") else {
         return;
@@ -116,7 +172,7 @@ fn clicks_from_the_default_preset_load_the_example_and_switch_both_workers() {
     app.await_switch(EngineChoice::Lammps);
     app.session.sim.step(2).unwrap();
     app.click("Engine · LAMMPS");
-    app.click("Particle/Dance · GPU");
+    app.click("Particle/Dance · wgpu");
     app.await_switch(EngineChoice::Native);
     assert_eq!(app.session.sim.step_count().unwrap(), 5);
     assert_eq!(app.session.analytics.cached_snapshot.unwrap().step, 5);

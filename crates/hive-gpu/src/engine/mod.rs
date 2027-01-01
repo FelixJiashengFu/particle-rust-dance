@@ -1,5 +1,7 @@
 mod barostat;
 mod checkpoint;
+#[cfg(test)]
+mod compact_grid_tests;
 mod config;
 mod device;
 mod dynamics;
@@ -93,6 +95,8 @@ pub struct GpuSimulation {
     list_pipelines: Option<ListPipelines>,
     fixed_row_capacity: Option<u32>,
     visual_cache: VisualCacheState,
+    #[cfg(test)]
+    general_grid_only: bool,
     #[cfg(test)]
     visual_pass_stats: VisualPassStats,
     #[cfg(test)]
@@ -261,6 +265,8 @@ impl GpuSimulation {
             fixed_row_capacity: None,
             visual_cache: VisualCacheState::default(),
             #[cfg(test)]
+            general_grid_only: false,
+            #[cfg(test)]
             visual_pass_stats: VisualPassStats::default(),
             #[cfg(test)]
             pre_step_force_refreshes: 0,
@@ -406,7 +412,9 @@ impl GpuSimulation {
         self.pipelines.prefix_sum.cached_count()
     }
 
-    pub(super) fn build_step_uniforms(&self, step_idx: u64) -> SimUniformsGpu {
+    /// Effective parameters for a step, including live brush, seed and annealing.
+    /// The CUDA backend uses the same packed values as the WGSL dispatch.
+    pub fn build_step_uniforms(&self, step_idx: u64) -> SimUniformsGpu {
         let mut u = self
             .effective_config
             .to_gpu_uniforms(step_idx, self.rng_seed());

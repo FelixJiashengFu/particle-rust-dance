@@ -71,6 +71,9 @@ jobs:
               raise SystemExit(f"Expected tag v{version}, got {os.environ['TAG']}")
           PY
 
+      - name: Verify checked-in CUDA kernel bundle
+        run: python3 .github/scripts/compile-studio-cuda.py --verify
+
       - name: Verify release tag exists on origin
         if: inputs.tag != ''
         shell: bash
@@ -411,7 +414,7 @@ jobs:
           if (-not $expectedScripts.Count -or (Compare-Object $expectedScripts $toolScripts)) {
             throw "Archive tools differ from the production scripts"
           }
-          foreach ($required in @("$pkgName/particle-dance.exe", "$pkgName/particle-hive-rs.cmd", "$pkgName/Studio-zh.cmd", "$pkgName/Try-Engines.cmd", "$pkgName/Install-Engines.cmd", "$pkgName/pyproject.toml", "$pkgName/tools/examples/engine-switch.yml", "$pkgName/tools/examples/shifted-lj.yml", "$pkgName/crates/hive-app/locales/reports.json")) {
+          foreach ($required in @("$pkgName/particle-dance.exe", "$pkgName/particle-hive-rs.cmd", "$pkgName/Studio-zh.cmd", "$pkgName/Try-Engines.cmd", "$pkgName/Install-Engines.cmd", "$pkgName/Studio-CUDA.cmd", "$pkgName/Try-GPU-Engines.cmd", "$pkgName/docs/CUDA.md", "$pkgName/pyproject.toml", "$pkgName/tools/examples/engine-switch.yml", "$pkgName/tools/examples/shifted-lj.yml", "$pkgName/crates/hive-app/locales/reports.json")) {
             if ($entries -notcontains $required) {
               throw "Release archive is missing required entry: $required"
             }
@@ -524,6 +527,9 @@ jobs:
         run: |
           python3 .github/manual/check_archives.py --tag "$TAG" --guide release-guide \
             --archives release-assets --digest "$EXPECTED"
+
+      - name: Check and stage the matching engine study when available
+        run: python3 .github/scripts/verify-engine-report.py --stage release-assets
 
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets
