@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 from research_mcp_pkg.io import (
@@ -56,6 +57,22 @@ def _project_metadata(raw: Any) -> dict[str, Any]:
             out[key] = val
         elif isinstance(val, str) and len(val) <= 256:
             out[key] = val
+    for axis in ("x", "y"):
+        if axis not in raw:
+            continue
+        item = raw[axis]
+        _require(isinstance(item, dict))
+        label, unit, periodic = item.get("label"), item.get("unit"), item.get("periodic")
+        _require(
+            isinstance(label, str)
+            and 0 < len(label.encode("utf-8")) <= 160
+            and all(unicodedata.category(c) != "Cc" for c in label)
+        )
+        _require(unit in ("nm", "angstrom", "deg", "rad", "1") and type(periodic) is bool)
+        out[axis] = dict(label=label, unit=unit, periodic=periodic)
+        # Prefer native axis metadata over conflicting legacy flat fields.
+        out.pop(f"{axis}_label", None)
+        out.pop(f"{axis}_unit", None)
     return out
 
 

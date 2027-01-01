@@ -33,6 +33,7 @@ from research_mcp import (
     zao_conformer_summary_data,
 )
 from research_mcp_pkg.deepmd import _summarize_observables
+from research_mcp_pkg.landscape import _project_metadata
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -66,6 +67,25 @@ def _resolve_hive_bin() -> Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+class LandscapeMetadataTests(unittest.TestCase):
+    def test_only_named_coordinate_fields_survive(self) -> None:
+        axis = {"unit": "deg", "periodic": True, "label": "Dihedral 1-2-3-4"}
+        meta = _project_metadata({"x": {**axis, "atoms": [1, 2, 3, 4]}, "y": axis, "ignored": "test"})
+        self.assertEqual(meta["x"], axis)
+        self.assertEqual(meta["y"], axis)
+        self.assertNotIn("ignored", meta)
+        self.assertEqual(_project_metadata({"x_unit": "rad"}), {"x_unit": "rad"})
+        invalid_fields: list[dict[str, object]] = [
+            {"unit": "unknown"},
+            {"label": "x\ny"},
+            {"periodic": 1},
+            {"label": "角" * 54},
+        ]
+        for invalid in invalid_fields:
+            with self.assertRaises(ValueError):
+                _project_metadata({"x": {**axis, **invalid}})
 
 
 _FLUID_STATE_CFG = """name: IdealFluidState
@@ -282,6 +302,24 @@ class NativeStudyBundlesMCPTests(unittest.TestCase):
             raise AssertionError(f"CLI failed ({args}): {res.stderr}\n{res.stdout}")
         return res
 
+    def test_seed_summary_accepts_full_native_mixing_and_rdf_tables(self) -> None:
+        config = self.work / "mixture.yml"
+        config.write_text(
+            "simulation: {count: 256, dT: 0.004, size: {width: 32, height: 32}, initialLattice: true, "
+            "minGridSize: 2.5, integrator: langevin, langevinGamma: 1, boundary: periodic}\nparticles:\n"
+            + "".join(f"  S{i}: {{mass: 1, radius: 0.4, distribution: 1}}\n" for i in range(65)),
+            encoding="utf-8",
+        )
+        directory = self.work / "mixture"
+        args = ["--param", "simulation.targetVelocity=1.0,1.2", "--seeds", "11,17", "--steps", "18"]
+        self._run_cli("sweep", str(config), *args, "--thermo-every", "3", "--out-dir", str(directory))
+        with _directory(self.work) as root_fd:
+            result = seed_summary_data(root_fd, "mixture", 11, condition=0)
+        self.assertEqual(result["mixing"]["pairs_total"], 65 * 66 // 2)
+        self.assertEqual(len(result["mixing"]["pairs"]), 256)
+        self.assertEqual(len(result["velocity_histogram"]["per_species"]), 65)
+        self.assertGreater(len(result["statistics"]["pair_rdf_shells"]), 64)
+
     def test_all_native_bundles_validate_and_reject_tampering(self) -> None:
         expected_kinds = {
             "energy-hydrogen": ("energy", "physical", "results.json"),
@@ -373,6 +411,10 @@ class NativeStudyBundlesMCPTests(unittest.TestCase):
             # Landscape
             ls = landscape_summary_data(root_fd, "landscape-2d")
             self.assertEqual(ls["schema"], "particle-landscape/1")
+            for axis in ("x", "y"):
+                self.assertEqual(
+                    ls["metadata"][axis], {"label": axis.upper(), "unit": "1", "periodic": False}
+                )
             self.assertIn("disconnected_support", ls["warnings"])
             self.assertGreater(ls["surface"]["kish_ess"], 0)
             self.assertIsNotNone(ls["regions"]["comparison"]["delta_f_kbt"])

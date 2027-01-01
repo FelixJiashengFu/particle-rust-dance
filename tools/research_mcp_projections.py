@@ -9,6 +9,9 @@ from typing import Any
 import bundle_contract as _contract
 
 _numeric = _contract.is_numeric
+_MAX_SPECIES = 256  # hive_core::MAX_SPECIES_COUNT
+_MAX_PAIR_RESULTS = 256
+_MAX_RDF_PAIRS = 32 * 33 // 2  # Upper triangle of RDF_MAX_PAIR_SPECIES.
 
 SERIES_STATS_FIELDS = ("n", "mean", "std", "sem", "inefficiency", "drift", "drift_err", "span", "min", "max")
 ORDER_PARAM_FIELDS = (
@@ -88,8 +91,8 @@ def project_peak(raw: Any) -> dict[str, int | float] | None:
     return {"q": _req_num(raw.get("q")), "s": _req_num(raw.get("s"))}
 
 
-def _project_map(raw: Any, item_fn: Callable[[Any], Any]) -> dict[str, Any]:
-    _require(isinstance(raw, dict) and len(raw) <= 64)
+def _project_map(raw: Any, item_fn: Callable[[Any], Any], limit: int = _MAX_SPECIES) -> dict[str, Any]:
+    _require(isinstance(raw, dict) and len(raw) <= limit)
     out: dict[str, Any] = {}
     for key, val in raw.items():
         name = _short_str(key, 64)
@@ -143,12 +146,16 @@ def project_non_thermo_stats(stats_raw: dict[str, Any], projected: dict[str, Any
         projected["rdf_shells"] = _project_rdf_shells(stats_raw["rdf_shells"])
     if "pair_rdf_shells" in stats_raw:
         val = stats_raw["pair_rdf_shells"]
-        projected["pair_rdf_shells"] = None if val is None else _project_map(val, _project_rdf_shells)
+        projected["pair_rdf_shells"] = (
+            None if val is None else _project_map(val, _project_rdf_shells, _MAX_RDF_PAIRS)
+        )
     if "structure_factor_peak" in stats_raw:
         projected["structure_factor_peak"] = project_peak(stats_raw["structure_factor_peak"])
     if "pair_structure_factor_peaks" in stats_raw:
         val = stats_raw["pair_structure_factor_peaks"]
-        projected["pair_structure_factor_peaks"] = None if val is None else _project_map(val, project_peak)
+        projected["pair_structure_factor_peaks"] = (
+            None if val is None else _project_map(val, project_peak, _MAX_RDF_PAIRS)
+        )
 
 
 def project_order_parameters(raw: Any) -> dict[str, int | float] | None:
@@ -184,7 +191,7 @@ def project_structure_factor_summary(raw: Any) -> dict[str, Any] | None:
         "peak": project_peak(raw.get("peak")),
     }
     if "pair_peaks" in raw and raw["pair_peaks"] is not None:
-        out["pair_peaks"] = _project_map(raw["pair_peaks"], project_peak)
+        out["pair_peaks"] = _project_map(raw["pair_peaks"], project_peak, _MAX_RDF_PAIRS)
     return out
 
 
@@ -291,8 +298,21 @@ def _project_mixing(raw: Any) -> dict[str, Any] | None:
     if raw is None:
         return None
     _require(isinstance(raw, dict))
+    counts = _project_nonneg_int_list(raw.get("species_counts"), _MAX_SPECIES)
+    largest = _project_nonneg_int_list(raw.get("largest_by_species"), _MAX_SPECIES)
+    n = len(counts)
+    _require(n > 0 and len(largest) == n)
     pairs_raw = raw.get("pairs")
-    _require(isinstance(pairs_raw, list) and len(pairs_raw) <= 256)
+    _require(isinstance(pairs_raw, list) and len(pairs_raw) <= n * (n + 1) // 2)
+    pairs: list[dict[str, Any]] = []
+    seen: set[tuple[int, int]] = set()
+    for entry in pairs_raw:
+        pair = _project_pair_mix(entry)
+        a, b = pair["a"], pair["b"]
+        _require(a <= b < n and (a, b) not in seen)
+        seen.add((a, b))
+        if len(pairs) < _MAX_PAIR_RESULTS:
+            pairs.append(pair)
     return {
         "cutoff": _req_num(raw.get("cutoff")),
         "contacts": _nonneg_int(raw.get("contacts")),
@@ -302,9 +322,10 @@ def _project_mixing(raw: Any) -> dict[str, Any] | None:
         "mixing_ratio": _opt_num(raw.get("mixing_ratio")),
         "domains": _nonneg_int(raw.get("domains")),
         "largest_domain": _nonneg_int(raw.get("largest_domain")),
-        "species_counts": _project_nonneg_int_list(raw.get("species_counts"), 64),
-        "largest_by_species": _project_nonneg_int_list(raw.get("largest_by_species"), 64),
-        "pairs": [_project_pair_mix(entry) for entry in pairs_raw],
+        "species_counts": counts,
+        "largest_by_species": largest,
+        "pairs": pairs,
+        **({"pairs_total": len(seen)} if len(seen) > len(pairs) else {}),
     }
 
 
@@ -350,7 +371,7 @@ def _project_msd_point(raw: Any) -> dict[str, Any] | None:
     for key in ("per_species_msd", "per_species_diffusion"):
         if key in raw and raw[key] is not None:
             arr = raw[key]
-            _require(isinstance(arr, list) and len(arr) <= 64)
+            _require(isinstance(arr, list) and len(arr) <= _MAX_SPECIES)
             out[key] = [_req_num(v) for v in arr]
     return out
 
@@ -378,7 +399,7 @@ def _project_rdf(raw: Any) -> dict[str, Any] | None:
         "bins": _nonneg_int(raw.get("bins")),
         "pair_count": _nonneg_int(raw.get("pair_count")),
         "shells": _project_rdf_shells(raw.get("shells")),
-        "pair_shells": None if raw_ps is None else _project_map(raw_ps, _project_rdf_shells),
+        "pair_shells": None if raw_ps is None else _project_map(raw_ps, _project_rdf_shells, _MAX_RDF_PAIRS),
     }
 
 

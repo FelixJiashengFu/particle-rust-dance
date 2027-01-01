@@ -145,6 +145,22 @@ class ResearchMCPSweepParityTests(unittest.TestCase):
         for key in ("materials_pairs", "trajectory", "mixing"):
             self.assertNotIn(key, res)
 
+    def test_native_mixing_triangles_are_validated_before_truncation(self) -> None:
+        for n in (23, 256):
+            pairs = [{"a": a, "b": b, "contacts": 0} for a in range(n) for b in range(a, n)]
+            raw = {**SAMPLE_MIXING, "species_counts": [1] * n, "largest_by_species": [1] * n, "pairs": pairs}
+            projected = _project_mixing(raw)
+            assert projected is not None
+            self.assertEqual(projected["pairs_total"], n * (n + 1) // 2)
+            self.assertEqual(len(projected["pairs"]), 256)
+            self.assertEqual(len(projected["species_counts"]), n)
+            pairs[-1]["b"] = n
+            with self.assertRaises(ValueError):
+                _project_mixing(raw)
+        too_many = [1] * 257
+        with self.assertRaises(ValueError):
+            _project_mixing({**SAMPLE_MIXING, "species_counts": too_many, "largest_by_species": too_many})
+
     def test_projectors_reject_oversized_and_mistyped_observables(self) -> None:
         bad_materials_pairs: list[Any] = [
             None,

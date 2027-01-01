@@ -65,6 +65,10 @@ List, condition, diagnostics, and curve tools accept `limit` (1–50) and `offse
 
 先核对 `config_sha256` 是否对应同一份输入文件，并查看 `openmm_passed` 与 `seed_summary`。false 表示独立力场核对未通过，null 表示没有核对。列表、条件、采样诊断与曲线每页 1–50 项，偏移范围 0–1,000,000。将返回的 `next_offset` 作为下一次的 `offset`，直到它为 null。`study_conditions` 返回 `total_conditions` 与 `matched_conditions`，曲线工具返回 `total_rows` 与 `matched_rows`；可直接将 `sampling_diagnostics` 的 `t0_step` 或 `common_start_step` 传入 `min_step` 定位平衡后窗口。非法筛选参数（非有限数、反向区间、`stride <= 0` 或未知列名/观测量名）会直接报错拒绝。缺失值不等于零（旧版单列研究包的多观测量字段返回 null）。短轨迹的峰值不能单独证明相变。
 
+For a mixture, `seed_summary` validates the full upper triangle for up to 256 species and returns up to 256 records under `mixing.pairs`. If truncated, `mixing.pairs_total` gives the original count. For a landscape, `metadata.x` and `metadata.y` describe each coordinate’s label, unit and periodicity.
+
+对混合物，`seed_summary` 会核对最多 256 个物种的上三角配对数据。`mixing.pairs` 最多返回 256 条，超出时 `mixing.pairs_total` 给出完整条数。二维自由能图的坐标名称、单位与周期性分别记录在 `metadata.x` 和 `metadata.y` 中。
+
 ### Skipped folders and failed runs · 被跳过的文件夹与失败的运行
 
 | Reason · 原因代码 | Meaning · 含义 |
