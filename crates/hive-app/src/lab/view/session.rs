@@ -44,6 +44,8 @@ pub(crate) fn open_or_sync_from_studio<S: SimulationBackend>(
 pub(super) struct PendingStudioSync {
     pub cfg: SimulationConfig,
     pub id: Option<String>,
+    pub live: Option<Arc<ParticleSnapshot>>,
+    pub reference: Option<Arc<ParticleSnapshot>>,
     pub seed: u64,
     pub fingerprint: String,
 }
@@ -66,18 +68,23 @@ impl Laboratory {
         reference: Option<Arc<ParticleSnapshot>>,
         seed: u64,
     ) {
-        self.live = live;
-        self.reference = reference;
         let fp = studio_fingerprint(&cfg, id.as_deref());
-        if fp != self.studio_fingerprint {
+        if fp == self.studio_fingerprint {
+            self.live = live;
+            self.reference = reference;
+            self.pending_studio_sync = None;
+            self.dismissed_studio_fingerprint = None;
+        } else if self.dismissed_studio_fingerprint.as_deref() == Some(fp.as_str()) {
+            self.pending_studio_sync = None;
+        } else {
             self.pending_studio_sync = Some(PendingStudioSync {
                 cfg,
                 id,
+                live,
+                reference,
                 seed,
                 fingerprint: fp,
             });
-        } else {
-            self.pending_studio_sync = None;
         }
     }
 
@@ -85,6 +92,7 @@ impl Laboratory {
     pub fn mark_studio_synced(&mut self, cfg: &SimulationConfig, id: Option<&str>) {
         self.studio_fingerprint = studio_fingerprint(cfg, id);
         self.pending_studio_sync = None;
+        self.dismissed_studio_fingerprint = None;
     }
 
     pub(super) fn show_sync_banner(&mut self, ui: &mut Ui, l: UiLang, busy: bool) {
@@ -113,13 +121,17 @@ impl Laboratory {
             });
         if keep {
             if let Some(pending) = self.pending_studio_sync.take() {
-                self.studio_fingerprint = pending.fingerprint;
+                self.dismissed_studio_fingerprint = Some(pending.fingerprint);
             }
         } else if sync {
             if let Some(pending) = self.pending_studio_sync.take() {
-                let live = self.live.clone();
-                let reference = self.reference.clone();
-                *self = Self::new(pending.cfg, pending.id, live, reference, pending.seed);
+                *self = Self::new(
+                    pending.cfg,
+                    pending.id,
+                    pending.live,
+                    pending.reference,
+                    pending.seed,
+                );
                 self.prepare(ui.ctx(), l, false);
             }
         }
@@ -301,9 +313,11 @@ impl Laboratory {
 
     pub(super) fn apply_loaded_yaml(&mut self, loaded: LoadedYaml) {
         let studio_fp = self.studio_fingerprint.clone();
+        let dismissed_fp = self.dismissed_studio_fingerprint.take();
         let pending = self.pending_studio_sync.take();
         *self = Self::new(*loaded.cfg, None, None, None, self.seed);
         self.studio_fingerprint = studio_fp;
+        self.dismissed_studio_fingerprint = dismissed_fp;
         self.pending_studio_sync = pending;
         self.plan = loaded.plan;
         self.frame = Some(loaded.obs);
@@ -364,9 +378,11 @@ impl Laboratory {
 
     pub(super) fn apply_loaded_trajectory(&mut self, loaded: LoadedTrajectory) {
         let studio_fp = self.studio_fingerprint.clone();
+        let dismissed_fp = self.dismissed_studio_fingerprint.take();
         let pending = self.pending_studio_sync.take();
         *self = Self::new(*loaded.cfg, None, None, None, self.seed);
         self.studio_fingerprint = studio_fp;
+        self.dismissed_studio_fingerprint = dismissed_fp;
         self.pending_studio_sync = pending;
         self.plan = loaded.plan;
         self.trajectory.load(
@@ -382,6 +398,7 @@ impl Laboratory {
 
     pub(super) fn apply_loaded_study(&mut self, loaded: LoadedStudy) {
         let studio_fp = self.studio_fingerprint.clone();
+        let dismissed_fp = self.dismissed_studio_fingerprint.take();
         let pending = self.pending_studio_sync.take();
         let preset_id = loaded.study.provenance.source_preset.clone();
         let seed = loaded
@@ -392,6 +409,7 @@ impl Laboratory {
             .map_or(self.seed, |t| t.seed);
         *self = Self::new(*loaded.cfg, preset_id, None, None, seed);
         self.studio_fingerprint = studio_fp;
+        self.dismissed_studio_fingerprint = dismissed_fp;
         self.pending_studio_sync = pending;
         self.plan = loaded.study.plan.clone();
         self.seeds = loaded
