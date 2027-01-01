@@ -366,7 +366,7 @@ pub(crate) fn build_bundle_from_context(
         thermo_history: Some(&thermo),
         virial: Some(virial),
         msd_history: Some(&msd[..msd.partition_point(|pt| pt.time <= snapshot.sim_time)]),
-        msd_origin_time: Some(ctx.cache.msd_origin_time),
+        msd_origin_time: ctx.cache.msd_origin_time,
         order_history: Some(&order[..order.partition_point(|pt| pt[0] <= snapshot.sim_time)]),
         wall_secs: None,
         export_config,

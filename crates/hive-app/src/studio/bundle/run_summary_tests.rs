@@ -329,3 +329,46 @@ fn assert_csv_exists_with_rows(path: &Path, expected_lines: usize) {
     let text = fs::read_to_string(path).expect("background worker wrote sweep CSV");
     assert_eq!(text.lines().count(), expected_lines, "CSV:\n{text}");
 }
+
+#[test]
+fn saved_msd_uses_the_true_origin_and_withholds_unknown_exponents() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("run.json");
+    let samples: Vec<_> = (5..=20)
+        .map(|lag| {
+            json!({
+                "time": 500. + f64::from(lag),
+                "msd": 6 * lag,
+                "diffusion_coeff": 1.0,
+                "per_species_msd": [12 * lag],
+            })
+        })
+        .collect();
+    for origin in [Some(500.), None, Some(510.)] {
+        let mut curves = json!({"msd": samples});
+        if let Some(t) = origin {
+            curves["msd_origin_time"] = json!(t);
+        }
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!({"curves": curves, "is_3d": true})).unwrap(),
+        )
+        .unwrap();
+        let saved = super::super::run_summary::parse_run_summary_bounded(&path, 32).unwrap();
+        let (_, mut ctrl) = make_studio_state_and_analytics();
+        let cache = &mut ctrl.cache;
+        cache.apply_hydrated_run_curves(*saved.curves.unwrap());
+        assert!(!cache.msd_tracker.is_initialized());
+        // The live viewport is 2D. The saved experiment was 3D.
+        let total = cache.diffusion_fit(false, 0.).unwrap();
+        let species = cache.per_species_diffusion_fits(&["A".into()], false, 0.)["A"];
+        for (fit, expected) in [(total, 1.), (species, 2.)] {
+            assert!((fit.d - expected).abs() < 1e-9);
+            if origin == Some(500.) {
+                assert!((fit.alpha.unwrap() - 1.).abs() < 1e-8, "{fit:?}");
+            } else {
+                assert_eq!(fit.alpha, None);
+            }
+        }
+    }
+}

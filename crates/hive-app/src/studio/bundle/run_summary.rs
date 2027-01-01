@@ -41,12 +41,14 @@ pub struct SavedRunSummary {
 /// Optional curve series hydrated from `SummaryReport.curves` when present in a `run_files` JSON.
 #[derive(Debug, Clone, Default)]
 pub struct HydratedRunCurves {
+    pub is_3d: Option<bool>,
     pub particle_count: usize,
     pub velocity_hist: Option<VelocityHistogram>,
     pub rdf: Option<RdfResult>,
     pub structure: Option<StructureFactor>,
     pub pair_structure: BTreeMap<String, StructureFactor>,
     pub msd: Vec<MsdPoint>,
+    pub msd_origin_time: Option<f64>,
     pub order_history: Vec<[f64; 2]>,
     pub density: Option<DensityProfile>,
     pub materials: Option<MaterialMorphology>,
@@ -91,6 +93,7 @@ struct RawSummaryCurves {
     structure_factor: Option<StructureFactor>,
     pair_structure_factors: Option<BTreeMap<String, StructureFactor>>,
     msd: Vec<MsdPoint>,
+    msd_origin_time: Option<f64>,
     order_history: Vec<[f64; 2]>,
     density_profile: Option<DensityProfile>,
     materials: Option<MaterialMorphology>,
@@ -99,6 +102,7 @@ struct RawSummaryCurves {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct RawSummaryReport {
+    is_3d: Option<bool>,
     particle_count: usize,
     thermodynamics: Option<SavedThermoSnapshot>,
     statistics: Option<RawSummaryStatistics>,
@@ -127,12 +131,14 @@ pub(super) fn parse_run_summary_bounded(
             used_saved_thermo = !thermo_history.is_empty();
         }
         let hydrated = HydratedRunCurves {
+            is_3d: raw.is_3d,
             particle_count: raw.particle_count,
             velocity_hist: raw_curves.velocity_histogram,
             rdf: raw_curves.rdf,
             structure: raw_curves.structure_factor,
             pair_structure: raw_curves.pair_structure_factors.unwrap_or_default(),
             msd: raw_curves.msd,
+            msd_origin_time: raw_curves.msd_origin_time,
             order_history: raw_curves.order_history,
             density: raw_curves.density_profile,
             materials: raw_curves.materials,

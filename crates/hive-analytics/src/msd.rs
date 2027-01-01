@@ -32,7 +32,7 @@ pub struct MsdOrigin {
 /// Tracks unwrapped particle displacements keyed by persistent `orig_id` across spatial-hash sorts.
 #[derive(Debug, Clone)]
 pub struct MsdTracker {
-    t0: f64,
+    t0: Option<f64>,
     is_3d: bool,
     initialized: bool,
     initial_coords: Coordinates,
@@ -53,7 +53,7 @@ impl MsdTracker {
 
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            t0: 0.0,
+            t0: None,
             is_3d: false,
             initialized: false,
             initial_coords: Coordinates::Dense(Vec::new()),
@@ -66,7 +66,7 @@ impl MsdTracker {
     pub fn restored(origin: Option<MsdOrigin>, history: Vec<MsdPoint>, capacity: usize) -> Self {
         let mut tracker = Self::with_capacity(capacity);
         if let Some(origin) = origin {
-            tracker.t0 = origin.time;
+            tracker.t0 = Some(origin.time);
             tracker.is_3d = origin.is_3d;
             tracker.initialized = true;
             tracker.initial_coords = Coordinates::from_records(origin.positions.iter().copied());
@@ -78,7 +78,7 @@ impl MsdTracker {
     /// The reference frame, once there is one.
     pub fn origin(&self) -> Option<MsdOrigin> {
         self.initialized.then(|| MsdOrigin {
-            time: self.t0,
+            time: self.origin_time(),
             is_3d: self.is_3d,
             positions: self.initial_coords.ordered(),
         })
@@ -89,7 +89,7 @@ impl MsdTracker {
         if !snapshot.sim_time.is_finite() {
             return;
         }
-        self.t0 = snapshot.sim_time;
+        self.t0 = Some(snapshot.sim_time);
         self.is_3d = snapshot.is_3d;
         self.initialized = true;
         self.history.clear();
@@ -105,7 +105,7 @@ impl MsdTracker {
     /// Clears both the reference coordinates and recorded MSD history.
     pub fn clear(&mut self) {
         self.initialized = false;
-        self.t0 = 0.0;
+        self.t0 = None;
         self.initial_coords = Coordinates::Dense(Vec::new());
         self.history.clear();
     }
@@ -118,7 +118,7 @@ impl MsdTracker {
     /// A non-finite or non-advancing timestamp leaves the tracker unchanged.
     pub fn sample(&mut self, snapshot: &ParticleSnapshot) -> MsdPoint {
         if !snapshot.sim_time.is_finite()
-            || (self.initialized && snapshot.sim_time < self.t0)
+            || self.t0.is_some_and(|t0| snapshot.sim_time < t0)
             || self
                 .history
                 .last()
@@ -186,7 +186,7 @@ impl MsdTracker {
             0.0
         };
         let dim = if snapshot.is_3d { 3.0 } else { 2.0 };
-        let dt_elapsed = snapshot.sim_time - self.t0;
+        let dt_elapsed = snapshot.sim_time - self.origin_time();
         let diffusion_coeff = if dt_elapsed > 1e-12 {
             (msd / (2.0 * dim * dt_elapsed)) as f32
         } else {
@@ -221,7 +221,24 @@ impl MsdTracker {
         pt
     }
 
+    /// Restores precomputed samples for plotting. They carry no coordinates for new measurements.
+    pub fn from_saved_samples(samples: Vec<MsdPoint>, origin: Option<f64>) -> Self {
+        let mut tracker = Self::new();
+        let first = samples.first().map(|pt| pt.time);
+        tracker.t0 = origin.filter(|t| t.is_finite() && first.is_some_and(|start| *t <= start));
+        for point in samples {
+            tracker.push_sample(point);
+        }
+        tracker
+    }
+
+    /// A live tracker starts at zero until its first reference frame.
     pub fn origin_time(&self) -> f64 {
+        self.t0.unwrap_or_default()
+    }
+
+    /// Legacy curve files can lack the reference even when samples are present.
+    pub fn known_origin_time(&self) -> Option<f64> {
         self.t0
     }
 
@@ -258,7 +275,7 @@ impl MsdTracker {
     /// Appends a precomputed [`MsdPoint`] (for example from a background analytics worker)
     /// while respecting the tracker's history capacity, origin time, and monotonic timestamps.
     pub fn push_sample(&mut self, pt: MsdPoint) {
-        if !pt.time.is_finite() || (self.initialized && pt.time < self.t0) {
+        if !pt.time.is_finite() || self.t0.is_some_and(|t0| pt.time < t0) {
             return;
         }
         if let Some(last) = self.history.last() {

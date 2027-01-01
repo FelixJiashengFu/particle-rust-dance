@@ -263,6 +263,9 @@ impl AnalyticsExportPipeline {
             shells: heavy.shells.as_ref(),
             structure_factor: heavy.structure_factor.as_ref(),
             msd_history: &stats.msd_history,
+            msd_origin_time: input.msd_origin_time.filter(|t0| {
+                t0.is_finite() && stats.msd_history.first().is_some_and(|p| *t0 <= p.time)
+            }),
             diffusion: stats.diffusion.as_ref(),
             order: heavy.order.as_ref(),
             order_history: &heavy.order_history,

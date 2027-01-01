@@ -454,3 +454,30 @@ fn subset_scope_isolates_full_system_histories_virial_and_records_caveats() {
     assert!(reason.contains("subset"));
     assert!(reason.contains("kinetic-only"));
 }
+
+#[test]
+fn saved_curve_carries_the_msd_reference_before_the_retained_samples() {
+    let (cfg, snap, history, virial) = make_test_fixture();
+    let mut config = AnalyticsExportConfig::for_config(&cfg);
+    config.include_curves = true;
+    let series = [crate::MsdPoint {
+        time: 0.020,
+        msd: 0.012,
+        ..Default::default()
+    }];
+    let bundle = AnalyticsExportPipeline::build(&AnalyticsExportInput {
+        config: &cfg,
+        snapshot: &snap,
+        thermo_history: Some(&history),
+        virial: Some(virial),
+        msd_history: Some(&series),
+        msd_origin_time: Some(0.01),
+        order_history: None,
+        wall_secs: None,
+        provenance: make_provenance(&cfg, &config.params),
+        export_config: config,
+        cached: CachedObservables::default(),
+        force_recompute: false,
+    });
+    assert_eq!(bundle.summary_json["curves"]["msd_origin_time"], 0.01);
+}
