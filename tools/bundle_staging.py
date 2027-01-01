@@ -6,7 +6,7 @@ import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 
 
 @contextmanager
@@ -51,17 +51,26 @@ def staged_bundle_mutation(directory: Path) -> Iterator[Path]:
         raise ValueError("cannot mutate filesystem root")
 
     with TemporaryDirectory(prefix=".hive-mutate-", dir=resolved.parent) as tmp:
-        tmp_path = Path(tmp)
-        stage = tmp_path / "stage"
-        backup = tmp_path / "backup"
+        stage = Path(tmp) / "stage"
         shutil.copytree(resolved, stage, symlinks=False, copy_function=shutil.copy2)
         yield stage
-        resolved.rename(backup)
+        backup_dir = Path(mkdtemp(prefix=".hive-backup-", dir=resolved.parent))
+        backup = backup_dir / resolved.name
+        try:
+            resolved.rename(backup)
+        except BaseException:
+            shutil.rmtree(backup_dir, ignore_errors=True)
+            raise
         try:
             stage.rename(resolved)
-        except BaseException:
+        except BaseException as swap_exc:
             try:
                 backup.rename(resolved)
-            except OSError:
-                pass
+            except OSError as rollback_exc:
+                raise OSError(
+                    f"failed to restore bundle at {resolved} after swap failure ({swap_exc}); "
+                    f"original bundle preserved at {backup}"
+                ) from rollback_exc
+            shutil.rmtree(backup_dir, ignore_errors=True)
             raise
+        shutil.rmtree(backup_dir)
