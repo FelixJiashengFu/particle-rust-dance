@@ -40,7 +40,7 @@ impl SpatialGrid {
     #[inline]
     fn cell_slot(&self, cell: usize) -> Option<usize> {
         if self.engine == crate::CpuEngine::Sparse {
-            self.sparse.get(&cell).copied()
+            self.sparse.slot(cell)
         } else {
             Some(cell)
         }
@@ -112,11 +112,13 @@ impl SpatialGrid {
                 let ab = a + cy;
                 for &b in inner {
                     let nc = ab + b;
+                    if matches!(order, VisitOrder::Half(_)) && nc < center {
+                        continue;
+                    }
                     let Some(slot) = self.cell_slot(nc) else {
                         continue;
                     };
                     let start = match order {
-                        VisitOrder::Half(_) if nc < center => continue,
                         VisitOrder::Half(i) if nc == center => i + 1,
                         _ => self.cell_starts[slot] as usize,
                     };

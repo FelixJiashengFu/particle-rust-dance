@@ -1,0 +1,11 @@
+{
+  "tag": "v0.23.0",
+  "runs": 390,
+  "groups": 78,
+  "endpoints": 18,
+  "repeats": 5,
+  "sha256": {
+    "Particle-Dance-v0.23.0-Engine-Comparison-zh-CN.pdf": "a0aa0918b71bd4177ef6965813e7fce5d35cab65518bdeb2fc891620c53fbf35",
+    "Particle-Dance-v0.23.0-Engine-Data.zip": "9640e5552c81d6606a64cb5ee3a22491015e717cb2077915f0ad3c948f0d848a"
+  }
+}

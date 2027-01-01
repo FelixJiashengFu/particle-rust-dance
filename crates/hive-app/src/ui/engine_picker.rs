@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use egui::{ComboBox, RichText, Ui};
 
 use crate::app_state::StudioState;
-use crate::studio::engines::EngineChoice;
+use crate::studio::engines::{EngineChoice, AUTO_GRID, AUTO_SPARSE};
 use crate::ui::file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec};
 use crate::ui::glass;
 use crate::ui::i18n::{Msg, UiLang};
@@ -26,10 +26,26 @@ pub(crate) struct EnginePanel {
 
 pub(crate) fn label(engine: EngineChoice, lang: UiLang) -> &'static str {
     match engine {
-        EngineChoice::Native => "Particle/Dance · GPU",
+        EngineChoice::Native => "Particle/Dance · wgpu",
+        EngineChoice::Cuda => "Particle/Dance · CUDA",
+        EngineChoice::Auto => lang.tr(Msg::EngineAuto),
         EngineChoice::Cpu => lang.tr(Msg::EngineGrid),
         EngineChoice::Sparse => lang.tr(Msg::EngineSparse),
         EngineChoice::Direct => lang.tr(Msg::EngineDirect),
+        EngineChoice::Openmm
+            if std::env::var("PARTICLE_DANCE_OPENMM_PLATFORM").as_deref() == Ok("CUDA") =>
+        {
+            "OpenMM · CUDA"
+        }
+        EngineChoice::Lammps
+            if (engine.uses_wsl()
+                && std::env::var("PARTICLE_DANCE_KOKKOS_MODE").as_deref() != Ok("cpu"))
+                || (!engine.uses_wsl()
+                    && std::env::var_os("PARTICLE_DANCE_KOKKOS_CUDA")
+                        .is_some_and(|x| !x.is_empty())) =>
+        {
+            "LAMMPS · CUDA"
+        }
         EngineChoice::Openmm => "OpenMM",
         EngineChoice::Lammps => "LAMMPS",
     }
@@ -38,6 +54,8 @@ pub(crate) fn label(engine: EngineChoice, lang: UiLang) -> &'static str {
 fn hint(engine: EngineChoice, lang: UiLang) -> &'static str {
     lang.tr(match engine {
         EngineChoice::Native => Msg::EngineGpuHint,
+        EngineChoice::Cuda => Msg::EngineCudaHint,
+        EngineChoice::Auto => Msg::EngineAutoHint,
         EngineChoice::Cpu => Msg::EngineGridHint,
         EngineChoice::Sparse => Msg::EngineSparseHint,
         EngineChoice::Direct => Msg::EngineDirectHint,
@@ -45,10 +63,25 @@ fn hint(engine: EngineChoice, lang: UiLang) -> &'static str {
     })
 }
 
+fn active_label(picker: &EnginePanel, lang: UiLang) -> String {
+    let name = label(picker.active, lang);
+    let actual = match (picker.active, picker.provider.as_str()) {
+        (EngineChoice::Auto, AUTO_SPARSE) => EngineChoice::Sparse,
+        (EngineChoice::Auto, AUTO_GRID) => EngineChoice::Cpu,
+        _ => return name.to_owned(),
+    };
+    let detail = label(actual, lang)
+        .rsplit('·')
+        .next()
+        .unwrap_or_default()
+        .trim();
+    format!("{name} → {detail}")
+}
+
 pub(crate) fn show(ui: &mut Ui, state: &mut StudioState) {
     let lang = state.chrome.lang;
     let picker = &mut state.chrome.engine;
-    let current = label(picker.active, lang);
+    let current = active_label(picker, lang);
     let locked = state.sim.is_replaying() || state.runtime.has_gpu_fault();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
@@ -61,10 +94,10 @@ pub(crate) fn show(ui: &mut Ui, state: &mut StudioState) {
         let combo = ui
             .add_enabled_ui(!locked, |ui| {
                 ComboBox::from_id_salt("studio_engine")
-                    .selected_text(RichText::new(current).strong().size(13.0).color(accent()))
+                    .selected_text(RichText::new(&current).strong().size(13.0).color(accent()))
                     .truncate()
                     .width(width)
-                    .height(310.0)
+                    .height(390.0)
                     .show_ui(ui, |ui| {
                         ui.set_min_width(202.0);
                         for choice in EngineChoice::ALL {
@@ -79,7 +112,7 @@ pub(crate) fn show(ui: &mut Ui, state: &mut StudioState) {
                                 };
                                 ui.weak(lang.tr(section));
                             }
-                            let needs_setup = (choice.external() && picker.python.is_none())
+                            let needs_setup = (choice.needs_python() && picker.python.is_none())
                                 || choice
                                     .check(state.sim.effective_config(), picker.count)
                                     .is_err();
@@ -89,12 +122,17 @@ pub(crate) fn show(ui: &mut Ui, state: &mut StudioState) {
                             } else {
                                 name.into()
                             };
-                            let direct_over_limit = choice == EngineChoice::Direct && needs_setup;
+                            let unavailable = !choice.external() && needs_setup;
                             let response = ui.add_enabled(
-                                !direct_over_limit,
+                                !unavailable,
                                 egui::Button::selectable(choice == picker.active, text),
                             );
-                            glass::accessible_popover_text(ui, &response, hint(choice, lang));
+                            let help = if choice == EngineChoice::Cuda && unavailable {
+                                lang.tr(Msg::EngineCudaLimit)
+                            } else {
+                                hint(choice, lang)
+                            };
+                            glass::accessible_popover_text(ui, &response, help);
                             if response.clicked() {
                                 picker.error = None;
                                 if needs_setup {
@@ -130,12 +168,19 @@ pub(crate) fn show(ui: &mut Ui, state: &mut StudioState) {
     ui.add_space(5.0);
 }
 
-fn native_options(ui: &mut Ui, picker: &mut EnginePanel, lang: UiLang, locked: bool) {
+fn native_options(
+    ui: &mut Ui,
+    picker: &mut EnginePanel,
+    lang: UiLang,
+    locked: bool,
+    cuda_ok: bool,
+) {
     ui.strong(lang.tr(Msg::EngineNative));
-    for row in EngineChoice::ALL[..4].chunks(2) {
-        ui.columns(2, |columns| {
+    for row in EngineChoice::ALL[..6].chunks(2) {
+        ui.columns(row.len(), |columns| {
             for (ui, &choice) in columns.iter_mut().zip(row) {
                 let enabled = !locked
+                    && (choice != EngineChoice::Cuda || cuda_ok)
                     && (choice != EngineChoice::Direct
                         || picker.count <= crate::studio::engines::DIRECT_LIMIT);
                 let button = egui::Button::new(label(choice, lang))
@@ -145,9 +190,22 @@ fn native_options(ui: &mut Ui, picker: &mut EnginePanel, lang: UiLang, locked: b
                 if response.clicked() {
                     picker.requested = Some(choice);
                 }
-                glass::accessible_popover_text(ui, &response, hint(choice, lang));
+                let help = if choice == EngineChoice::Cuda && !cuda_ok {
+                    lang.tr(Msg::EngineCudaLimit)
+                } else {
+                    hint(choice, lang)
+                };
+                glass::accessible_popover_text(ui, &response, help);
             }
         });
+    }
+    if !cuda_ok {
+        ui.colored_label(amber(), lang.tr(Msg::EngineCudaLimit));
+    } else {
+        ui.weak(format!(
+            "F8 · wgpu ↔ CUDA   {}",
+            lang.tr(Msg::EngineCudaHint)
+        ));
     }
     ui.label(
         RichText::new(lang.tr(Msg::EngineDirectHint))
@@ -162,7 +220,12 @@ fn python_picker(
     lang: UiLang,
     dialogs: &mut AsyncDialogRunner<()>,
 ) {
-    ui.label(lang.tr(Msg::EnginePythonHint));
+    let wsl = EngineChoice::Lammps.uses_wsl();
+    ui.label(lang.tr(if wsl {
+        Msg::EngineWslHint
+    } else {
+        Msg::EnginePythonHint
+    }));
     ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(
@@ -185,14 +248,19 @@ fn python_picker(
         }
     });
     if picker.python.is_none() {
-        let command = if cfg!(windows) {
+        let command = if wsl {
+            "Install-Engines.cmd --cuda"
+        } else if cfg!(windows) {
             "python -m pip install numpy openmm lammps"
         } else {
             "python -m pip install numpy openmm 'lammps[mpi]'"
         };
         ui.monospace(command);
     }
-    if cfg!(windows) && (picker.python.is_none() || picker.target == Some(EngineChoice::Lammps)) {
+    if cfg!(windows)
+        && !wsl
+        && (picker.python.is_none() || picker.target == Some(EngineChoice::Lammps))
+    {
         ui.hyperlink_to(
             "LAMMPS · Microsoft MPI (msmpisetup.exe)",
             "https://www.microsoft.com/en-us/download/details.aspx?id=105289",
@@ -210,7 +278,8 @@ fn external_options(ui: &mut Ui, picker: &mut EnginePanel, lang: UiLang, enabled
             let button = egui::Button::new(text)
                 .selected(picker.active == choice)
                 .min_size(egui::vec2(ui.available_width(), 30.));
-            if ui.add_enabled(enabled, button).clicked() {
+            let ready = !choice.needs_python() || picker.python.is_some();
+            if ui.add_enabled(enabled && ready, button).clicked() {
                 picker.requested = Some(choice);
             }
         }
@@ -259,6 +328,7 @@ pub(crate) fn settings(
     let locked = state.sim.is_replaying() || state.runtime.has_gpu_fault();
     let cfg = state.sim.effective_config();
     let issue = EngineChoice::Openmm.check(cfg, picker.count).err();
+    let cuda_ok = EngineChoice::Cuda.check(cfg, picker.count).is_ok();
     let frame = egui::Frame::popup(&ctx.global_style())
         .inner_margin(16)
         .corner_radius(15);
@@ -287,7 +357,7 @@ pub(crate) fn settings(
             egui::ScrollArea::vertical()
                 .max_height((ctx.content_rect().height() - 195.).max(145.))
                 .show(ui, |ui| {
-                    native_options(ui, picker, lang, locked);
+                    native_options(ui, picker, lang, locked, cuda_ok);
                     ui.separator();
                     ui.strong(lang.tr(Msg::EngineExternal));
                     ui.label(lang.tr(Msg::EngineExternalHint));
@@ -314,10 +384,7 @@ pub(crate) fn settings(
                         Msg::EngineDemoHint
                     }));
                     python_picker(ui, picker, lang, dialogs);
-                    let enabled = issue.is_none()
-                        && !locked
-                        && picker.python.is_some()
-                        && !dialogs.has_active();
+                    let enabled = issue.is_none() && !locked && !dialogs.has_active();
                     external_options(ui, picker, lang, enabled);
                 });
             ui.separator();

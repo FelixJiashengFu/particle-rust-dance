@@ -220,3 +220,34 @@ fn the_example_runs_on_both_installed_providers_and_hands_back_to_gpu() {
         assert!((actual.stats.sum_pe - expected.stats.sum_pe).abs() < 0.01);
     }
 }
+
+#[test]
+fn automatic_grid_does_not_consume_trial_steps() {
+    for (edge, expected) in [(7.6, "Grid"), (50., "Sparse"), (18., "")] {
+        let mut cfg = example();
+        let s = &mut cfg.simulation;
+        s.size.width = edge;
+        s.size.height = edge;
+        s.size.depth = edge;
+        let Ok(gpu) = GpuSimulation::new_headless(&cfg, 42) else {
+            return;
+        };
+        let mut live = Live::new(gpu);
+        live.step(5).unwrap();
+        let mut before = live.gpu.engine_state().unwrap();
+        live.select(EngineChoice::Auto, None).unwrap();
+        assert!(matches!(live.provider(), AUTO_GRID | AUTO_SPARSE));
+        assert!(live.provider().ends_with(expected), "{}", live.provider());
+        let mut after = live.gpu.engine_state().unwrap();
+        assert_eq!((before.step, before.sim_time), (after.step, after.sim_time));
+        before.particles.sort_by_key(|p| p.orig_id());
+        after.particles.sort_by_key(|p| p.orig_id());
+        for (a, b) in before.particles.iter().zip(&after.particles) {
+            assert_eq!(a.pos_radius, b.pos_radius);
+            assert_eq!(a.vel_inv_mass, b.vel_inv_mass);
+        }
+        live.step(2).unwrap();
+        live.select(EngineChoice::Native, None).unwrap();
+        assert_eq!(live.gpu.step_count(), 7);
+    }
+}

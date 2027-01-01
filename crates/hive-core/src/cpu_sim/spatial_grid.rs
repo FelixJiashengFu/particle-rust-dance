@@ -132,7 +132,7 @@ pub(super) fn storage_key(p: &ParticleGpu) -> (u32, [[u32; 4]; 2]) {
 /// Persistent spatial grid workspace partitioning sorted particle buffers by grid cell.
 pub(super) struct SpatialGrid {
     pub(super) engine: super::CpuEngine,
-    sparse: std::collections::HashMap<usize, usize>,
+    sparse: alternatives::SparseIndex,
     direct_count: usize,
     box_size: [f32; 3],
     inv_box: [f32; 3],

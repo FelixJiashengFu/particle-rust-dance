@@ -4,20 +4,30 @@
 
 ## 中文
 
-正常打开工作室时，**Particle/Dance · GPU 永远是第一个选项，也是默认引擎**。选择只对本次会话生效。工作台标签栏下方有「引擎」菜单，旁边的「…」打开详细设置。可以先按空格暂停，切换后按 `.` 检查单步结果，再按空格继续。回放时请先回到实时模式。
+正常打开工作室时，**Particle/Dance · wgpu 永远是第一个选项，也是默认引擎**。选择只对本次会话生效。工作台标签栏下方有「引擎」菜单，旁边的「…」打开详细设置。可以先按空格暂停，切换后按 `.` 检查单步结果，再按空格继续。回放时请先回到实时模式。
 
 | 选项 | 适用场景 | 工作室启动参数 |
 | --- | --- | --- |
-| Particle/Dance · GPU | 原生 wgpu 计算，默认选择 | `--engine native` |
+| Particle/Dance · wgpu | 原生 wgpu 计算，默认选择 | `--engine native` |
+| Particle/Dance · CUDA | 自研 CUDA 求力与积分，实时或暂停时按 F8 切换 | `--engine cuda` |
+| CPU · 自动选择 | 按当前帧的实际占用率选择常规或稀疏网格 | `--engine cpu-auto` |
 | CPU · 常规网格 | Rayon 并行计算，用相邻网格寻找粒子对 | `--engine cpu` |
 | CPU · 稀疏网格 | 只索引有粒子的网格，适合稀疏体系 | `--engine cpu-sparse` |
 | CPU · 逐对计算 | 小体系核对，工作室最多 4,096 个粒子 | `--engine cpu-direct` |
-| OpenMM | 用 Reference 平台与自定义速度 Verlet 积分器推进 | `--engine openmm` |
-| LAMMPS | 用 `fix nve` 与 `lj/smooth/linear` 推进 | `--engine lammps` |
+| OpenMM | 默认用 Reference，可显式使用 CUDA | `--engine openmm` |
+| LAMMPS | 默认用 CPU，可通过 Kokkos 指定 CUDA | `--engine lammps` |
+
+**自研 CUDA**　按 **F8** 切换两个内置 GPU 后端。无需重载预设。首次启用时工作室在后台加载驱动，确认接收当前帧后才切换。按住 F8 不会连续切换。默认选择 CUDA 设备 0。[显卡要求、外部加速与复测](CUDA.md) · [RTX 2080 实测图](RTX2080-Comparison.zh-CN.html)
+
+**CPU 自动选择**　切换到该模式或重建求解器时，程序按当前模拟盒和粒子位置统计网格占用率。网格不超过 64 格或占用至少一半时，优先用常规网格。其余情况下，网格总数至少是粒子数的四倍或占用不超过八分之一时，优先用稀疏网格。
+
+对其他分布，若粒子数不超过 4,096，程序会按常规、稀疏、稀疏、常规的顺序各取同一帧的副本试算一步。稀疏耗时总和低于常规的 95% 时选用稀疏。更大体系的占用率低于四分之一时选用稀疏。试算不会消耗模拟步数。引擎栏会显示选择结果。由于逐对计算的远程相互作用可能不同，自动模式只在两种网格间选择。
 
 **第一次尝试外部引擎**
 
-![工作室的引擎选择界面。Particle/Dance 位于第一项，下面列出三种 CPU 搜索方式及可选的 OpenMM 和 LAMMPS。](assets/engines-zh.png)
+已按[显卡设置](CUDA.md)准备两个外部环境时，双击 Windows 发行包里的 `Try-GPU-Engines.cmd`。它会打开一个独立的 216 粒子示例窗口，初始引擎仍是 wgpu。OpenMM 使用所选 Windows Python。LAMMPS 使用 WSL 里的独立环境，无需 Windows 版 MPI。
+
+![工作室的引擎选择界面。Particle/Dance 的 wgpu 与 CUDA 位于第一行，下面列出 CPU 自动选择和三种 CPU 搜索方式及可选的 OpenMM 和 LAMMPS。](assets/engines-zh.png)
 
 **Windows 上的 LAMMPS**　[PyPI 预编译包](https://pypi.org/project/lammps/2025.7.22.4.0/)需要 [Microsoft MPI 运行库](https://www.microsoft.com/en-us/download/details.aspx?id=105289)中的 `msmpi.dll`。如果缺少运行库，请从微软下载并运行 `msmpisetup.exe`，然后重新执行可选安装脚本完成核验。此运行库由用户自行安装。OpenMM 和内置引擎可以独立使用。Linux 和 macOS 的对应预编译包使用 MPICH，可通过 `pip install "lammps[mpi]"` 一并安装。
 
@@ -38,17 +48,35 @@ Windows 用户可先把 ZIP 完整解压到有写入权限的文件夹。`Studio
 - 外部引擎不接收其他势、外场、反应、退火、静电、控温控压、去漂移、补偿漂移或磁场旋转。编辑物理模型、重置、替换帧、生成粒子或使用施力工具会让外部计算返回原生引擎并提示。
 - 成功切换会保留粒子身份、位置、速度、未折回位移、步数、时间和时间线。目标引擎拒绝交接时，原模拟不变。外部运行中断时会暂停在最后一个已确认帧，可用原生引擎继续。浮点求和、作用范围和限幅策略可能不同。记录切换步数与引擎版本，定量比较时建议从同一个初始帧分别运行。
 
+**v0.23.0 性能与复测**　小网格可在一个 GPU 工作组中完成分箱。稀疏 CPU 索引按占用位图定位非空网格。外部引擎在传输数值时保留双精度位置、单精度速度和受力，工作室继续核对每帧的力和势能。自动播放时，如果外部引擎单步尚未返回，工作室可先显示上一个完整帧。暂停期间的单步会接收等待中的那一步。显式手动单步和快速引擎的多步批次仍可能等待计算完成。
+
+从终端运行 `particle-dance engine-bench --engine native --side 10 --steps 1000 --batch 4`，然后只改变引擎参数。单次输出为包含交回帧和统计回读的模拟吞吐量。[六引擎实测说明](release-notes/v0.23.0.md)列出了复测命令，完整协议和逐次记录见[原始数据包](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-Engine-Data.zip)。
+
+**上一版离线对比图**　双击解压目录下的 `docs/Engine-Comparison.zh-CN.html`，可以按规模和交帧频率查看六种选择的性能、五次实测范围和能量变化。
+
 ## English
 
-**Particle/Dance · GPU is first in the list and starts every normal Studio session.** Find **Engine** below the Workbench tabs. Click **…** for details. To compare engines pause with Space, switch, step with `.`, then press Space to continue. Leave replay before switching. Studio always uses wgpu to draw the scene.
+**Particle/Dance · wgpu is first in the list and starts every normal Studio session.** Find **Engine** below the Workbench tabs. Click **…** for details. To compare engines pause with Space, switch, step with `.`, then press Space to continue. Leave replay before switching. Studio always uses wgpu to draw the scene.
 
-The four built-in engines are GPU (`native`), the parallel CPU cell grid (`cpu`), an occupied-cell index (`cpu-sparse`) and a quadratic reference search (`cpu-direct`, up to 4,096 particles in Studio). The two grid searches share a stencil. The all-pairs search also includes distant interactions when no cutoff was defined, so forces and energy can change. With a positive `neighborSkin`, the chosen search builds the reusable list. CPU and external runs adapt their batch sizes to keep the interface responsive without changing the integration time step.
+Press **F8** to switch the built-in solvers without a restart. [CUDA and GPU provider setup](CUDA.md#english)
 
-**OpenMM and LAMMPS.** Choose the Python interpreter in **…** or set `PARTICLE_DANCE_PYTHON` to its absolute path before launch. Open the compatible 216-particle example if needed. **Loading the example replaces the simulation and timeline.** Export valuable data first. Studio blocks this action during recording or with unapplied YAML edits. Select the engine. You can cancel while Studio checks the first frame. Go back to **Particle/Dance · GPU** from the same menu at any time.
+Once both external CUDA environments are ready, run `Try-GPU-Engines.cmd` in the Windows release. It opens a separate 216-particle example on wgpu. OpenMM uses the selected Windows Python. WSL LAMMPS uses its own interpreter and requires no Windows MPI.
+
+![Studio starts on wgpu. The first row holds both native GPU solvers. The lower section offers the two external CUDA providers.](assets/engines-en.png)
+
+The six built-in options are wgpu (`native` or `wgpu`), CUDA (`cuda`), CPU Auto (`cpu-auto`), the parallel CPU cell grid (`cpu`), an occupied-cell index (`cpu-sparse`) and a quadratic reference search (`cpu-direct`, up to 4,096 particles in Studio). The two grid searches share a stencil. The all-pairs search also includes distant interactions when no cutoff was defined, so forces and energy can change. With a positive `neighborSkin`, wgpu and CPU searches can build a reusable list. CUDA rebuilds its grid each step. CPU and external runs adapt their batch sizes to keep the interface responsive without changing the integration time step.
+
+**CPU Auto.** On entry or after rebuilding, the current grid occupancy guides the choice. Tiny grids (up to 64 cells) and grids at least half occupied use the regular grid. Otherwise four or more cells per particle or occupancy up to 1/8 selects the sparse index. For remaining cases above 4,096 particles, sparse wins below 1/4 occupancy. At or below 4,096 particles, the two paths each take two timed steps on fresh copies in ABBA order. Sparse must take less than 95% of the regular grid time. The live clock never advances during calibration. The picker displays the selected index.
+
+**OpenMM and LAMMPS.** Choose the Python interpreter in **…** or set `PARTICLE_DANCE_PYTHON` to its absolute path before launch. Open the compatible 216-particle example if needed. **Loading the example replaces the simulation and timeline.** Export valuable data first. Studio blocks this action during recording or with unapplied YAML edits. Select the engine. You can cancel while Studio checks the first frame. Go back to **Particle/Dance · wgpu** from the same menu at any time.
 
 Both adapters accept 1–8,192 particles in periodic 2D or 3D NVE dynamics with fixed volume and velocity Verlet. Every species pair needs a force-shifted LJ interaction (`shiftedForceCutoff`) or WCA. Each cutoff must fit `minGridSize` and be less than half the shortest active box edge. Imported positions must be in the box, IDs unique and masses consistent with species. Use z = 0 for a plane. External runs exclude other potentials, fields, reactions, annealing, electrostatics, thermostats, barostats, drift removal, compensated drift and magnetic rotation. Changing the physical model, resetting, replacing a frame, spawning or actuating a brush returns external runs to Particle/Dance with a notice.
 
 Switches retain particle identities, positions, full-step velocities, unwrapped displacement, step, time and timeline. An unsuccessful switch keeps the current solver. A worker failure pauses at the last accepted frame, ready to resume on the native engine. Rounding, force limits and interaction ranges can differ. Record the switch step and versions, and use separate runs from one initial frame for quantitative comparisons.
+
+**Performance in v0.23.0.** Small grids can bin particles in one GPU workgroup. The sparse CPU index uses occupancy bits to locate nonempty ranges. The Studio bridge streams float64 positions and float32 velocities and forces, retaining the force and energy checks. If an external single step is slow, automatic playback can show the last committed frame while waiting. A manual step consumes an outstanding step exactly once. Explicit manual steps and fast-provider multi-step batches can still wait for the provider.
+
+Run `particle-dance engine-bench --engine native --side 10 --steps 1000 --batch 4` and vary only the engine to compare completed simulation steps including frame delivery and statistics readback. See the [six-engine study notes](release-notes/v0.23.0.md) for examples and the [data archive](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-Engine-Data.zip) for the full protocol and individual trials.
 
 ## Setup
 

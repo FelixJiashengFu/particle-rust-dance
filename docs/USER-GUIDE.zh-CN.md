@@ -1,4 +1,4 @@
-# Particle/Dance v0.22.1 完整使用指南
+# Particle/Dance v0.24.0 完整使用指南
 
 [科研流程、独立复算与 AI 工具](RESEARCH.md)
 
@@ -76,11 +76,13 @@ macOS 压缩包中有可双击打开的 `Particle-Dance.app` 和独立命令行�
 
 Windows 压缩包内的 `Studio-zh.cmd` 以中文打开工作室。`Try-Engines.cmd` 直接打开对比示例，初始使用原生引擎。可选的 `Install-Engines.cmd` 使用 64 位 Python 3.12 在解压目录中创建独立环境并下载外部引擎。
 
-正常启动时，工作台标签下方的「引擎」默认为 Particle/Dance · GPU。可在实时模拟或暂停时切换，当前帧的粒子、速度、步数、时间和历史记录会保留。选择只影响本次会话。回放时请先回到实时模拟。
+正常启动时，工作台标签下方的「引擎」默认为 Particle/Dance · wgpu。可在实时模拟或暂停时切换，当前帧的粒子、速度、步数、时间和历史记录会保留。选择只影响本次会话。回放时请先回到实时模拟。
 
-CPU 常规网格与稀疏网格使用相同的邻近网格。CPU 逐对计算适合核对小体系，在工作室中最多支持 4,096 个粒子。未指定截断的相互作用会计入远处粒子，因此切换可能改变受力。CPU 与外部引擎会根据耗时调低每帧实际步数。所有模式的画面都由 wgpu 绘制。
+按 **F8** 可在 wgpu 和内置 CUDA 之间往返。需要支持计算能力 7.5 或更高的 NVIDIA 显卡和兼容驱动，无需 Python。首次加载可取消。外部 CUDA 后端另见[显卡设置](CUDA.md)。
 
-点击「…」选择本地 Python 并配置 OpenMM 或 LAMMPS。可先载入 216 粒子的 LJ 示例，此操作会替换当前模拟及其历史记录。外部引擎支持周期性、固定体积的速度 Verlet 模拟，要求关闭控温、控压等附加项。每对物种使用带力平移截断的 LJ 势或 WCA 势。[安装与限制](ENGINE-SWITCHING.md)
+「CPU · 自动选择」根据当前粒子分布在常规和稀疏网格间选择，必要时只用副本试算。菜单显示实际选用的网格。CPU 逐对计算适合核对小体系，在工作室中最多支持 4,096 个粒子。未指定截断的相互作用会计入远处粒子，因此切换可能改变受力。CPU 与外部引擎会根据耗时调低每帧实际步数。所有模式的画面都由 wgpu 绘制。
+
+Windows 可启动 `Try-GPU-Engines.cmd` 打开独立的 CUDA 对比示例，初始仍用 wgpu。「…」可选择本地 Python。WSL 版 LAMMPS 使用自己的环境。可先载入 216 粒子的 LJ 示例，此操作会替换当前模拟及其历史记录。外部引擎支持周期性、固定体积的速度 Verlet 模拟，要求关闭控温、控压等附加项。每对物种使用带力平移截断的 LJ 势或 WCA 势。[安装与限制](ENGINE-SWITCHING.md)
 
 ### 播放、编辑与重置
 
@@ -754,7 +756,7 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 | `--lab` | 打开材料实验室，无模型时默认载入 21 石墨烯。 |
 | `--lang en\|zh\|uk\|fr\|de` | 为本次会话选择英文、中文、乌克兰语、法语或德语。默认英文。 |
 | `--fresh` | 忽略已保存的界面偏好，并且不覆盖它们。 |
-| `--engine ID` | 指定本次工作室的引擎。可选 `native`（默认）、`cpu`、`cpu-sparse`、`cpu-direct`、`openmm`、`lammps`。 |
+| `--engine ID` | 指定本次工作室的引擎。可选 `native`（默认 wgpu）、`cuda`、`cpu`、`cpu-sparse`、`cpu-direct`、`openmm`、`lammps`。 |
 | `--theme ID` | 启动主题。用 `themes` 列出。GUI 遇到未知主题会记录警告。 |
 | `--layout NAME` | `classic`、`mirrored`、`bottom-drawer`、`stacked-right`、`floating`、`focus`。 |
 | `--exit-after-frames N` | 绘制 N 帧后退出。每帧推进的积分步数可能不同。 |
@@ -1014,6 +1016,24 @@ XYZ 会保留坐标、速度、受力、时间及物种参数的存储精度。�
 ```
 
 `--config FILE` 保留输入文件的粒子数、盒子和初始化方式，不能与 `--preset` 或 `--counts` 同用。每次重复都恢复同一份预热状态，结束后比较最终状态摘要。结果不一致会中止测试。表格给出中位数，新建的 JSON 会记录每次计时、种子、设备以及输入和状态的摘要。初始化、恢复检查点和计算摘要不计入运行时间。
+
+### `engine-bench` 同任务引擎测试
+
+在解压目录双击 `docs/RTX2080-Comparison.zh-CN.html`，可离线按粒子数和交帧频率查看对比图、能量曲线与每次运行的原始读数。图表展示发布前实测，复测当前电脑请用下列命令。
+
+固定使用工作室的三维周期性 LJ 示例。每次调用测试一种引擎，选择 `native`、`cuda`、`cpu`、`cpu-sparse`、`cpu-direct`、`openmm` 或 `lammps`。默认值为 `native`，也接受 `wgpu` 别名。外部引擎需用 `--python` 或 `PARTICLE_DANCE_PYTHON` 指定可信解释器的绝对路径。所有选项都要创建 wgpu 设备。
+
+```sh
+./particle-dance engine-bench --engine native --side 10 \
+  --seed 42 --warmup 20 --steps 1000 --batch 4 \
+  --coordinates --out-json native-1000.json
+```
+
+`--side` 取 5 至 20，默认 6。粒子数为边长参数的三次方，盒子按比例缩放以保持密度。逐对计算最多取 16。默认预热 20 步后计时 400 步，每 4 步交回一帧，余数单独成帧。示例共前进 1,020 步。比较时固定所有其他参数，换一个引擎和新文件名。
+
+启动设备和切换引擎单独计时。主计时包括积分、帧传输、外部结果检查及等待 GPU 统计回读完成。绘图、窗口输入、预热和写文件不计入。输出包含逐批耗时、动能、势能、维里和首尾状态摘要。`provider` 标识实际计算后端。
+
+`--coordinates` 可按 ID 保存首尾未折回坐标和速度。报告中的每秒模拟步数与屏幕帧率是两个指标。
 
 ### `render [CONFIG_YML]` 离屏图片
 

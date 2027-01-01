@@ -331,6 +331,12 @@ fn help_rows_scroll(
                     ui.end_row();
                 }
             });
+        ui.add_space(8.0);
+        let project = ui.hyperlink_to(
+            lang.tr(Msg::StarProject),
+            "https://github.com/FelixJiashengFu/particle-rust-dance",
+        );
+        focus_ring.push(project.id);
     });
     ui.ctx().data_mut(|d| {
         d.insert_temp(

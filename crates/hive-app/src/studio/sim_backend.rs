@@ -148,6 +148,11 @@ impl GpuSimHandle {
         self.0.with_sim("cancel engine", Live::cancel_connection)
     }
 
+    pub fn interactive_external(&self, passes: u32) -> Result<u32, SimLockError> {
+        self.0
+            .with_sim("poll engine", |live| live.interactive_external(passes))
+    }
+
     pub fn engine_status(&self) -> Result<(EngineChoice, String, Option<String>), SimLockError> {
         self.0.with_sim("active engine", |live| {
             (
