@@ -228,11 +228,16 @@ pub(super) fn write(
         execution: None,
     };
     write_manifest_json(&stage, &manifest)?;
-    seal_bundle(
-        &stage,
-        "Particle/Dance · Umbrella WHAM",
-        "Harmonic umbrella WHAM free-energy profile (particle-umbrella/1).",
-    )?;
+    seal(&stage)?;
     publish_staged_dir(&stage, out, false)?;
     Ok(warnings)
+}
+
+/// Studio adds the effective input and optional comparisons before the final seal.
+pub(super) fn seal(stage: &Path) -> Result<()> {
+    seal_bundle(
+        stage,
+        "Particle/Dance · Umbrella WHAM",
+        "Harmonic umbrella WHAM free-energy profile (particle-umbrella/1).",
+    )
 }

@@ -1,7 +1,7 @@
 //! Freeze the selected CSV and its sidecar for the lifetime of an analysis.
 //! A rerun or cross-check must never silently consume a changed external file.
-use super::super::{compute, Args, Input};
-use crate::study_bundle::sha256_file;
+use super::super::{compute, export, Args, Input};
+use crate::study_bundle::{publish_staged_dir, sha256_file};
 use anyhow::{ensure, Context, Result};
 use flate2::read::GzDecoder;
 use hive_analytics::umbrella::WindowHistogram;
@@ -374,7 +374,13 @@ pub(super) fn save(
     let stage = tmp.path().join("report");
     fs::create_dir(&stage)?;
     let source = study.path.parent().context("Missing results directory")?;
-    for name in ["index.html", "profile.csv", "overlap.csv", "profile.json"] {
+    for name in [
+        "index.html",
+        "profile.csv",
+        "overlap.csv",
+        "profile.json",
+        "manifest.json",
+    ] {
         fs::copy(source.join(name), stage.join(name))?;
     }
     fs::copy(&study.effective_csv, stage.join("windows.csv"))?;
@@ -391,23 +397,11 @@ pub(super) fn save(
             fs::write(stage.join(name), serde_json::to_vec_pretty(v.as_ref())?)?;
         }
     }
-    let mut manifest = String::new();
-    let mut paths = fs::read_dir(&stage)?
-        .map(|entry| entry.map(|e| e.path()))
-        .collect::<std::io::Result<Vec<_>>>()?;
-    paths.sort();
-    for path in paths {
-        let name = path
-            .file_name()
-            .context("Missing report name")?
-            .to_string_lossy();
-        manifest.push_str(&format!("{}  {name}\n", sha256_file(&path)?));
-    }
-    fs::write(stage.join("SHA256SUMS.txt"), manifest)?;
+    export::seal(&stage)?;
     for i in 1..=10000 {
         let out = parent.join(format!("free-energy-{i:03}"));
         if out.symlink_metadata().is_err() {
-            fs::rename(&stage, &out)?;
+            publish_staged_dir(&stage, &out, false)?;
             return Ok(out.join("index.html"));
         }
     }

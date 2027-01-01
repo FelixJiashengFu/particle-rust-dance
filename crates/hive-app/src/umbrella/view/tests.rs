@@ -2,6 +2,36 @@ use super::*;
 use crate::study_bundle::sha256_file;
 use std::{fs, time::Instant};
 
+fn check_study_package(dir: &std::path::Path, study: &study::Study) {
+    let manifest = crate::studio::bundle::read_manifest_v2(dir).unwrap();
+    assert_eq!(
+        manifest.study_kind,
+        crate::study_bundle::StudyKind::Umbrella
+    );
+    assert_eq!(manifest.seeds, [study.settings.seed]);
+    assert_eq!(
+        manifest.artifacts.profile_json.as_deref(),
+        Some("profile.json")
+    );
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("ro-crate-metadata.json")).unwrap()).unwrap();
+    let entries = metadata["@graph"][1]["hasPart"].as_array().unwrap();
+    let sums = fs::read_to_string(dir.join("SHA256SUMS.txt")).unwrap();
+    assert_eq!(sums.lines().count(), entries.len() + 1);
+    for item in entries {
+        let name = item["@id"].as_str().unwrap();
+        let hash = sha256_file(&dir.join(name)).unwrap();
+        assert!(sums.lines().any(|line| line == format!("{hash}  {name}")));
+    }
+    for name in ["manifest.json", "windows.csv", "profile.json", "index.html"] {
+        assert!(entries.iter().any(|item| item["@id"] == name));
+    }
+    let sidecar = entries.iter().any(|item| item["@id"] == "windows.csv.json");
+    assert_eq!(sidecar, dir.join("windows.csv.json").is_file());
+    let ro_hash = sha256_file(&dir.join("ro-crate-metadata.json")).unwrap();
+    assert!(sums.contains(&format!("{ro_hash}  ro-crate-metadata.json")));
+}
+
 #[test]
 fn templates_use_real_windows_and_export_frozen_data_without_clobbering() {
     for source in [Source::Well, Source::Pair] {
@@ -20,6 +50,7 @@ fn templates_use_real_windows_and_export_frozen_data_without_clobbering() {
         let next = study::save(parent.path(), &data, &study, &checks).unwrap();
         assert_ne!(first, next);
         let dir = first.parent().unwrap();
+        check_study_package(dir, &study);
         let exported = dir.join("windows.csv");
         assert_eq!(study.profile["sha256"], sha256_file(&exported).unwrap());
         let snapshot = Dataset::load(Source::File(exported.clone())).unwrap();
@@ -69,6 +100,7 @@ fn subsetting_filters_observations_updates_digests_and_validates_invariants() {
     let parent = tempfile::tempdir().unwrap();
     let exported = study::save(parent.path(), &data, &subset, &Checks::default()).unwrap();
     let dir = exported.parent().unwrap();
+    check_study_package(dir, &subset);
     assert_eq!(
         subset.profile["sha256"],
         sha256_file(&dir.join("windows.csv")).unwrap()
@@ -123,6 +155,20 @@ fn rerun_preserves_baseline_and_compatible_mbar_check() {
     fs::write(&mbar_path, serde_json::to_vec(&mbar_doc).unwrap()).unwrap();
     panel.checks.attach(&study, &mbar_path, false).unwrap();
     assert!(panel.checks.mbar.is_some());
+
+    let saved = study::save(
+        dir.path(),
+        panel.data.as_ref().unwrap(),
+        &study,
+        &panel.checks,
+    )
+    .unwrap();
+    let folder = saved.parent().unwrap();
+    check_study_package(folder, &study);
+    assert!(folder.join("mbar.json").is_file());
+    assert!(fs::read_to_string(folder.join("SHA256SUMS.txt"))
+        .unwrap()
+        .contains("  mbar.json"));
 
     // Solver-only rerun preserves pinned baseline and compatible MBAR check.
     panel.draft.tolerance = 1e-8;
