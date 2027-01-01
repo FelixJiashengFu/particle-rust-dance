@@ -171,6 +171,63 @@ class ResearchMCPUnavailableResponsesTests(unittest.TestCase):
                     self.assertIsInstance(res, dict)
                     self.assertEqual(res["study"], study)
 
+    def test_lab_structure_factor_unavailable_and_validation(self):
+        from research_mcp import _directory, structure_factor_data
+
+        header_only = _make_rich_lab_bundle(self.root, "study-lab-empty-modes")
+        (header_only / "modes.csv").write_text("condition,seed,step,h,k,l,kx,ky,kz,s_k\n", encoding="utf-8")
+
+        with _directory(self.root) as root_fd:
+            # Exported seed returns available with rows and next_offset
+            ok = structure_factor_data(root_fd, "study-lab", seed=17, offset=0, limit=1, condition=0)
+            self.assertEqual(ok["status"], "available")
+            self.assertEqual(ok["available_seeds"], [17])
+            self.assertEqual(len(ok["rows"]), 1)
+            self.assertEqual(ok["next_offset"], 1)
+
+            # Exported seed past last row stays available with empty rows
+            past = structure_factor_data(root_fd, "study-lab", seed=17, offset=50, limit=10, condition=0)
+            self.assertEqual(past["status"], "available")
+            self.assertEqual(past["available_seeds"], [17])
+            self.assertEqual(past["rows"], [])
+            self.assertIsNone(past["next_offset"])
+
+            # Valid non-exported seeds return seed_not_exported
+            for seed in (42, 73):
+                res = structure_factor_data(root_fd, "study-lab", seed=seed, condition=0)
+                self.assertEqual(res["study"], "study-lab")
+                self.assertEqual(res["study_kind"], "lab")
+                self.assertEqual(res["status"], "unavailable")
+                self.assertEqual(res["reason"], "seed_not_exported")
+                self.assertEqual(res["condition"], 0)
+                self.assertEqual(res["seed"], seed)
+                self.assertEqual(res["available_seeds"], [17])
+                self.assertEqual(res["rows"], [])
+                self.assertIsNone(res["next_offset"])
+                self.assertIsInstance(res["message"], str)
+                self.assertTrue(res["message"])
+                self.assertNotIn(str(self.root), res["message"])
+
+            # Header-only modes.csv returns modes_not_exported
+            empty = structure_factor_data(root_fd, "study-lab-empty-modes", seed=17, condition=0)
+            self.assertEqual(empty["status"], "unavailable")
+            self.assertEqual(empty["reason"], "modes_not_exported")
+            self.assertEqual(empty["available_seeds"], [])
+            self.assertEqual(empty["rows"], [])
+            self.assertIsNone(empty["next_offset"])
+
+            # Unknown seed, invalid condition, and bad pagination still raise ValueError
+            with self.assertRaises(ValueError):
+                structure_factor_data(root_fd, "study-lab", seed=999, condition=0)
+            with self.assertRaises(ValueError):
+                structure_factor_data(root_fd, "study-lab", seed=17, condition=99)
+            with self.assertRaises(ValueError):
+                structure_factor_data(root_fd, "study-lab", seed=17, condition=-1)
+            with self.assertRaises(ValueError):
+                structure_factor_data(root_fd, "study-lab", seed=17, offset=-1, limit=10)
+            with self.assertRaises(ValueError):
+                structure_factor_data(root_fd, "study-lab", seed=17, offset=0, limit=0)
+
 
 if __name__ == "__main__":
     unittest.main()
