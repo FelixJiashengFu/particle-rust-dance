@@ -1,4 +1,4 @@
-use super::{analyze, export, Mode, Settings};
+use super::{analyze_for_ui, export, transport, AnalysisOutcome, Mode, Settings};
 use crate::ui::{
     file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
     i18n::{Msg, UiLang},
@@ -19,6 +19,7 @@ use std::{
 mod messages;
 mod plot;
 mod results;
+mod table;
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 enum Dialog {
@@ -28,20 +29,29 @@ enum Dialog {
 
 enum Outcome {
     Study(Arc<Value>),
+    TransportPreview(Arc<transport::Preview>),
     Saved(PathBuf),
+}
+
+#[derive(Default)]
+struct ModeState {
+    source: Option<PathBuf>,
+    settings: Settings,
+    applied: Settings,
+    task: Option<mpsc::Receiver<Result<Outcome>>>,
+    result: Option<Arc<Value>>,
+    preview: Option<Arc<transport::Preview>>,
+    error: Option<String>,
+    saved: Option<PathBuf>,
+    display: results::Display,
+    initialized: bool,
 }
 
 pub struct Panel {
     mode: Mode,
-    source: Option<PathBuf>,
-    settings: Settings,
-    applied: Settings,
+    modes: [ModeState; 4],
     dialogs: AsyncDialogRunner<Dialog>,
-    task: Option<mpsc::Receiver<Result<Outcome>>>,
-    result: Option<Arc<Value>>,
-    error: Option<String>,
-    saved: Option<PathBuf>,
-    display: results::Display,
+    dialog_mode: Option<Mode>,
     editing: bool,
 }
 
@@ -49,109 +59,159 @@ impl Panel {
     pub fn new(mode: Mode, path: Option<PathBuf>, ctx: &egui::Context) -> Self {
         let mut panel = Self {
             mode,
-            source: path,
-            settings: Settings::default(),
-            applied: Settings::default(),
+            modes: std::array::from_fn(|_| ModeState::default()),
             dialogs: AsyncDialogRunner::new(),
-            task: None,
-            result: None,
-            error: None,
-            saved: None,
-            display: results::Display::default(),
+            dialog_mode: None,
             editing: false,
         };
-        panel.run(ctx);
+        let state = panel.state_mut(mode);
+        state.source = path;
+        state.initialized = true;
+        panel.run_mode(mode, ctx);
         panel
     }
 
+    fn state(&self, mode: Mode) -> &ModeState {
+        &self.modes[mode.index()]
+    }
+
+    fn state_mut(&mut self, mode: Mode) -> &mut ModeState {
+        &mut self.modes[mode.index()]
+    }
+
+    fn active(&self) -> &ModeState {
+        self.state(self.mode)
+    }
+
+    fn active_mut(&mut self) -> &mut ModeState {
+        self.state_mut(self.mode)
+    }
+
     pub fn busy(&self) -> bool {
-        self.task.is_some() || self.dialogs.has_active()
+        self.modes.iter().any(|m| m.task.is_some()) || self.dialogs.has_active()
+    }
+
+    fn active_busy(&self) -> bool {
+        self.active().task.is_some() || self.dialogs.has_active()
     }
 
     fn spawn(
         &mut self,
+        mode: Mode,
         ctx: &egui::Context,
         job: impl FnOnce() -> Result<Outcome> + Send + 'static,
     ) {
         let wake = ctx.clone();
         let (tx, rx) = mpsc::channel();
-        self.error = None;
-        self.saved = None;
+        let state = self.state_mut(mode);
+        state.error = None;
+        state.saved = None;
         match std::thread::Builder::new()
             .name("energy-analysis".to_string())
             .spawn(move || {
                 let _ = tx.send(job());
                 wake.request_repaint();
             }) {
-            Ok(_) => self.task = Some(rx),
-            Err(err) => self.error = Some(err.to_string()),
+            Ok(_) => state.task = Some(rx),
+            Err(err) => state.error = Some(err.to_string()),
         }
     }
 
-    fn run(&mut self, ctx: &egui::Context) {
-        self.result = None;
-        self.display = results::Display::default();
-        let (mode, path, settings) = (self.mode, self.source.clone(), self.settings);
-        self.spawn(ctx, move || {
-            let result = analyze(mode, path.as_deref(), settings, UiLang::En)?;
-            Ok(Outcome::Study(Arc::new(result)))
+    fn run_mode(&mut self, mode: Mode, ctx: &egui::Context) {
+        let (path, settings) = {
+            let state = self.state_mut(mode);
+            state.result = None;
+            state.preview = None;
+            state.display = results::Display::default();
+            (state.source.clone(), state.settings)
+        };
+        self.spawn(mode, ctx, move || {
+            match analyze_for_ui(mode, path.as_deref(), settings, UiLang::En)? {
+                AnalysisOutcome::Study(result) => Ok(Outcome::Study(Arc::new(result))),
+                AnalysisOutcome::TransportPreview(preview) => {
+                    Ok(Outcome::TransportPreview(Arc::new(preview)))
+                }
+            }
         });
     }
 
-    fn load(&mut self, path: PathBuf, ctx: &egui::Context) {
-        self.settings.synthetic = false;
-        self.source = Some(path);
-        self.run(ctx);
+    fn run(&mut self, ctx: &egui::Context) {
+        self.run_mode(self.mode, ctx);
     }
 
-    fn export(&mut self, folder: PathBuf, lang: UiLang, ctx: &egui::Context) {
-        let Some(result) = self.result.clone() else {
+    fn load_mode(&mut self, mode: Mode, path: PathBuf, ctx: &egui::Context) {
+        let state = self.state_mut(mode);
+        state.settings.synthetic = false;
+        state.source = Some(path);
+        state.initialized = true;
+        self.run_mode(mode, ctx);
+    }
+
+    fn load(&mut self, path: PathBuf, ctx: &egui::Context) {
+        self.load_mode(self.mode, path, ctx);
+    }
+
+    fn export_mode(&mut self, mode: Mode, folder: PathBuf, lang: UiLang, ctx: &egui::Context) {
+        let Some(result) = self.state(mode).result.clone() else {
             return;
         };
-        let mode = self.mode;
-        self.spawn(ctx, move || {
+        self.spawn(mode, ctx, move || {
             let path = export::export_new(&folder, mode, &result, lang)?;
             Ok(Outcome::Saved(path.join("index.html")))
         });
     }
 
     fn poll(&mut self, ctx: &egui::Context, lang: UiLang) {
-        if let Some(task) = &self.task {
-            match task.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.error = Some("Analysis interrupted".into())
+        for mode in Mode::ALL {
+            let received = self.state(mode).task.as_ref().map(|t| t.try_recv());
+            if let Some(res) = received {
+                match res {
+                    Err(mpsc::TryRecvError::Empty) => continue,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        self.state_mut(mode).error = Some("Analysis interrupted".into());
+                    }
+                    Ok(Err(e)) => self.state_mut(mode).error = Some(format!("{e:#}")),
+                    Ok(Ok(Outcome::Saved(path))) => self.state_mut(mode).saved = Some(path),
+                    Ok(Ok(Outcome::Study(data))) => {
+                        let state = self.state_mut(mode);
+                        state.applied = state.settings;
+                        state.display = results::Display::for_data(mode, &data);
+                        state.preview = None;
+                        state.result = Some(data);
+                    }
+                    Ok(Ok(Outcome::TransportPreview(preview))) => {
+                        let state = self.state_mut(mode);
+                        state.applied = state.settings;
+                        state.display = results::Display::for_data(mode, &preview.data);
+                        state.result = None;
+                        state.preview = Some(preview);
+                    }
                 }
-                Ok(Err(e)) => self.error = Some(format!("{e:#}")),
-                Ok(Ok(Outcome::Saved(path))) => self.saved = Some(path),
-                Ok(Ok(Outcome::Study(data))) => {
-                    self.applied = self.settings;
-                    self.display = results::Display::for_data(self.mode, &data);
-                    self.result = Some(data);
-                }
+                self.state_mut(mode).task = None;
             }
-            self.task = None;
         }
+        let target_mode = self.dialog_mode.unwrap_or(self.mode);
         for result in self.dialogs.poll() {
+            self.dialog_mode = None;
             match result {
                 DialogResult::Selected {
                     key: Dialog::Load,
                     path,
-                } => self.load(path, ctx),
+                } => self.load_mode(target_mode, path, ctx),
                 DialogResult::Selected {
                     key: Dialog::Export,
                     path,
-                } => self.export(path, lang, ctx),
+                } => self.export_mode(target_mode, path, lang, ctx),
                 DialogResult::Cancelled(_) => {}
             }
         }
-        if !self.busy() {
+        if !self.active_busy() {
             let files = ctx.input(|i| i.raw.dropped_files.clone());
             if !files.is_empty() {
                 if let [file] = files.as_slice() {
                     self.load(file.path().to_path_buf(), ctx);
                 } else {
-                    self.error = Some(lang.tr(Msg::EnergyDrop).to_owned());
+                    self.active_mut().error = Some(lang.tr(Msg::EnergyDrop).to_owned());
                 }
             }
         }
@@ -162,8 +222,18 @@ impl Panel {
             Dialog::Load => FileDialogSpec::pick_file().with_filter("CSV", &["csv"]),
             Dialog::Export => FileDialogSpec::pick_folder(),
         };
-        if !self.dialogs.open(key, spec, ui.ctx()) {
-            self.error = Some("Could not open file picker".to_owned());
+        if self.dialogs.open(key, spec, ui.ctx()) {
+            self.dialog_mode = Some(self.mode);
+        } else {
+            self.active_mut().error = Some("Could not open file picker".to_owned());
+        }
+    }
+
+    fn select_mode(&mut self, mode: Mode, ctx: &egui::Context) {
+        self.mode = mode;
+        if !self.state(mode).initialized {
+            self.state_mut(mode).initialized = true;
+            self.run_mode(mode, ctx);
         }
     }
 
@@ -178,7 +248,7 @@ impl Panel {
                 .min_size(egui::vec2(142., 35.))
                 .corner_radius(8.);
                 if ui.add(btn).clicked() && !active {
-                    *self = Self::new(mode, None, ui.ctx());
+                    self.select_mode(mode, ui.ctx());
                 }
             }
         });
@@ -187,12 +257,16 @@ impl Panel {
     fn source_controls(&mut self, ui: &mut Ui, l: UiLang) {
         ui.heading(l.tr(Msg::EnergyInput));
         ui.add_space(6.);
-        if let Some(path) = &self.source {
+        let mode = self.mode;
+        if let Some(path) = self.active().source.clone() {
             let response = ui.label(
                 RichText::new(path.file_name().unwrap_or_default().to_string_lossy()).strong(),
             );
             crate::ui::glass::accessible_popover_text(ui, &response, &path.display().to_string());
-            ui.checkbox(&mut self.settings.synthetic, l.tr(Msg::EnergyMark));
+            ui.checkbox(
+                &mut self.active_mut().settings.synthetic,
+                l.tr(Msg::EnergyMark),
+            );
         } else {
             pill_badge(ui, l.tr(Msg::EnergySample), amber(), amber_dim());
         }
@@ -202,14 +276,18 @@ impl Panel {
                 self.dialog(ui, Dialog::Load);
             }
             if ui.button(l.tr(Msg::EnergyExample)).clicked() {
-                *self = Self::new(self.mode, None, ui.ctx());
+                *self.state_mut(mode) = ModeState {
+                    initialized: true,
+                    ..ModeState::default()
+                };
+                self.run_mode(mode, ui.ctx());
             }
         });
         ui.weak(l.tr(Msg::EnergyDrop));
         ui.add_space(6.);
         ui.collapsing(l.tr(Msg::EnergyColumns), |ui| {
-            for key in self.mode.headers().split(',') {
-                let optional = Some(key) == self.mode.optional();
+            for key in mode.headers().split(',') {
+                let optional = Some(key) == mode.optional();
                 ui.monospace(if optional {
                     format!("{key}  ({})", l.tr(Msg::EnergyOptional))
                 } else {
@@ -222,8 +300,9 @@ impl Panel {
     fn parameters(&mut self, ui: &mut Ui, l: UiLang) {
         ui.heading(l.tr(Msg::EnergyOptions));
         ui.add_space(5.);
-        let s = &mut self.settings;
-        let note = match self.mode {
+        let mode = self.mode;
+        let s = &mut self.active_mut().settings;
+        let note = match mode {
             Mode::Hydrogen => {
                 parameter(
                     ui,
@@ -276,7 +355,7 @@ impl Panel {
     }
 
     fn controls(&mut self, ui: &mut Ui, l: UiLang) {
-        let enabled = !self.busy();
+        let enabled = !self.active_busy();
         ui.add_enabled_ui(enabled, |ui| {
             card_frame(false).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -288,26 +367,41 @@ impl Panel {
                 self.parameters(ui, l);
             });
             ui.add_space(10.);
-            let ready = self.result.is_some() && self.settings == self.applied && !self.busy();
+            let state = self.active();
+            let ready =
+                state.result.is_some() && state.settings == state.applied && !self.active_busy();
             let export = Button::new(l.tr(Msg::EnergyExport))
                 .min_size(egui::vec2(ui.available_width(), 32.));
             if ui.add_enabled(ready, export).clicked() {
                 self.dialog(ui, Dialog::Export);
             }
         });
-        if let Some(path) = &self.saved {
+        if let Some(path) = self.active().saved.clone() {
             ui.label(RichText::new(path.display().to_string()).color(emerald()));
             if ui.button(l.tr(Msg::EnergyCopypath)).clicked() {
                 ui.ctx().copy_text(path.display().to_string());
             }
         }
-        if let Some(err) = &self.error {
+        if let Some(err) = &self.active().error {
             ui.colored_label(rose(), err);
         }
     }
 
+    fn transport_preview_pane(&mut self, ui: &mut Ui, l: UiLang, preview: &transport::Preview) {
+        if let Some((start, stop)) = self
+            .active_mut()
+            .display
+            .show_transport_preview(ui, l, preview)
+        {
+            let state = self.active_mut();
+            state.settings.start = start;
+            state.settings.stop = stop;
+            self.run_mode(Mode::Transport, ui.ctx());
+        }
+    }
+
     fn body(&mut self, ui: &mut Ui, l: UiLang) {
-        ui.add_enabled_ui(!self.busy(), |ui| self.tabs(ui, l));
+        ui.add_enabled_ui(!self.dialogs.has_active(), |ui| self.tabs(ui, l));
         ui.add_space(12.);
         let h = ui.available_height();
         ui.horizontal_top(|ui| {
@@ -322,16 +416,21 @@ impl Panel {
             ui.add_space(9.);
             ui.allocate_ui_with_layout(ui.available_size(), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(ui.available_width());
-                if self.busy() {
+                if self.active_busy() {
                     ui.spinner();
                 }
-                if self.applied != self.settings && self.result.is_some() {
+                let mode = self.mode;
+                let pending = self.active().applied != self.active().settings
+                    && (self.active().result.is_some() || self.active().preview.is_some());
+                if pending {
                     ui.colored_label(amber(), l.tr(Msg::EnergyPending));
-                } else if let Some(result) = &self.result {
-                    self.display.show(ui, l, self.mode, result);
-                } else if self.error.is_some() {
+                } else if let Some(result) = self.active().result.clone() {
+                    self.active_mut().display.show(ui, l, mode, &result);
+                } else if let Some(preview) = self.active().preview.clone() {
+                    self.transport_preview_pane(ui, l, &preview);
+                } else if self.active().error.is_some() {
                     ui.heading(l.tr(Msg::EnergyColumns));
-                    ui.label(self.mode.headers().replace(',', ", "));
+                    ui.label(mode.headers().replace(',', ", "));
                 }
             });
         });

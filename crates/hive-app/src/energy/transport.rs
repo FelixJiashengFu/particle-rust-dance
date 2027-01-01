@@ -246,6 +246,89 @@ fn component_fit(
     })
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct Preview {
+    pub(super) n_lags: usize,
+    pub(super) min_lag: f64,
+    pub(super) max_lag: f64,
+    pub(super) requested_start: f64,
+    pub(super) requested_stop: f64,
+    pub(super) suggested_window: Option<(f64, f64)>,
+    pub(super) data: Value,
+}
+
+fn suggest_window(points: &[Lag]) -> Option<(f64, f64)> {
+    let n = points.len();
+    if n < 4 {
+        return None;
+    }
+    let mut lo = ((n - 1) as f64 * 0.2).floor() as usize;
+    let mut hi = ((n - 1) as f64 * 0.8).ceil() as usize;
+    if hi.saturating_sub(lo) + 1 < 4 {
+        lo = (n - 4) / 2;
+        hi = lo + 3;
+    }
+    hi = hi.min(n - 1);
+    lo = lo.min(hi.saturating_sub(3));
+    Some((points[lo].lag_time, points[hi].lag_time))
+}
+
+fn raw_series(points: &[Lag], component: &'static str) -> Value {
+    let series: Vec<Sample> = points
+        .iter()
+        .map(|p| {
+            let (msd, sigma_lag) = if component == "collective" {
+                (p.collective_msd, p.sigma_collective_lag)
+            } else {
+                (p.self_msd, p.sigma_self_lag)
+            };
+            Sample {
+                lag_time: p.lag_time,
+                origins: p.origins,
+                msd,
+                sigma_lag,
+                fitted_msd: None,
+            }
+        })
+        .collect();
+    json!({
+        "component": component,
+        "n_lags": points.len(),
+        "series": series,
+    })
+}
+
+pub(super) fn preview(
+    rows: &[Row],
+    settings: &Settings,
+    source_name: &str,
+    source_sha256: &str,
+    synthetic: bool,
+) -> Result<Preview> {
+    let points = trajectory(rows)?;
+    let min_lag = points[0].lag_time;
+    let max_lag = points[points.len() - 1].lag_time;
+    let data = json!({
+        "source_name": source_name,
+        "source_sha256": source_sha256,
+        "synthetic": synthetic,
+        "fits": [
+            raw_series(&points, "collective"),
+            raw_series(&points, "self"),
+        ],
+        "conditions": [],
+    });
+    Ok(Preview {
+        n_lags: points.len(),
+        min_lag,
+        max_lag,
+        requested_start: settings.start,
+        requested_stop: settings.stop,
+        suggested_window: suggest_window(&points),
+        data,
+    })
+}
+
 pub(super) fn analyze(rows: &[Row], settings: &Settings) -> Result<Value> {
     let (start, stop) = (settings.start, settings.stop);
     ensure!(
