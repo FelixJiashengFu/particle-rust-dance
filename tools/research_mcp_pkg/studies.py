@@ -12,6 +12,7 @@ from typing import Any
 from research_mcp_lab import (
     extract_lab_collapse_reasons,
     extract_lab_study_seed_info,
+    lab_condition_caveats,
     parse_lab_summary_row,
 )
 from research_mcp_pkg.curves import _parse_optional_float, _parse_optional_int
@@ -50,7 +51,11 @@ from research_mcp_pkg.projections import (
     _project_provenance_summary,
     _project_seed_summary,
 )
-from research_mcp_pkg.query import apply_condition_query, validate_condition_query
+from research_mcp_pkg.query import (
+    apply_condition_query,
+    validate_condition_query,
+    validate_condition_query_for_kind,
+)
 from research_mcp_pkg.stats import _power_diagnostics, _project_power_diagnostics
 
 
@@ -260,6 +265,7 @@ def study_conditions_data(
                     params=c["params"],
                     n_seeds=seeds_by_cond[c["condition_index"]],
                     **meta_by_cond[c["condition_index"]],
+                    caveats=lab_condition_caveats(study_json, c["condition_index"]),
                     observables=obs_by_cond[c["condition_index"]],
                 )
                 for c in manifest_conds
@@ -267,6 +273,7 @@ def study_conditions_data(
         else:
             raise ValueError("unsupported study_kind")
 
+        validate_condition_query_for_kind(query, kind, all_conds)
         if "failed_runs" in meta:
             extra["failed_runs"] = meta["failed_runs"]
             _cut_list(extra, "failed_runs")
