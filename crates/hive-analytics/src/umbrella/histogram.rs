@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use anyhow::{ensure, Result};
 
-use super::{Bin, Options, Overlap, Profile, Window, WindowStats};
+use super::{Bin, Options, Overlap, Profile, Window, WindowHistogram, WindowStats};
 
 fn validate(windows: &[Window], options: Options) -> Result<()> {
     ensure!(
@@ -41,7 +41,46 @@ fn validate(windows: &[Window], options: Options) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn build(windows: &[Window], options: Options) -> Result<Profile> {
+fn window_summary(w: &Window, row: &[usize]) -> WindowHistogram {
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    let mut sum = 0.0;
+    for &x in &w.samples {
+        min = min.min(x);
+        max = max.max(x);
+        sum += x;
+    }
+    let n = w.samples.len() as f64;
+    let mean = sum / n;
+    let std_dev = if w.samples.len() > 1 {
+        let var = w
+            .samples
+            .iter()
+            .map(|&x| {
+                let d = x - mean;
+                d * d
+            })
+            .sum::<f64>()
+            / (n - 1.0);
+        var.sqrt()
+    } else {
+        0.0
+    };
+    WindowHistogram {
+        label: w.label.clone(),
+        center: w.center,
+        counts: row.iter().map(|&c| c as u32).collect(),
+        mean,
+        std_dev,
+        min,
+        max,
+    }
+}
+
+pub(super) fn build(
+    windows: &[Window],
+    options: Options,
+) -> Result<(Profile, Vec<WindowHistogram>)> {
     validate(windows, options)?;
     let width = (options.max - options.min) / options.bins as f64;
     let edges: Vec<_> = (1..options.bins)
@@ -98,14 +137,23 @@ pub(super) fn build(windows: &[Window], options: Options) -> Result<Profile> {
         "WHAM requires at least two occupied bins"
     );
     check_connectivity(&counts, windows)?;
-    Ok(Profile {
-        bins,
-        windows: stats,
-        adjacent_overlap: adjacent_overlap(&counts, windows),
-        iterations: 0,
-        residual: 0.0,
-        bin_width: width,
-    })
+    let overlap = adjacent_overlap(&counts, windows);
+    let histograms = windows
+        .iter()
+        .zip(&counts)
+        .map(|(w, row)| window_summary(w, row))
+        .collect();
+    Ok((
+        Profile {
+            bins,
+            windows: stats,
+            adjacent_overlap: overlap,
+            iterations: 0,
+            residual: 0.0,
+            bin_width: width,
+        },
+        histograms,
+    ))
 }
 
 /// Traverse the bipartite window-bin graph. Visit each row and column once,

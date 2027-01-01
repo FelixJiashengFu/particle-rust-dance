@@ -4,10 +4,12 @@ use super::super::{compute, Args, Input};
 use crate::study_bundle::sha256_file;
 use anyhow::{ensure, Context, Result};
 use flate2::read::GzDecoder;
+use hive_analytics::umbrella::WindowHistogram;
 use serde_json::Value;
 use std::{
+    collections::BTreeSet,
     fs,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{atomic::AtomicBool, Arc},
 };
@@ -20,7 +22,13 @@ pub(super) enum Source {
     File(PathBuf),
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DiscardMode {
+    Rows,
+    Percent,
+}
+
+#[derive(Clone, PartialEq)]
 pub(super) struct Settings {
     pub min: f64,
     pub max: f64,
@@ -32,6 +40,10 @@ pub(super) struct Settings {
     pub seed: u64,
     pub tolerance: f64,
     pub iterations: usize,
+    pub discard_mode: DiscardMode,
+    pub discard_rows: usize,
+    pub discard_percent: u8,
+    pub excluded: BTreeSet<String>,
 }
 
 pub(super) const UNITS: [&str; 4] = ["nm", "angstrom", "1", "reduced"];
@@ -49,7 +61,28 @@ impl Default for Settings {
             seed: 42,
             tolerance: 1e-9,
             iterations: 20000,
+            discard_mode: DiscardMode::Rows,
+            discard_rows: 0,
+            discard_percent: 0,
+            excluded: BTreeSet::new(),
         }
+    }
+}
+
+impl Settings {
+    pub(super) fn is_subsetted(&self) -> bool {
+        !self.excluded.is_empty()
+            || match self.discard_mode {
+                DiscardMode::Rows => self.discard_rows > 0,
+                DiscardMode::Percent => self.discard_percent > 0,
+            }
+    }
+
+    pub(super) fn clear_subset(&mut self) {
+        self.discard_mode = DiscardMode::Rows;
+        self.discard_rows = 0;
+        self.discard_percent = 0;
+        self.excluded.clear();
     }
 }
 
@@ -57,6 +90,7 @@ pub(super) struct Dataset {
     pub source: Source,
     pub csv: PathBuf,
     pub meta: Option<PathBuf>,
+    pub window_labels: Vec<String>,
     pub settings: Settings,
     _storage: TempDir,
 }
@@ -154,10 +188,53 @@ fn initial_grid(input: &Input, metadata: Option<&Value>) -> Result<Settings> {
     Ok(s)
 }
 
+fn filter_csv(source: &Path, dest: &Path, s: &Settings) -> Result<()> {
+    let raw = fs::read_to_string(source)?;
+    let mut lines = raw.lines();
+    let header = lines.next().context("missing CSV header")?;
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for line in lines {
+        let label = line.split(',').next().unwrap_or_default();
+        if groups.last().is_none_or(|(l, _)| *l != label) {
+            groups.push((label, vec![line]));
+        } else if let Some((_, rows)) = groups.last_mut() {
+            rows.push(line);
+        }
+    }
+    let active: Vec<_> = groups
+        .into_iter()
+        .filter(|(label, _)| !s.excluded.contains(*label))
+        .collect();
+    ensure!(
+        active.len() >= 2,
+        "Need at least 2 active windows after excluding {}",
+        s.excluded.len()
+    );
+    let mut out = std::io::BufWriter::new(fs::File::create(dest)?);
+    writeln!(out, "{header}")?;
+    for (label, rows) in active {
+        let drop = match s.discard_mode {
+            DiscardMode::Rows => s.discard_rows,
+            DiscardMode::Percent => (rows.len() * s.discard_percent as usize) / 100,
+        };
+        let remaining = rows.len().saturating_sub(drop);
+        ensure!(
+            remaining >= 2,
+            "Window {label:?} has {remaining} samples left after discarding {drop} initial rows (need at least 2)"
+        );
+        for line in &rows[drop..] {
+            writeln!(out, "{line}")?;
+        }
+    }
+    out.flush()?;
+    Ok(())
+}
+
 impl Dataset {
     pub fn load(source: Source) -> Result<Self> {
         let (raw, meta) = snapshot(&source)?;
         let input = Input::read(raw.as_slice())?;
+        let window_labels = input.windows.iter().map(|w| w.label.clone()).collect();
         let data: Option<Value> = meta.as_deref().map(serde_json::from_slice).transpose()?;
         let settings = initial_grid(&input, data.as_ref())?;
         let storage = tempfile::tempdir()?;
@@ -174,6 +251,7 @@ impl Dataset {
             source,
             csv,
             meta,
+            window_labels,
             settings,
             _storage: storage,
         })
@@ -181,9 +259,17 @@ impl Dataset {
 
     pub fn analyze(&self, s: Settings, cancel: &AtomicBool) -> Result<Study> {
         let storage = tempfile::tempdir()?;
+        let subsetted = s.is_subsetted();
+        let effective_csv = if subsetted {
+            let filtered = storage.path().join("windows.csv");
+            filter_csv(&self.csv, &filtered, &s)?;
+            filtered
+        } else {
+            self.csv.clone()
+        };
         let out = storage.path().join("wham");
         let args = Args {
-            input: self.csv.clone(),
+            input: effective_csv.clone(),
             min: s.min,
             max: s.max,
             bins: s.bins,
@@ -195,12 +281,15 @@ impl Dataset {
             seed: s.seed,
             out: out.clone(),
         };
-        compute(&args, cancel, false)?;
+        let histograms = compute(&args, cancel, false)?;
         let path = out.join("profile.json");
         let profile = serde_json::from_slice(&fs::read(&path)?)?;
         Ok(Study {
             path,
+            effective_csv,
+            subsetted,
             profile,
+            histograms,
             settings: s,
             _storage: storage,
         })
@@ -209,7 +298,10 @@ impl Dataset {
 
 pub(super) struct Study {
     pub path: PathBuf,
+    pub effective_csv: PathBuf,
+    pub subsetted: bool,
     pub profile: Value,
+    pub histograms: Vec<WindowHistogram>,
     pub settings: Settings,
     _storage: TempDir,
 }
@@ -221,6 +313,29 @@ pub(super) struct Checks {
 }
 
 impl Checks {
+    pub fn retain_compatible(&mut self, study: &Study) {
+        let p = &study.profile;
+        if let Some(doc) = &self.mbar {
+            let ok = doc["schema"] == "particle-umbrella-mbar/1"
+                && doc["sha256"] == p["sha256"]
+                && doc["min"] == p["min"]
+                && doc["max"] == p["max"]
+                && doc["bins"].as_array().map(Vec::len) == Some(study.settings.bins);
+            if !ok {
+                self.mbar = None;
+            }
+        }
+        if let Some(doc) = &self.analytic {
+            let profile_hash = sha256_file(&study.path).ok();
+            let ok = doc["schema"] == "particle-umbrella-benchmark/1"
+                && doc["csv_sha256"] == p["sha256"]
+                && doc["profile_sha256"].as_str() == profile_hash.as_deref();
+            if !ok {
+                self.analytic = None;
+            }
+        }
+    }
+
     pub fn attach(&mut self, study: &Study, path: &Path, analytic: bool) -> Result<()> {
         let doc: Value = serde_json::from_slice(&bounded(path, 32 * 1024 * 1024)?)?;
         let p = &study.profile;
@@ -262,9 +377,11 @@ pub(super) fn save(
     for name in ["index.html", "profile.csv", "overlap.csv", "profile.json"] {
         fs::copy(source.join(name), stage.join(name))?;
     }
-    fs::copy(&data.csv, stage.join("windows.csv"))?;
-    if let Some(meta) = &data.meta {
-        fs::copy(meta, stage.join("windows.csv.json"))?;
+    fs::copy(&study.effective_csv, stage.join("windows.csv"))?;
+    if !study.subsetted {
+        if let Some(meta) = &data.meta {
+            fs::copy(meta, stage.join("windows.csv.json"))?;
+        }
     }
     for (name, doc) in [
         ("mbar.json", &checks.mbar),

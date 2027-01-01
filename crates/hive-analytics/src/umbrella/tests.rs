@@ -216,3 +216,27 @@ fn rejects_invalid_samples_bias_and_labels() {
     w[0].center = f64::NAN;
     assert!(solve(&w, GRID).is_err());
 }
+
+#[test]
+fn retains_per_window_histograms_and_summary_statistics() {
+    let windows = exact_windows();
+    let (profile, histograms) = solve_with_histograms(&windows, GRID).unwrap();
+    assert_eq!(histograms.len(), 2);
+    assert_eq!(histograms[0].label, "left");
+    assert_eq!(histograms[0].counts, vec![8, 16, 1]);
+    assert_eq!(histograms[1].label, "right");
+    assert_eq!(histograms[1].counts, vec![1, 32, 32]);
+    for (j, bin) in profile.bins.iter().enumerate() {
+        let sum: usize = histograms.iter().map(|h| h.counts[j] as usize).sum();
+        assert_eq!(sum, bin.count);
+    }
+    // left has 8*(-1) + 16*(0) + 1*(1) = -7 over 25 samples -> mean = -0.28
+    close(histograms[0].mean, -7.0 / 25.0);
+    close(histograms[0].min, -1.0);
+    close(histograms[0].max, 1.0);
+    assert!(histograms[0].std_dev > 0.0 && histograms[0].std_dev.is_finite());
+    // Ensure Profile JSON schema does not include per-window histogram counts.
+    let serialized = serde_json::to_value(&profile).unwrap();
+    assert!(serialized.get("histograms").is_none());
+    assert!(serialized["windows"][0].get("counts").is_none());
+}

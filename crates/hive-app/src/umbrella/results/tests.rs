@@ -43,10 +43,36 @@ fn renders_both_scales_with_and_without_overlays_in_every_language() {
     let input = profile();
     let mb = json!({"bins":input["bins"],"comparison":{"passed":false,"rmse_kbt":0.4,"total_variation":0.1}});
     let reference = json!({"passed":true,"subtracted_offset_kbt":0.25,"bins":[{"center_nm":2.5,"reference_kbt":0.1}]});
+    let hists = vec![
+        WindowHistogram {
+            label: "w00".into(),
+            center: 1.0,
+            counts: vec![2, 0, 18],
+            mean: 1.1,
+            std_dev: 0.25,
+            min: 0.5,
+            max: 2.5,
+        },
+        WindowHistogram {
+            label: "w01".into(),
+            center: 2.0,
+            counts: vec![0, 0, 22],
+            mean: 2.1,
+            std_dev: 0.2,
+            min: 2.0,
+            max: 2.5,
+        },
+    ];
+    let baseline = Baseline::from_profile("Baseline".into(), &input);
+    let all_windows = vec!["w00".into(), "w01".into()];
+    let excluded = BTreeSet::new();
     let mut panel = Results::new();
     for l in UiLang::ALL {
         for (width, probability) in [(350., false), (960., true), (1400., false)] {
             panel.probability = probability;
+            panel.window_histograms = width > 350.;
+            panel.selected_window = (width > 350.).then(|| "w00".into());
+            panel.zoom_x = (width > 960.).then_some((0.2, 2.8));
             let raw = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -54,15 +80,18 @@ fn renders_both_scales_with_and_without_overlays_in_every_language() {
                 )),
                 ..Default::default()
             };
+            let req = ResultsInput {
+                profile: &input,
+                histograms: &hists,
+                mbar: (width > 350.).then_some(&mb),
+                analytic: (width > 350.).then_some(&reference),
+                baseline: (width > 350.).then_some(&baseline),
+                all_windows: &all_windows,
+                excluded: &excluded,
+            };
             let mut output = ctx.run_ui(raw, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    panel.show(
-                        ui,
-                        l,
-                        &input,
-                        (width > 350.).then_some(&mb),
-                        (width > 350.).then_some(&reference),
-                    );
+                    panel.show(ui, l, &req);
                 });
             });
             output.textures_delta.clear();
@@ -70,4 +99,89 @@ fn renders_both_scales_with_and_without_overlays_in_every_language() {
             assert!(output.platform_output.accesskit_update.is_some());
         }
     }
+}
+
+#[test]
+fn bin_filters_sorting_baseline_and_reconcile_work() {
+    let input = profile();
+    let mb = json!({"bins":[
+        {"center":0.5,"count":2,"free_energy_kbt":0.0,"probability":0.6,"kish_ess":12.0},
+        {"center":1.5,"count":0,"free_energy_kbt":null,"probability":0.0,"kish_ess":0.0},
+        {"center":2.5,"count":40,"free_energy_kbt":0.4,"probability":0.4,"kish_ess":35.0}
+    ]});
+    let bins = collect_bins(&input, &mb, &Value::Null);
+    assert_eq!(
+        tables::filtered_sorted_bins(
+            &bins,
+            tables::BinFilter::Unsampled,
+            (tables::BinSortCol::Center, true),
+            true,
+            true
+        ),
+        vec![1]
+    );
+    assert_eq!(
+        tables::filtered_sorted_bins(
+            &bins,
+            tables::BinFilter::SingleWindow,
+            (tables::BinSortCol::Center, true),
+            true,
+            true
+        ),
+        vec![0]
+    );
+    assert_eq!(
+        tables::filtered_sorted_bins(
+            &bins,
+            tables::BinFilter::MissingCi,
+            (tables::BinSortCol::Center, true),
+            true,
+            true
+        ),
+        vec![2]
+    );
+    assert_eq!(
+        tables::filtered_sorted_bins(
+            &bins,
+            tables::BinFilter::LowEss,
+            (tables::BinSortCol::Center, true),
+            true,
+            true
+        ),
+        vec![0]
+    );
+    assert_eq!(
+        tables::filtered_sorted_bins(
+            &bins,
+            tables::BinFilter::Flagged,
+            (tables::BinSortCol::Count, false),
+            true,
+            true
+        ),
+        vec![2, 0, 1]
+    );
+
+    let base = Baseline::from_profile("Base".into(), &input);
+    assert_eq!(base.value_at(0.5, false), Some(0.0));
+    assert_eq!(base.value_at(1.5, false), None);
+    assert_eq!(base.value_at(2.5, true), Some(0.4));
+
+    let mut res = Results::new();
+    res.cursor = 2;
+    res.anchor = Some(0);
+    res.probability = true;
+    res.window_histograms = true;
+    res.selected_window = Some("w00".into());
+    res.zoom_x = Some((0.4, 2.6));
+    res.reconcile(Some(&input), &input);
+    assert_eq!(res.cursor, 2);
+    assert_eq!(res.anchor, Some(0));
+    assert!(res.probability);
+    assert!(res.window_histograms);
+    assert_eq!(res.selected_window.as_deref(), Some("w00"));
+    assert_eq!(res.zoom_x, Some((0.4, 2.6)));
+    res.ensure_cv_visible(0.1, (0.0, 3.0));
+    assert!(res.zoom_x.unwrap().0 <= 0.1);
+    res.reset_view();
+    assert!(!res.is_zoomed());
 }

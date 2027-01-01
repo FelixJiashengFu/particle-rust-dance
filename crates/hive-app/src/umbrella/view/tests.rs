@@ -7,10 +7,11 @@ fn templates_use_real_windows_and_export_frozen_data_without_clobbering() {
     for source in [Source::Well, Source::Pair] {
         let data = Dataset::load(source).unwrap();
         let study = data
-            .analyze(data.settings, &AtomicBool::new(false))
+            .analyze(data.settings.clone(), &AtomicBool::new(false))
             .unwrap();
         assert_eq!(study.profile["source"]["generator"], "OpenMM");
         assert_eq!(study.profile["windows"].as_array().unwrap().len(), 13);
+        assert_eq!(study.histograms.len(), 13);
         let parent = tempfile::tempdir().unwrap();
         let mut checks = Checks::default();
         assert!(checks.attach(&study, &study.path, false).is_err());
@@ -32,8 +33,110 @@ fn templates_use_real_windows_and_export_frozen_data_without_clobbering() {
 #[test]
 fn cancelled_wham_does_not_return_a_result() {
     let data = Dataset::load(Source::Well).unwrap();
-    let result = data.analyze(data.settings, &AtomicBool::new(true));
+    let result = data.analyze(data.settings.clone(), &AtomicBool::new(true));
     assert!(result.err().unwrap().to_string().contains("cancelled"));
+}
+
+#[test]
+fn subsetting_filters_observations_updates_digests_and_validates_invariants() {
+    let data = Dataset::load(Source::Well).unwrap();
+    let full = data
+        .analyze(data.settings.clone(), &AtomicBool::new(false))
+        .unwrap();
+    let full_count: u64 = full.profile["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["count"].as_u64().unwrap())
+        .sum();
+    let mut sub = data.settings.clone();
+    sub.discard_mode = study::DiscardMode::Percent;
+    sub.discard_percent = 10;
+    sub.excluded.insert(data.window_labels[0].clone());
+    let subset = data.analyze(sub.clone(), &AtomicBool::new(false)).unwrap();
+    assert!(subset.subsetted);
+    assert_eq!(subset.profile["windows"].as_array().unwrap().len(), 12);
+    assert_eq!(subset.histograms.len(), 12);
+    assert_ne!(subset.profile["sha256"], full.profile["sha256"]);
+    let sub_count: u64 = subset.profile["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["count"].as_u64().unwrap())
+        .sum();
+    assert!(sub_count < full_count);
+
+    let parent = tempfile::tempdir().unwrap();
+    let exported = study::save(parent.path(), &data, &subset, &Checks::default()).unwrap();
+    let dir = exported.parent().unwrap();
+    assert_eq!(
+        subset.profile["sha256"],
+        sha256_file(&dir.join("windows.csv")).unwrap()
+    );
+    assert!(!dir.join("windows.csv.json").exists());
+
+    // Excluding almost all windows must fail cleanly.
+    let mut bad_excl = data.settings.clone();
+    for label in data.window_labels.iter().skip(1) {
+        bad_excl.excluded.insert(label.clone());
+    }
+    assert!(data
+        .analyze(bad_excl, &AtomicBool::new(false))
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("at least 2 active windows"));
+
+    // Discarding all rows must fail cleanly.
+    let mut bad_discard = data.settings.clone();
+    bad_discard.discard_mode = study::DiscardMode::Rows;
+    bad_discard.discard_rows = 1_000_000;
+    assert!(data
+        .analyze(bad_discard, &AtomicBool::new(false))
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("samples left"));
+}
+
+#[test]
+fn rerun_preserves_baseline_and_compatible_mbar_check() {
+    let ctx = egui::Context::default();
+    let mut panel = Panel::new();
+    panel.poll(&ctx, UiLang::En);
+    idle(&mut panel, &ctx);
+    let study = panel.study.clone().unwrap();
+    panel.pin_current_baseline(UiLang::En);
+    assert!(panel.baseline.is_some());
+
+    // Attach a synthetic compatible MBAR check.
+    let mbar_doc = serde_json::json!({
+        "schema": "particle-umbrella-mbar/1",
+        "sha256": study.profile["sha256"],
+        "min": study.profile["min"],
+        "max": study.profile["max"],
+        "comparison": {"passed": true},
+        "bins": study.profile["bins"],
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let mbar_path = dir.path().join("mbar.json");
+    fs::write(&mbar_path, serde_json::to_vec(&mbar_doc).unwrap()).unwrap();
+    panel.checks.attach(&study, &mbar_path, false).unwrap();
+    assert!(panel.checks.mbar.is_some());
+
+    // Solver-only rerun preserves pinned baseline and compatible MBAR check.
+    panel.draft.tolerance = 1e-8;
+    panel.analyze(&ctx);
+    idle(&mut panel, &ctx);
+    assert!(panel.baseline.is_some());
+    assert!(panel.checks.mbar.is_some());
+
+    // Subsetting changes effective CSV digest, detaching stale MBAR while keeping baseline.
+    panel.draft.discard_rows = 5;
+    panel.analyze(&ctx);
+    idle(&mut panel, &ctx);
+    assert!(panel.baseline.is_some());
+    assert!(panel.checks.mbar.is_none());
 }
 
 fn idle(panel: &mut Panel, ctx: &egui::Context) {
