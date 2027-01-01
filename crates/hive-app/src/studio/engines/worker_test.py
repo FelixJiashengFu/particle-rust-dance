@@ -1,6 +1,7 @@
 """Numerical tests for the two optional local dynamics providers."""
 
 import ctypes
+import io
 import json
 import math
 import os
@@ -12,6 +13,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
+import numpy as np
 
 WORKER = Path(__file__).with_name("worker.py")
 REQUEST = {
@@ -84,6 +87,52 @@ class TestMpiStartup(unittest.TestCase):
 
 
 class TestLocalEngines(unittest.TestCase):
+    def test_streamed_frames_match_the_reference_at_the_studio_precision(self):
+        settings = dict(REQUEST, masses=[1.0], pairs=REQUEST["pairs"][:1], types=[0, 0, 0])
+        for engine in ("openmm", "lammps"):
+            for data in (REQUEST, settings):
+                with self.subTest(engine=engine, species=len(data["masses"])):
+                    expected = run(engine, data)
+                    request = json.dumps(dict(data, engine=engine)) + "\n1\n14\n"
+                    p = subprocess.run(
+                        [sys.executable, "-I", "-u", str(WORKER), "--binary-v1"],
+                        input=request.encode(),
+                        capture_output=True,
+                        check=True,
+                        timeout=35,
+                    )
+                    stream = io.BytesIO(p.stdout)
+                    for row in expected:
+                        header = json.loads(stream.readline())
+                        n = len(data["types"])
+                        self.assertEqual(header.get("count"), n)
+                        for key in ("provider", "step", "energy"):
+                            self.assertEqual(row[key], header[key])
+                        for key, dtype in [("positions", "<f8"), ("velocities", "<f4"), ("forces", "<f4")]:
+                            block = np.asarray(row[key], dtype=dtype)
+                            self.assertEqual(block.shape, (n, 3))
+                            self.assertEqual(stream.read(block.nbytes), block.tobytes())
+                    self.assertEqual(stream.read(), b"")
+
+    def test_unchanged_lammps_run_can_continue_across_batch_boundaries(self):
+        module = runpy.run_path(str(WORKER))
+        for name in ("Lammps", "OpenMM"):
+            with self.subTest(name=name):
+                # A uniform interaction table and a one-species model describe the same particles.
+                simple = dict(REQUEST, masses=[1.0], pairs=REQUEST["pairs"][:1], types=[0, 0, 0])
+                expanded = dict(simple, masses=[1.0, 1.0], pairs=simple["pairs"] * 4, types=[0, 1, 0])
+                left, right = [module[name](data) for data in (simple, expanded)]
+                left.advance(0)
+                right.advance(0)
+                for steps in [1, 14, 2, 30, 53]:
+                    observed = left.advance(steps)
+                reference = right.advance(100)
+                for key in ("positions", "velocities", "forces", "energy"):
+                    np.testing.assert_allclose(observed[key], reference[key], atol=1e-10, rtol=1e-10)
+                if name == "Lammps":
+                    left.sim.close()
+                    right.sim.close()
+
     def test_failure_names_the_provider_and_includes_the_worker_diagnostic(self):
         with self.assertRaisesRegex(AssertionError, "missing-provider.*error"):
             run("missing-provider")
@@ -119,6 +168,51 @@ class TestLocalEngines(unittest.TestCase):
             for p, q in zip(a[key], b[key], strict=True):
                 for x, y in zip(p, q, strict=True):
                     self.assertAlmostEqual(x, y, places=6)
+
+
+class TestPlatformSelection(unittest.TestCase):
+    def test_unknown_platform_or_device_never_falls_back(self):
+        worker = runpy.run_path(str(WORKER))
+        with patch.dict(os.environ, PARTICLE_DANCE_OPENMM_PLATFORM="unknown"):
+            with self.assertRaisesRegex(ValueError, "platform"):
+                worker["OpenMM"](REQUEST)
+        with patch.dict(os.environ, PARTICLE_DANCE_EXPECT_GPU="RTX 2080"):
+            with self.assertRaisesRegex(RuntimeError, "Requested GPU"):
+                worker["check_device"]("Another device")
+            worker["check_device"]("NVIDIA GeForce RTX 2080")
+
+    @unittest.skipUnless(os.getenv("HIVE_TEST_OPENMM_CUDA") == "1", "requires an NVIDIA test host")
+    def test_cuda_mixed_and_double_integrate_the_same_periodic_pair(self):
+        # Studio sends f32 interaction coefficients. Exercise both its
+        # multi-species table and the one-species benchmark expression.
+        table = np.asarray(REQUEST["pairs"], dtype=np.float32).astype(float).tolist()
+        self.check_cuda_pair(dict(REQUEST, pairs=table))
+        self.check_cuda_pair(dict(REQUEST, masses=[1.0], pairs=table[:1], types=[0, 0, 0]))
+
+    def check_cuda_pair(self, data):
+        with patch.dict(os.environ, PARTICLE_DANCE_OPENMM_PLATFORM="Reference"):
+            reference = run("openmm", data)
+        for precision in ("mixed", "double"):
+            with (
+                self.subTest(precision=precision, species=len(data["masses"])),
+                patch.dict(
+                    os.environ,
+                    PARTICLE_DANCE_OPENMM_PLATFORM="CUDA",
+                    PARTICLE_DANCE_OPENMM_PRECISION=precision,
+                ),
+            ):
+                frames = run("openmm", data)
+                for expected, actual in zip(reference, frames, strict=True):
+                    self.assertIn(f"CUDA 0 / {precision} /", actual["provider"])
+                    self.assertEqual(expected["step"], actual["step"])
+                    for key in ("positions", "velocities", "forces", "energy"):
+                        # Mixed CUDA computes forces in single precision. The
+                        # stricter Reference assertions above stay unchanged.
+                        limit = 1e-8
+                        if precision == "mixed":
+                            limit = 2e-5 if key == "forces" else 1e-6
+                        np.testing.assert_allclose(actual[key], expected[key], atol=limit, rtol=0)
+                self.assertGreater(frames[1]["positions"][0][0], REQUEST["box"][0])
 
 
 if __name__ == "__main__":

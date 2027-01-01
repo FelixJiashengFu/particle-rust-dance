@@ -1,6 +1,10 @@
 //! Adapters for equivalent, finite-range periodic NVE models. Refuse unsupported
 //! physics before launching anything.
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use anyhow::{bail, ensure, Context, Result};
 use hive_core::gpu_flags::{PAIR_LENNARD_JONES, PAIR_WCA};
@@ -136,9 +140,13 @@ pub(super) struct External {
     pub choice: EngineChoice,
     pub provider: String,
     start: EngineState,
+    evaluator: Option<Box<CpuSimulation>>,
     indices: HashMap<u32, usize>,
     edges: [f64; 3],
     elapsed: u64,
+    // At most one speculative step. Pausing never commits a frame and an
+    // explicit single-step can consume this reply without stepping twice.
+    pending_step: Option<Instant>,
 }
 
 /// A worker that has not yet accepted the initial frame. Dropping it cancels the
@@ -152,8 +160,12 @@ pub(super) struct Connection {
 }
 
 impl Connection {
-    pub fn start(gpu: &GpuSimulation, choice: EngineChoice, path: &Path) -> Result<Self> {
+    pub fn start(gpu: &GpuSimulation, choice: EngineChoice, path: Option<&Path>) -> Result<Self> {
         choice.check(gpu.config(), gpu.particle_count())?;
+        ensure!(
+            !choice.needs_python() || path.is_some(),
+            "Select a Python interpreter with the requested engine installed."
+        );
         let start = gpu.engine_state()?;
         let n = start.particles.len();
         ensure!(n > 0, "The current frame is empty.");
@@ -168,16 +180,18 @@ impl Connection {
             "External engines require unique particle IDs."
         );
         let request = Request::new(gpu.config(), &start, choice)?;
-        let worker = Worker::start(path, n)?;
+        let worker = Worker::start(path, n, request.engine)?;
         worker.submit(serde_json::to_vec(&request)?)?;
         let engine = Box::new(External {
             worker,
             choice,
             provider: String::new(),
             start,
+            evaluator: None,
             indices,
             edges: request.edges,
             elapsed: 0,
+            pending_step: None,
         });
         Ok(Self {
             engine,
@@ -222,19 +236,76 @@ impl Connection {
 }
 
 impl External {
+    fn request_one(&mut self) -> Result<()> {
+        ensure!(self.pending_step.is_none(), "A step is already pending");
+        self.worker.submit(vec![b'1'])?;
+        self.pending_step = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Fast providers can still amortize a round trip over several steps.
+    /// For a slow single step, yield to the event loop and keep the last committed
+    /// display frame. The I/O thread timestamps completion independently of repaint.
+    pub fn interactive(&mut self, gpu: &mut GpuSimulation, passes: u32) -> Result<u32> {
+        const WAIT: Duration = Duration::from_millis(6);
+        let (sent, reply) = if let Some(sent) = self.pending_step {
+            (sent, self.worker.poll()?)
+        } else if passes > 1 {
+            self.advance(gpu, passes)?;
+            return Ok(passes);
+        } else {
+            self.request_one()?;
+            (
+                self.pending_step.context("Missing step request")?,
+                self.worker.receive_within(WAIT)?,
+            )
+        };
+        let Some(frame) = reply else {
+            ensure!(
+                sent.elapsed() < Duration::from_secs(20),
+                "Engine stopped responding"
+            );
+            return Ok(0);
+        };
+        self.pending_step = None;
+        let slow = frame.received.saturating_duration_since(sent) > WAIT;
+        self.commit(gpu, frame, 1)?;
+        if slow {
+            self.request_one()?;
+        }
+        Ok(1)
+    }
+
     pub fn advance(&mut self, gpu: &mut GpuSimulation, passes: u32) -> Result<()> {
+        let mut remaining = passes;
+        if let Some(start) = self.pending_step.take() {
+            let deadline = Duration::from_secs(20).saturating_sub(start.elapsed());
+            let frame = self
+                .worker
+                .receive_within(deadline)?
+                .context("Engine stopped responding")?;
+            self.commit(gpu, frame, 1)?;
+            remaining -= 1;
+        }
+        if remaining > 0 {
+            let frame = self.worker.exchange(remaining.to_string().into_bytes())?;
+            self.commit(gpu, frame, remaining)?;
+        }
+        Ok(())
+    }
+
+    fn commit(&mut self, gpu: &mut GpuSimulation, frame: Frame, passes: u32) -> Result<()> {
         let next = self
             .elapsed
             .checked_add(u64::from(passes))
             .context("Engine step overflow")?;
-        let frame = self.worker.exchange(passes.to_string().into_bytes())?;
         let state = self.translate(gpu, frame, next)?;
         gpu.present_engine_state(&state)?;
         self.elapsed = next;
         Ok(())
     }
 
-    fn translate(&self, gpu: &GpuSimulation, frame: Frame, step: u64) -> Result<EngineState> {
+    fn translate(&mut self, gpu: &GpuSimulation, frame: Frame, step: u64) -> Result<EngineState> {
         let n = self.start.particles.len();
         ensure!(
             frame.provider == self.provider
@@ -281,15 +352,19 @@ impl External {
         }
         // Studio needs per-atom energy and the virial for display. Evaluate those once at
         // the returned positions without taking any local integration steps.
-        let mut view = CpuSimulation::from_live_state(
-            gpu.base_config(),
-            cfg,
-            gpu.overrides(),
-            gpu.seed(),
-            CpuEngine::Grid,
-            state,
-        )?
-        .engine_state();
+        let mut view = if let Some(evaluator) = &mut self.evaluator {
+            evaluator.evaluate_live_frame(&state)?
+        } else {
+            let evaluator = CpuSimulation::from_live_state(
+                gpu.base_config(),
+                cfg,
+                gpu.overrides(),
+                gpu.seed(),
+                CpuEngine::Grid,
+                state,
+            )?;
+            self.evaluator.insert(Box::new(evaluator)).engine_state()
+        };
         let tolerance = 0.002 + 2e-4 * frame.energy.abs() + n as f32 * 1e-5;
         ensure!(
             (view.stats.sum_pe - frame.energy).abs() <= tolerance,
@@ -316,6 +391,54 @@ impl External {
 mod tests {
     use super::super::{Live, Solver, DEMO};
     use super::*;
+
+    #[test]
+    fn an_in_flight_step_can_be_consumed_once_or_abandoned_on_switch() {
+        let Some(path) = std::env::var_os("HIVE_ENGINE_TEST_PYTHON") else {
+            return;
+        };
+        let cfg = hive_core::parse_yaml_config(DEMO).unwrap();
+        let mut live = Live::new(GpuSimulation::new_headless(&cfg, 123).unwrap());
+        for choice in [EngineChoice::Openmm, EngineChoice::Lammps] {
+            live.select(choice, Some(Path::new(&path))).unwrap();
+            let before = live.gpu.step_count();
+            let Solver::External(engine) = &mut live.solver else {
+                panic!()
+            };
+            engine.request_one().unwrap();
+            assert!(engine.request_one().is_err());
+            assert_eq!(live.interactive_external(0), 0);
+            assert_eq!(live.gpu.step_count(), before);
+            // A paused step must consume the pending reply, without submitting two.
+            live.step(1).unwrap();
+            assert_eq!(live.gpu.step_count(), before + 1);
+            let until = Instant::now() + Duration::from_secs(15);
+            let mut committed = 0;
+            while committed < 5 {
+                let steps = live.interactive_external(1);
+                assert!(steps <= 1);
+                committed += u64::from(steps);
+                assert_eq!(live.gpu.step_count(), before + 1 + committed);
+                assert!(live.failure.is_none(), "{:?}", live.failure);
+                assert!(Instant::now() < until);
+                std::thread::yield_now();
+            }
+            let Solver::External(engine) = &mut live.solver else {
+                panic!()
+            };
+            if engine.pending_step.is_none() {
+                engine.request_one().unwrap();
+            }
+            let frame = live.gpu.readback_snapshot().unwrap();
+            live.select(EngineChoice::Native, None).unwrap();
+            let switched = live.gpu.readback_snapshot().unwrap();
+            assert_eq!(frame.step, switched.step);
+            assert_eq!(frame.positions, switched.positions);
+            assert_eq!(frame.velocities, switched.velocities);
+            live.step(1).unwrap();
+            assert_eq!(live.gpu.step_count(), before + 7);
+        }
+    }
 
     #[test]
     fn a_failed_worker_cannot_advance_or_replace_the_last_good_frame() {

@@ -45,6 +45,14 @@ jobs:
         if: runner.os == 'Linux'
         run: python3 .github/scripts/check-file-lengths.py
 
+      - name: Check versioned engine study and reproduction data
+        if: runner.os == 'Linux'
+        run: python3 .github/scripts/verify-engine-report.py
+
+      - name: Verify embedded GPU kernel source and PTX checksums
+        if: runner.os == 'Linux'
+        run: python3 .github/scripts/compile-studio-cuda.py --verify
+
       - name: Check lint suppression ratchet
         if: runner.os == 'Linux'
         run: python3 .github/scripts/check-suppressions.py

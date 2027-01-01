@@ -1,6 +1,10 @@
 # 可复现的粒子模拟 · Reproducible particle simulations
 
-[切换模拟引擎 · Switching dynamics engines](ENGINE-SWITCHING.md) · v0.22.1 · native GPU, CPU pair searches, optional OpenMM and LAMMPS
+[内置 CUDA 与四引擎实测 · Native CUDA](CUDA.md) · v0.24.0 · [交互对比图](RTX2080-Comparison.zh-CN.html) · [中文报告](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-RTX2080-Comparison-zh-CN.pdf) · [可复现数据](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-RTX2080-Data.zip)
+
+[切换模拟引擎 · Switching dynamics engines](ENGINE-SWITCHING.md) · v0.23.0 · native GPU, CPU pair searches, optional OpenMM and LAMMPS
+
+[离线交互图 · Offline comparison](Engine-Comparison.zh-CN.html) · [中文 PDF 报告 · Study](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-Engine-Comparison-zh-CN.pdf) · [复测说明 · Study notes](release-notes/v0.23.0.md) · [测试协议与数据 · Protocol and data](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-Engine-Data.zip)
 
 [长轨迹与数据精度 · Long trajectories and data precision](release-notes/v0.21.0.md) · v0.21.0 · selected frames, replica checks, numeric precision and reaction cutoffs
 

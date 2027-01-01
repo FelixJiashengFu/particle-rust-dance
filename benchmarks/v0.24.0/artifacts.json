@@ -1,0 +1,15 @@
+{
+  "tag": "v0.24.0",
+  "protocol": "rtx2080-v1",
+  "runs": 597,
+  "main_runs": 480,
+  "groups": 93,
+  "repeats": 8,
+  "endpoints": 29,
+  "solver_commit": "4a99cf79db131d615c06ef5856021932131bd650",
+  "binary_sha256": "0a5b4bedfca9be7e384c60c94bcaacdb983e1e9f0db0d2caff769692a51550db",
+  "sha256": {
+    "Particle-Dance-v0.24.0-RTX2080-Data.zip": "a92cae0c21f177e2635ebb33c73d45f3ac92264e4e201fc451bf90acbe76782e",
+    "Particle-Dance-v0.24.0-RTX2080-Comparison-zh-CN.pdf": "5e0485ddbb46b1872a1869089a36c46a4271da67672a5395a2bb2f8b18d3b294"
+  }
+}

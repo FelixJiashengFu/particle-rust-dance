@@ -108,6 +108,36 @@ interactions:
 }
 
 #[test]
+fn reused_frame_evaluation_recomputes_forces_and_preserves_the_clock() {
+    for skin in [0.0, 0.4] {
+        let mut cfg = fluid();
+        cfg.simulation.neighbor_skin = skin;
+        let mut source = CpuSimulation::new(&cfg, 7);
+        let mut evaluator = CpuSimulation::new(&cfg, 7);
+        for steps in [3, 9, 17] {
+            source.step(steps);
+            let mut input = source.engine_state();
+            input.particles[0].force_pot = [42.; 4];
+            let expected = CpuSimulation::from_live_state(
+                &cfg,
+                &cfg,
+                &Default::default(),
+                7,
+                CpuEngine::Grid,
+                input.clone(),
+            )
+            .unwrap()
+            .engine_state();
+            let actual = evaluator.evaluate_live_frame(&input).unwrap();
+            assert!(expected.to_bytes() == actual.to_bytes());
+            input.box_size.width += 1.;
+            assert!(evaluator.evaluate_live_frame(&input).is_err());
+            assert!(expected.to_bytes() == evaluator.engine_state().to_bytes());
+        }
+    }
+}
+
+#[test]
 fn sparse_cells_keep_grid_order_and_checkpoint_resume() {
     for skin in [0.0, 0.4] {
         let mut cfg = fluid();
