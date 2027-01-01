@@ -15,8 +15,6 @@
     "crates/hive-app/src/experiment/tests/sweep_cpu.rs": 534,
     "crates/hive-app/src/experiment/tests/sweep_gpu_and_parity.rs": 599,
     "crates/hive-app/src/experiment/tests/validation_and_csv.rs": 534,
-    "crates/hive-app/src/export_helpers.rs": 677,
-    "crates/hive-app/src/export_helpers/tests.rs": 842,
     "crates/hive-app/src/headless/tests/analyze_and_render.rs": 1082,
     "crates/hive-app/src/headless/tests/order_and_clusters.rs": 509,
     "crates/hive-app/src/lab/study.rs": 880,

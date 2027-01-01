@@ -1,7 +1,16 @@
 //! Resolve active filters on the exact frame being exported. A dialog may remain
 //! open for several steps, so the live analysis cache is not a selection mask.
-use super::*;
+use hive_analytics::{
+    dbscan_clusters, ClusterOptions, ClusterResult, PlotBrushProvenance, ScalarFilterProvenance,
+    SelectionProvenance, SlabSliceProvenance, DEFAULT_MAX_HEAVY_PARTICLES,
+};
+use hive_core::{ParticleSnapshot, SimulationConfig};
+
+use crate::app_state::{ActivePlotBrush, AnalyticsSimState, StudioState};
+use crate::choices::ColorModeChoice;
 use crate::ui::i18n::Msg;
+
+use super::selection_indices_for_snapshot;
 
 pub fn needs_order(state: &StudioState) -> bool {
     state.filters.scalar_filter_mode != hive_gpu::ScalarFilterMode::Off
