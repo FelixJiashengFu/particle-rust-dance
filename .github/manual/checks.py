@@ -1,6 +1,7 @@
 """Check the version, bilingual documentation coverage and rendered PDF."""
 
 import io
+import json
 import re
 import tomllib
 import unicodedata
@@ -9,6 +10,7 @@ from pypdf import PdfReader
 from render import ROOT
 
 APP = ROOT / "crates/hive-app/src"
+LOCALES = ROOT / "crates/hive-app/locales"
 EDITIONS = {"zh": "USER-GUIDE.zh-CN.md", "en": "USER-GUIDE.en.md"}
 PDF = "Particle-Dance-User-Guide.pdf"
 
@@ -40,12 +42,20 @@ def inventory():
     flags = ["--" + a.replace("_", "-") for a in args if a != "file"]
     tools = read("umbrella/tools.rs")
     tasks = re.findall(r"Self::([A-Z]\w*)", tools.split("const ALL:", 1)[1].split("];", 1)[0])
+    catalogs = {
+        lang: {
+            "".join(part[:1].upper() + part[1:] for part in key.split("_")): val
+            for key, val in json.loads((LOCALES / f"{lang}.json").read_text("utf-8")).items()
+        }
+        for lang in ("en", "zh")
+    }
     labels = {
-        k: {"en": en, "zh": zh}
-        for k, en, zh in re.findall(
-            r'Self::(\w+)\s*=>\s*tr\(\s*l,\s*"([^"]+)",\s*"([^"]+)"',
+        k: {lang: catalogs[lang][variant] for lang in ("en", "zh")}
+        for k, variant in re.findall(
+            r"Self::(\w+)\s*=>\s*l\.tr\(Msg::(\w+)\)",
             tools + read("umbrella/tools/landscape.rs"),
         )
+        if variant in catalogs["en"] and variant in catalogs["zh"]
     }
     scripts = list(tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]["scripts"])
     presets = sorted(p.stem for p in (ROOT / "presets").glob("*.yml"))

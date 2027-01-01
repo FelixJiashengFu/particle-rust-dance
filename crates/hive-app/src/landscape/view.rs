@@ -9,14 +9,11 @@ mod summary;
 mod tests;
 mod timeseries;
 use super::{export, FrameTarget, Series, Settings, Study};
-use crate::{
-    ui::{
-        file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
-        glass,
-        i18n::{Msg, UiLang},
-        theme,
-    },
-    umbrella::tr,
+use crate::ui::{
+    file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
+    glass,
+    i18n::{Msg, UiLang},
+    theme,
 };
 use anyhow::{ensure, Result};
 use egui::{Align, Layout, Ui};
@@ -98,14 +95,7 @@ impl Page {
     pub(crate) fn tool_source(&self, ui: &mut Ui, l: UiLang) {
         if let Some(data) = &self.source {
             let source = data.metadata["source"].as_str().unwrap_or("CSV");
-            let title = tr(
-                l,
-                "2D input",
-                "二维数据源",
-                "Source 2D",
-                "2D-Daten",
-                "Дані 2D",
-            );
+            let title = l.tr(Msg::Landscape2dInput);
             ui.weak(format!(
                 "{title} · {source} · N = {}",
                 data.observations.len()
@@ -334,14 +324,7 @@ impl Page {
     pub fn show(&mut self, ui: &mut Ui, l: UiLang) -> Option<Action> {
         let mut status_parts = Vec::new();
         if let Some(worker) = &self.jobs {
-            let processing = tr(
-                l,
-                "Processing data…",
-                "正在处理数据…",
-                "Traitement…",
-                "Berechnung…",
-                "Обробка даних…",
-            );
+            let processing = l.tr(Msg::LandscapeProcessingData);
             status_parts.push(processing);
             ui.horizontal_wrapped(|ui| {
                 ui.spinner();
@@ -360,14 +343,7 @@ impl Page {
             .as_ref()
             .is_some_and(|a| Some(a.study.settings) != self.draft)
         {
-            let stale = tr(
-                l,
-                "Showing the last result. Run analysis to apply the selection.",
-                "图中显示上次计算结果。点击“开始分析”应用新选区和参数。",
-                "Dernier résultat affiché. Relancer pour appliquer les modifications.",
-                "Letztes Ergebnis. Änderungen mit neuer Analyse übernehmen.",
-                "Показано попередній результат. Запустіть аналіз для оновлення.",
-            );
+            let stale = l.tr(Msg::LandscapeShowingTheLastResultRun);
             status_parts.push(stale);
             ui.colored_label(theme::amber(), stale);
         }

@@ -1,7 +1,8 @@
 //! Scrollable, sortable, filterable full bin table and summary metrics.
 use super::{
-    display, num, rows, tr, window_table, Bin, Results, ResultsAction, ResultsInput, Ui, UiLang,
+    display, num, rows, window_table, Bin, Results, ResultsAction, ResultsInput, Ui, UiLang,
 };
+use crate::ui::i18n::Msg;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum BinFilter {
@@ -106,57 +107,21 @@ fn filter_chips(
     has_mbar: bool,
 ) {
     let chips = [
-        (
-            BinFilter::All,
-            tr(l, "All", "全部", "Toutes", "Alle", "Усі"),
-            true,
-        ),
-        (
-            BinFilter::Flagged,
-            tr(
-                l,
-                "Flagged",
-                "异常标记",
-                "Signalées",
-                "Markiert",
-                "Позначені",
-            ),
-            true,
-        ),
+        (BinFilter::All, l.tr(Msg::UmbrellaAll), true),
+        (BinFilter::Flagged, l.tr(Msg::UmbrellaFlagged), true),
         (
             BinFilter::Unsampled,
-            tr(
-                l,
-                "Unsampled",
-                "未采样",
-                "Non échantillonnées",
-                "Unbelegt",
-                "Незаповнені",
-            ),
+            l.tr(Msg::UmbrellaUnsampledLabel),
             true,
         ),
         (
             BinFilter::SingleWindow,
-            tr(
-                l,
-                "Single window",
-                "单窗口",
-                "1 fenêtre",
-                "1 Fenster",
-                "1 вікно",
-            ),
+            l.tr(Msg::UmbrellaSingleWindow),
             true,
         ),
         (
             BinFilter::MissingCi,
-            tr(
-                l,
-                "Missing 95%",
-                "缺 95% 区间",
-                "Sans IC 95 %",
-                "Ohne 95 %",
-                "Без 95 %",
-            ),
+            l.tr(Msg::UmbrellaMissingInterval),
             has_ci,
         ),
         (BinFilter::LowEss, "ESS < 20", has_mbar),
@@ -235,7 +200,7 @@ fn bin_table_rows(
     results: &mut Results,
     domain: (f64, f64),
 ) {
-    let win_hdr = tr(l, "Win", "窗口", "Fen.", "Fen.", "Вік.");
+    let win_hdr = l.tr(Msg::UmbrellaWindowShort);
     egui::ScrollArea::horizontal()
         .id_salt("wham-bins-h")
         .show(ui, |ui| {
@@ -317,15 +282,8 @@ pub(super) fn show(
     let windows = rows(&profile["windows"]);
     let occupied = bins.iter().filter(|b| b.count > 0).count();
     let total = bins.iter().map(|b| b.count).sum::<u64>();
-    let coverage = tr(
-        l,
-        "Occupied bins",
-        "已采样分箱",
-        "Classes occupées",
-        "Belegte Intervalle",
-        "Заповнені інтервали",
-    );
-    let residual = tr(l, "Residual", "残差", "Résidu", "Residuum", "Залишок");
+    let coverage = l.tr(Msg::UmbrellaOccupiedBins);
+    let residual = l.tr(Msg::UmbrellaResidual);
     ui.add_space(6.);
     ui.horizontal_wrapped(|ui| {
         ui.weak(format!(
@@ -347,7 +305,7 @@ pub(super) fn show(
         has_ci,
         has_mbar,
     );
-    let bins_title = tr(l, "Bins", "分箱表", "Classes", "Intervalle", "Інтервали");
+    let bins_title = l.tr(Msg::UmbrellaBinTable);
     let domain = (
         num(&profile["min"]).unwrap_or(0.0),
         num(&profile["max"]).unwrap_or(1.0),
@@ -360,14 +318,7 @@ pub(super) fn show(
             bin_table_rows(ui, l, bins, &indices, results, domain);
         },
     );
-    let title = tr(
-        l,
-        "Window overlap",
-        "窗口重叠度",
-        "Recouvrement",
-        "Fensterüberlappung",
-        "Перекриття вікон",
-    );
+    let title = l.tr(Msg::UmbrellaWindowOverlap);
     let total_windows = input.all_windows.len().max(windows.len());
     let win_header = if total_windows > windows.len() {
         format!("{title}   ·   {} / {total_windows}", windows.len())

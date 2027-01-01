@@ -1,6 +1,6 @@
 use super::{
     study::{DiscardMode, UNITS},
-    tr, Panel, Picker, Source,
+    Panel, Picker, Source,
 };
 use crate::ui::{
     i18n::{Msg, UiLang},
@@ -16,24 +16,10 @@ fn number(ui: &mut Ui, label: &str, field: DragValue<'_>) {
 }
 
 fn well(l: UiLang) -> &'static str {
-    tr(
-        l,
-        "Double well",
-        "双势阱",
-        "Double puits",
-        "Doppelmulde",
-        "Подвійна яма",
-    )
+    l.tr(Msg::UmbrellaDoubleWell)
 }
 fn pair(l: UiLang) -> &'static str {
-    tr(
-        l,
-        "Confined LJ pair",
-        "受限 LJ 双粒子",
-        "Paire LJ confinée",
-        "Begrenztes LJ-Paar",
-        "Обмежена пара LJ",
-    )
+    l.tr(Msg::UmbrellaConfinedLjPair)
 }
 
 impl Panel {
@@ -79,14 +65,10 @@ impl Panel {
             }
             ui.weak(l.tr(Msg::EnergyDrop));
         });
-        ui.collapsing(l.tr(Msg::EnergyColumns),|ui|{
+        ui.collapsing(l.tr(Msg::EnergyColumns), |ui| {
             ui.monospace("window,step,cv,center,kappa");
             ui.label("U / kBT = ½ κ (CV − center)²");
-            ui.label(tr(l,"One temperature and one static harmonic restraint per window. Use reduced stiffness.",
-                "各窗口同温，每个窗口有一个静态谐和偏置。κ 使用 kBT / 坐标单位²。",
-                "Même température, un biais harmonique fixe par fenêtre. Utiliser κ réduit.",
-                "Gleiche Temperatur, ein fester harmonischer Bias pro Fenster. Reduziertes κ verwenden.",
-                "Спільна температура, одна стала гармонічна умова на вікно. Використовуйте зведену κ."));
+            ui.label(l.tr(Msg::UmbrellaOneTemperatureAndOneStatic));
         });
     }
 
@@ -110,33 +92,14 @@ impl Panel {
         {
             self.analyze(ui.ctx());
         }
-        if ui
-            .button(tr(
-                l,
-                "Reset settings",
-                "重置参数",
-                "Réinitialiser",
-                "Zurücksetzen",
-                "Скинути",
-            ))
-            .clicked()
-        {
+        if ui.button(l.tr(Msg::UmbrellaResetSettings)).clicked() {
             self.draft = defaults;
         }
     }
 
     fn grid(ui: &mut Ui, l: UiLang, s: &mut super::Settings, editable: bool) {
         ui.horizontal_wrapped(|ui| {
-            let coord_id = ui
-                .strong(tr(
-                    l,
-                    "Coordinate",
-                    "坐标单位",
-                    "Coordonnée",
-                    "Koordinate",
-                    "Координата",
-                ))
-                .id;
+            let coord_id = ui.strong(l.tr(Msg::UmbrellaCoordinate)).id;
             ui.add_enabled_ui(editable, |ui| {
                 let combo = egui::ComboBox::from_id_salt("cv-unit")
                     .selected_text(s.unit)
@@ -152,31 +115,17 @@ impl Panel {
         let speed = (s.max - s.min).abs().clamp(1e-12, 1e9) * 0.002;
         number(
             ui,
-            tr(
-                l,
-                "Lower edge",
-                "下界",
-                "Borne inf.",
-                "Untergrenze",
-                "Нижня межа",
-            ),
+            l.tr(Msg::UmbrellaLowerEdge),
             DragValue::new(&mut s.min).speed(speed).max_decimals(12),
         );
         number(
             ui,
-            tr(
-                l,
-                "Upper edge",
-                "上界",
-                "Borne sup.",
-                "Obergrenze",
-                "Верхня межа",
-            ),
+            l.tr(Msg::UmbrellaUpperEdge),
             DragValue::new(&mut s.max).speed(speed).max_decimals(12),
         );
         number(
             ui,
-            tr(l, "Bins", "分箱数", "Classes", "Klassen", "Інтервали"),
+            l.tr(Msg::Bins),
             DragValue::new(&mut s.bins).range(2..=16384),
         );
     }
@@ -184,44 +133,23 @@ impl Panel {
     fn subset(ui: &mut Ui, l: UiLang, s: &mut super::Settings, labels: &[String]) {
         ui.add_space(5.);
         ui.horizontal_wrapped(|ui| {
-            ui.strong(tr(
-                l,
-                "Equilibration discard",
-                "平衡期丢弃",
-                "Équilibration ignorée",
-                "Äquilibrierung verwerfen",
-                "Відкинути еквілібрацію",
-            ));
+            ui.strong(l.tr(Msg::UmbrellaEquilibrationDiscard));
             ui.selectable_value(
                 &mut s.discard_mode,
                 DiscardMode::Rows,
-                tr(l, "Rows", "行数", "Lignes", "Zeilen", "Рядки"),
+                l.tr(Msg::UmbrellaRows),
             );
             ui.selectable_value(&mut s.discard_mode, DiscardMode::Percent, "%");
         });
         match s.discard_mode {
             DiscardMode::Rows => number(
                 ui,
-                tr(
-                    l,
-                    "Initial rows / window",
-                    "每窗口丢弃前 N 行",
-                    "Lignes / fenêtre",
-                    "Zeilen / Fenster",
-                    "Рядків / вікно",
-                ),
+                l.tr(Msg::UmbrellaDiscardRows),
                 DragValue::new(&mut s.discard_rows).range(0..=100_000),
             ),
             DiscardMode::Percent => number(
                 ui,
-                tr(
-                    l,
-                    "Initial % / window",
-                    "每窗口丢弃百分比",
-                    "% initial / fenêtre",
-                    "Anfangs-% / Fenster",
-                    "Початковий % / вікно",
-                ),
+                l.tr(Msg::UmbrellaDiscardPercent),
                 DragValue::new(&mut s.discard_percent)
                     .range(0..=90)
                     .suffix("%"),
@@ -229,26 +157,9 @@ impl Panel {
         }
         if !s.excluded.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                let excl = tr(
-                    l,
-                    "Excluded windows",
-                    "已排除窗口",
-                    "Fenêtres exclues",
-                    "Ausgeschlossene Fenster",
-                    "Виключені вікна",
-                );
+                let excl = l.tr(Msg::UmbrellaExcludedWindows);
                 ui.colored_label(theme::amber(), format!("{excl}: {}", s.excluded.len()));
-                if ui
-                    .small_button(tr(
-                        l,
-                        "Restore all",
-                        "全部恢复",
-                        "Tout rétablir",
-                        "Alle aktivieren",
-                        "Відновити всі",
-                    ))
-                    .clicked()
-                {
+                if ui.small_button(l.tr(Msg::UmbrellaRestoreAll)).clicked() {
                     s.excluded.clear();
                 }
             });
@@ -267,106 +178,49 @@ impl Panel {
 
     fn bootstrap(ui: &mut Ui, l: UiLang, s: &mut super::Settings) {
         ui.add_space(5.);
-        ui.checkbox(
-            &mut s.bootstrap,
-            tr(
-                l,
-                "95% block bootstrap",
-                "95% 分块重采样",
-                "Bootstrap par blocs à 95 %",
-                "95 % Block-Bootstrap",
-                "Блочний бутстреп 95 %",
-            ),
-        );
+        ui.checkbox(&mut s.bootstrap, l.tr(Msg::Umbrella95BlockBootstrap));
         if s.bootstrap {
             number(
                 ui,
-                tr(
-                    l,
-                    "Replicates",
-                    "重采样次数",
-                    "Répétitions",
-                    "Wiederholungen",
-                    "Повтори",
-                ),
+                l.tr(Msg::UmbrellaReplicates),
                 DragValue::new(&mut s.draws).range(50..=1000),
             );
             number(
                 ui,
-                tr(
-                    l,
-                    "Samples per block",
-                    "每块样本数",
-                    "Points par bloc",
-                    "Werte pro Block",
-                    "Вибірок на блок",
-                ),
+                l.tr(Msg::UmbrellaSamplesPerBlock),
                 DragValue::new(&mut s.block).range(1..=250000),
             );
             number(
                 ui,
-                tr(l, "Seed", "随机种子", "Graine", "Startwert", "Зерно"),
+                l.tr(Msg::LabSeed),
                 DragValue::new(&mut s.seed).range(0..=u32::MAX),
             );
-            ui.weak(tr(
-                l,
-                "Use at least four blocks per window. Check time correlations.",
-                "每个窗口至少 4 块，需检查时间相关性。",
-                "Au moins 4 blocs par fenêtre. Vérifier les corrélations.",
-                "Mindestens 4 Blöcke pro Fenster. Korrelationen prüfen.",
-                "Щонайменше 4 блоки на вікно. Перевірте кореляції.",
-            ));
+            ui.weak(l.tr(Msg::UmbrellaUseAtLeastFourBlocks));
         }
     }
 
     fn solver(ui: &mut Ui, l: UiLang, s: &mut super::Settings) {
-        ui.collapsing(
-            tr(
-                l,
-                "Solver settings",
-                "求解设置",
-                "Solveur",
-                "Löser",
-                "Параметри розв’язувача",
-            ),
-            |ui| {
-                number(
-                    ui,
-                    tr(
-                        l,
-                        "Max iterations",
-                        "最大迭代数",
-                        "Itérations max.",
-                        "Max. Iterationen",
-                        "Макс. ітерацій",
-                    ),
-                    DragValue::new(&mut s.iterations)
-                        .range(1..=1_000_000)
-                        .speed(100.),
-                );
-                let mut exp = (-s.tolerance.log10()).round() as i32;
-                ui.horizontal_wrapped(|ui| {
-                    let id = ui
-                        .label(tr(
-                            l,
-                            "Tolerance",
-                            "容差",
-                            "Tolérance",
-                            "Toleranz",
-                            "Допуск",
-                        ))
-                        .id;
-                    ui.monospace("10^−");
-                    if ui
-                        .add(DragValue::new(&mut exp).range(3..=14))
-                        .labelled_by(id)
-                        .changed()
-                    {
-                        s.tolerance = 10_f64.powi(-exp);
-                    }
-                });
-            },
-        );
+        ui.collapsing(l.tr(Msg::UmbrellaSolverSettings), |ui| {
+            number(
+                ui,
+                l.tr(Msg::UmbrellaMaxIterations),
+                DragValue::new(&mut s.iterations)
+                    .range(1..=1_000_000)
+                    .speed(100.),
+            );
+            let mut exp = (-s.tolerance.log10()).round() as i32;
+            ui.horizontal_wrapped(|ui| {
+                let id = ui.label(l.tr(Msg::UmbrellaTolerance)).id;
+                ui.monospace("10^−");
+                if ui
+                    .add(DragValue::new(&mut exp).range(3..=14))
+                    .labelled_by(id)
+                    .changed()
+                {
+                    s.tolerance = 10_f64.powi(-exp);
+                }
+            });
+        });
     }
     pub(super) fn controls(&mut self, ui: &mut Ui, l: UiLang) {
         ui.add_enabled_ui(!self.busy(), |ui| {
@@ -390,14 +244,7 @@ impl Panel {
             {
                 self.browse(ui, Picker::Export);
             }
-            ui.weak(tr(
-                l,
-                "Includes the input CSV, checks and offline HTML.",
-                "包含输入 CSV、复算结果及离线 HTML。",
-                "Inclut CSV source, contrôles et HTML hors ligne.",
-                "Enthält Eingabe-CSV, Prüfungen und Offline-HTML.",
-                "Включає вхідний CSV, перевірки й офлайн-HTML.",
-            ));
+            ui.weak(l.tr(Msg::UmbrellaIncludesTheInputCsvChecks));
         });
         if let Some(path) = &self.saved {
             ui.colored_label(theme::emerald(), path.display().to_string());

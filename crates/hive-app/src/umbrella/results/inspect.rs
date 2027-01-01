@@ -1,5 +1,6 @@
 //! Cursor readout, reference comparison, and baseline delta display for WHAM results.
-use super::{baseline::Baseline, display, theme, tr, Bin, Results, Ui, UiLang};
+use super::{baseline::Baseline, display, theme, Bin, Results, Ui, UiLang};
+use crate::ui::i18n::Msg;
 use egui::RichText;
 
 impl Results {
@@ -11,7 +12,7 @@ impl Results {
         baseline: Option<&Baseline>,
         unit: &str,
     ) {
-        let name = tr(l, "Bin", "分箱", "Classe", "Intervall", "Інтервал");
+        let name = l.tr(Msg::UmbrellaBin);
         ui.horizontal(|ui| {
             let label = ui.label(name);
             let mut position = self.cursor + 1;
@@ -24,14 +25,7 @@ impl Results {
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("CV   {} {unit}", display(Some(b.center))));
             if b.count == 0 {
-                ui.weak(tr(
-                    l,
-                    "Unsampled",
-                    "未采样",
-                    "Non échantillonné",
-                    "Keine Daten",
-                    "Немає даних",
-                ));
+                ui.weak(l.tr(Msg::UmbrellaUnsampled));
                 return;
             }
             ui.colored_label(
@@ -40,7 +34,7 @@ impl Results {
             );
             ui.monospace(format!("P  {}", display(b.probability)));
             ui.monospace(format!("N  {}", b.count));
-            let windows = tr(l, "Windows", "窗口", "Fenêtres", "Fenster", "Вікна");
+            let windows = l.tr(Msg::UmbrellaWindows);
             ui.label(format!("{windows}  {}", b.windows));
             if let Some((lo, hi)) = b.interval {
                 ui.monospace(format!(
@@ -70,7 +64,7 @@ impl Results {
                 };
                 ui.colored_label(theme::plot_series(3), format!("{}  {val}", base.label));
                 if let (false, Some(f)) = (self.probability, b.energy) {
-                    let cur = tr(l, "Current", "当前", "Actuel", "Aktuell", "Поточна");
+                    let cur = l.tr(Msg::UmbrellaCurrent);
                     ui.monospace(format!(
                         "{cur} − {}   {} kBT",
                         base.label,
@@ -93,14 +87,7 @@ impl Results {
                 ui.colored_label(c, format!("Kish ESS   {}", display(b.ess)));
             }
             if let Some((f, r)) = b.energy.zip(b.analytic) {
-                let reference = tr(
-                    l,
-                    "Analytic",
-                    "解析参考",
-                    "Analytique",
-                    "Analytisch",
-                    "Аналітично",
-                );
+                let reference = l.tr(Msg::UmbrellaAnalytic);
                 ui.colored_label(
                     theme::plot_series(2),
                     format!("{reference}  {} kBT", display(Some(r))),
@@ -113,14 +100,7 @@ impl Results {
     fn comparison(&mut self, ui: &mut Ui, l: UiLang, bins: &[Bin], unit: &str) {
         let b = bins[self.cursor];
         ui.horizontal_wrapped(|ui| {
-            let use_here = tr(
-                l,
-                "Set reference",
-                "设为基准",
-                "Définir la référence",
-                "Als Referenz",
-                "Задати опору",
-            );
+            let use_here = l.tr(Msg::UmbrellaSetReference);
             if ui
                 .add_enabled(b.count > 0, egui::Button::new(use_here))
                 .clicked()
@@ -129,7 +109,7 @@ impl Results {
             }
             let Some(i) = self.anchor else { return };
             let a = bins[i];
-            let name = tr(l, "Reference", "基准", "Référence", "Referenz", "Опора");
+            let name = l.tr(Msg::UmbrellaReference);
             let text = format!("{name}   {} {unit}", display(Some(a.center)));
             if ui.button(text).clicked() {
                 self.cursor = i;

@@ -24,30 +24,9 @@ impl Panel {
     pub(super) fn tabs(&mut self, ui: &mut Ui, l: UiLang) {
         let busy = self.busy();
         ui.horizontal_wrapped(|ui| {
-            let title = tr(
-                l,
-                "WHAM profiles",
-                "WHAM 自由能曲线",
-                "Profils WHAM",
-                "WHAM-Profile",
-                "Профілі WHAM",
-            );
-            let tools = tr(
-                l,
-                "Sampling & validation",
-                "采样与验证",
-                "Échantillonnage et validation",
-                "Sampling und Validierung",
-                "Вибірка та перевірка",
-            );
-            let landscape = tr(
-                l,
-                "2D landscape",
-                "二维自由能图",
-                "Paysage 2D",
-                "2D-Landschaft",
-                "2D-ландшафт",
-            );
+            let title = l.tr(Msg::UmbrellaWhamProfiles);
+            let tools = l.tr(Msg::UmbrellaSamplingValidation);
+            let landscape = l.tr(Msg::Umbrella2dLandscape);
             let mut status_parts = Vec::new();
             for (tab, name) in [
                 (Tab::Wham, title),
@@ -66,14 +45,7 @@ impl Panel {
                 }
             }
             if let Some(task) = &self.worker {
-                status_parts.push(tr(
-                    l,
-                    "Calculating…",
-                    "正在计算…",
-                    "Calcul en cours…",
-                    "Berechnung läuft…",
-                    "Обчислення…",
-                ));
+                status_parts.push(l.tr(Msg::UmbrellaCalculating));
                 ui.spinner();
                 if task.cancellable && ui.button(l.tr(Msg::LabStop)).clicked() {
                     task.cancel.store(true, Ordering::Relaxed);

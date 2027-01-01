@@ -1,5 +1,6 @@
 //! Interactive window overlap table linked to per-window histograms and window exclusion.
-use super::{display, num, rows, theme, tr, Results, ResultsAction, ResultsInput, Ui, UiLang};
+use super::{display, num, rows, theme, Results, ResultsAction, ResultsInput, Ui, UiLang};
+use crate::ui::i18n::Msg;
 use hive_analytics::umbrella::WindowHistogram;
 use std::collections::HashMap;
 
@@ -217,27 +218,13 @@ pub(super) fn show(
     let mut list = build_rows(input);
     let low_count = list.iter().filter(|r| r.low_overlap).count();
     ui.horizontal_wrapped(|ui| {
-        let low_lbl = tr(
-            l,
-            "Overlap < 0.10",
-            "重叠度 < 0.10",
-            "Recouvrement < 0,10",
-            "Überlappung < 0,10",
-            "Перекриття < 0,10",
-        );
+        let low_lbl = l.tr(Msg::UmbrellaWeakOverlap);
         ui.toggle_value(
             &mut results.table.windows.low_overlap_only,
             format!("{low_lbl} ({low_count})"),
         );
         if results.selected_window.is_some() {
-            let clear = tr(
-                l,
-                "Clear selection",
-                "取消高亮",
-                "Effacer la sélection",
-                "Auswahl aufheben",
-                "Зняти вибір",
-            );
+            let clear = l.tr(Msg::UmbrellaClearSelection);
             if ui.small_button(clear).clicked() {
                 results.selected_window = None;
             }
@@ -247,25 +234,11 @@ pub(super) fn show(
         list.retain(|r| r.low_overlap);
     }
     sort_rows(&mut list, results.table.windows.sort);
-    let next = tr(
-        l,
-        "Overlap with next",
-        "与下一窗口的重叠度",
-        "Avec la suivante",
-        "Mit nächstem Fenster",
-        "З наступним вікном",
-    );
-    let center = tr(l, "Center", "中心", "Centre", "Zentrum", "Центр");
-    let mean_sd = tr(
-        l,
-        "Mean ± SD",
-        "均值 ± 标准差",
-        "Moy. ± ÉT",
-        "Mittel ± SD",
-        "Сер. ± СВ",
-    );
-    let stride = tr(l, "Stride", "步幅", "Pas", "Schrittweite", "Крок");
-    let use_col = tr(l, "Use", "启用", "Actif", "Aktiv", "Вкл.");
+    let next = l.tr(Msg::UmbrellaOverlapWithNext);
+    let center = l.tr(Msg::UmbrellaCenter);
+    let mean_sd = l.tr(Msg::UmbrellaMeanSd);
+    let stride = l.tr(Msg::UmbrellaStride);
+    let use_col = l.tr(Msg::UmbrellaUse);
     egui::ScrollArea::horizontal()
         .id_salt("wham-windows")
         .show(ui, |ui| {

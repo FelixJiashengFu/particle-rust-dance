@@ -9,8 +9,10 @@ mod tables;
 mod tests;
 mod window_table;
 
-use super::tr;
-use crate::ui::{i18n::UiLang, theme};
+use crate::ui::{
+    i18n::{Msg, UiLang},
+    theme,
+};
 use baseline::Baseline;
 use egui::{Pos2, RichText, Ui};
 use hive_analytics::umbrella::WindowHistogram;
@@ -294,29 +296,11 @@ impl Results {
     ) {
         let prev_prob = self.probability;
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
-                &mut self.probability,
-                false,
-                tr(
-                    l,
-                    "Free energy",
-                    "自由能",
-                    "Énergie libre",
-                    "Freie Energie",
-                    "Вільна енергія",
-                ),
-            );
+            ui.selectable_value(&mut self.probability, false, l.tr(Msg::UmbrellaFreeEnergy));
             ui.selectable_value(
                 &mut self.probability,
                 true,
-                tr(
-                    l,
-                    "Probability mass",
-                    "概率质量",
-                    "Masse de probabilité",
-                    "Wahrscheinlichkeit",
-                    "Імовірність",
-                ),
+                l.tr(Msg::UmbrellaProbabilityMass),
             );
             ui.add_space(6.);
             ui.colored_label(
@@ -334,14 +318,7 @@ impl Results {
             if !input.histograms.is_empty() {
                 ui.checkbox(
                     &mut self.window_histograms,
-                    tr(
-                        l,
-                        "Window histograms",
-                        "分窗口直方图",
-                        "Histogrammes",
-                        "Fenster-Histogramme",
-                        "Гістограми вікон",
-                    ),
+                    l.tr(Msg::UmbrellaWindowHistograms),
                 );
             }
             if bins.iter().any(|b| b.mbar.is_some()) {
@@ -351,14 +328,7 @@ impl Results {
                 );
             }
             if !self.probability && bins.iter().any(|b| b.analytic.is_some()) {
-                let name = tr(
-                    l,
-                    "Analytic",
-                    "解析参考",
-                    "Analytique",
-                    "Analytisch",
-                    "Аналітично",
-                );
+                let name = l.tr(Msg::UmbrellaAnalytic);
                 ui.checkbox(
                     &mut self.analytic,
                     RichText::new(name).color(theme::plot_series(2)),
@@ -384,45 +354,13 @@ impl Results {
         has_baseline: bool,
         action: &mut ResultsAction,
     ) {
-        if ui
-            .small_button(tr(
-                l,
-                "Pin baseline",
-                "固定基线",
-                "Épingler référence",
-                "Basis anheften",
-                "Закріпити базу",
-            ))
-            .clicked()
-        {
+        if ui.small_button(l.tr(Msg::UmbrellaPinBaseline)).clicked() {
             action.pin_baseline = true;
         }
-        if has_baseline
-            && ui
-                .small_button(tr(
-                    l,
-                    "Clear baseline",
-                    "清除基线",
-                    "Effacer référence",
-                    "Basis löschen",
-                    "Очистити базу",
-                ))
-                .clicked()
-        {
+        if has_baseline && ui.small_button(l.tr(Msg::UmbrellaClearBaseline)).clicked() {
             action.clear_baseline = true;
         }
-        if self.is_zoomed()
-            && ui
-                .small_button(tr(
-                    l,
-                    "Reset view",
-                    "重置视图",
-                    "Réinitialiser vue",
-                    "Ansicht zurücksetzen",
-                    "Скинути вигляд",
-                ))
-                .clicked()
-        {
+        if self.is_zoomed() && ui.small_button(l.tr(Msg::ZaoReset)).clicked() {
             self.reset_view();
         }
     }

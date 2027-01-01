@@ -1,4 +1,5 @@
-use super::{theme, tr, Series, Settings, UiLang};
+use super::{theme, Series, Settings, UiLang};
+use crate::ui::i18n::Msg;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
 
 const MAX_BUCKETS: usize = 512;
@@ -95,14 +96,7 @@ impl TimeSeries {
         theme::card_frame(false).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                ui.strong(tr(
-                    l,
-                    "CV time series & trim",
-                    "集合变量时间序列与裁剪",
-                    "Séries temporelles & découpe",
-                    "CV-Zeitreihen & Zuschnitt",
-                    "Часові ряди CV та обрізка",
-                ));
+                ui.strong(l.tr(Msg::LandscapeTimeSeriesTrim));
                 let t0 = data.times[draft.first.min(n - 1)];
                 let t1 = data.times[draft.last.min(n - 1)];
                 let suffix = if indexed { "" } else { " ps" };
@@ -111,16 +105,7 @@ impl TimeSeries {
                     draft.first, draft.last
                 ));
                 if (draft.first > 0 || draft.last + 1 < n)
-                    && ui
-                        .small_button(tr(
-                            l,
-                            "Full range",
-                            "完整区间",
-                            "Tout",
-                            "Gesamt",
-                            "Весь діапазон",
-                        ))
-                        .clicked()
+                    && ui.small_button(l.tr(Msg::LandscapeFullRange)).clicked()
                 {
                     draft.first = 0;
                     draft.last = n - 1;

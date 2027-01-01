@@ -68,6 +68,10 @@ pub fn render_html<T: Serialize>(
     translations_json: &str,
 ) -> Result<String> {
     let with_tokens = replace_once(template, "__HIVE_CSS_TOKENS__", REPORT_TOKENS_CSS.trim())?;
+    let with_tokens = with_tokens.replace(
+        "__HIVE_REPORT_A11Y_CSS__",
+        FREE_ENERGY_REPORT_A11Y_CSS.trim(),
+    );
     let safe_translations = escape_json_for_html(translations_json);
     let with_translations =
         replace_once(&with_tokens, "__HIVE_TRANSLATIONS__", &safe_translations)?;
@@ -156,21 +160,34 @@ mod tests {
     #[test]
     fn free_energy_html_reports_meet_landmark_table_scroll_meter_and_contrast_requirements() {
         let reports = [
-            ("fluid", include_str!("fluid/report.html"), "__REPORT__"),
+            (
+                "fluid",
+                render_static_report(include_str!("fluid/report.html"), "__REPORT__", "{}")
+                    .unwrap(),
+            ),
             (
                 "umbrella",
-                include_str!("umbrella/report.html"),
-                "__WHAM_DATA__",
+                render_html(
+                    include_str!("umbrella/report.html"),
+                    &json!({}),
+                    UMBRELLA_TRANSLATIONS_JSON,
+                )
+                .unwrap(),
             ),
             (
                 "landscape",
-                include_str!("landscape/report.html"),
-                "__LANDSCAPE_DATA__",
+                render_html(
+                    include_str!("landscape/report.html"),
+                    &json!({}),
+                    LANDSCAPE_TRANSLATIONS_JSON,
+                )
+                .unwrap(),
             ),
         ];
 
-        for (name, template, placeholder) in reports {
-            let rendered = render_static_report(template, placeholder, "{}").unwrap();
+        for (name, rendered) in reports {
+            assert!(!rendered.contains("__HIVE_DATA__"));
+            assert!(!rendered.contains("__HIVE_TRANSLATIONS__"));
             assert!(
                 !rendered.contains("__HIVE_REPORT_A11Y_CSS__"),
                 "{name}: unexpanded a11y CSS placeholder"
@@ -245,8 +262,9 @@ mod tests {
             );
         }
         assert!(umbrella.contains("m.setAttribute('aria-label'"));
-        assert!(umbrella.contains("Overlap between "));
-        assert!(umbrella.contains("重叠度："));
+        assert!(umbrella.contains("t('overlapBetween'"));
+        assert!(UMBRELLA_TRANSLATIONS_JSON.contains("Overlap between "));
+        assert!(UMBRELLA_TRANSLATIONS_JSON.contains("重叠度："));
         assert!(!umbrella.contains("#afbfbd"));
         assert!(!umbrella.contains("#a4ddd2"));
 

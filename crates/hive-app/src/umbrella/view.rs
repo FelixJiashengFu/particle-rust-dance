@@ -8,7 +8,6 @@ mod tests;
 use super::{
     results::{baseline::Baseline, Results, ResultsInput},
     tools::{Event, Tools},
-    tr,
 };
 use crate::ui::{
     file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
@@ -153,7 +152,7 @@ impl Panel {
     }
     fn pin_current_baseline(&mut self, l: UiLang) {
         let Some(study) = &self.study else { return };
-        let label = tr(l, "Baseline", "基线", "Référence", "Basis", "База").to_owned();
+        let label = l.tr(Msg::UmbrellaBaseline).to_owned();
         self.baseline = Some(Baseline::from_profile(label, &study.profile));
     }
 

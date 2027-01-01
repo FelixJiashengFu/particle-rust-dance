@@ -104,8 +104,8 @@ fn warnings(study: &Study) -> Vec<&'static str> {
     out
 }
 
-pub(super) fn json(study: &Study) -> Result<Vec<u8>> {
-    Ok(serde_json::to_vec(&Report {
+fn report(study: &Study) -> Report<'_> {
+    Report {
         schema: "particle-landscape/1",
         version: env!("CARGO_PKG_VERSION"),
         sha256: &study.data.sha256,
@@ -115,7 +115,11 @@ pub(super) fn json(study: &Study) -> Result<Vec<u8>> {
         surface: SurfaceExport::from_surface(&study.surface),
         regions: &study.regions,
         warnings: warnings(study),
-    })?)
+    }
+}
+
+pub(super) fn json(study: &Study) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&report(study))?)
 }
 
 fn tables(dir: &Path, study: &Study) -> Result<()> {
@@ -202,12 +206,12 @@ pub(super) fn write(study: &Study, out: &Path, check: Option<&Value>) -> Result<
     let temp = tempfile::tempdir_in(parent)?;
     let stage = temp.path().join("results");
     fs::create_dir(&stage)?;
-    let payload = json(study)?;
-    let escaped = crate::report::escape_json_for_html(std::str::from_utf8(&payload)?);
-    let html = crate::report::render_static_report(
+    let report_doc = report(study);
+    let payload = serde_json::to_vec(&report_doc)?;
+    let html = crate::report::render_html(
         include_str!("report.html"),
-        "__LANDSCAPE_DATA__",
-        &escaped,
+        &report_doc,
+        crate::report::LANDSCAPE_TRANSLATIONS_JSON,
     )?;
     fs::write(stage.join("index.html"), html)?;
     fs::write(stage.join("landscape.json"), &payload)?;

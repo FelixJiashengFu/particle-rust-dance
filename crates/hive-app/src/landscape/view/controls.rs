@@ -1,4 +1,4 @@
-use super::{theme, tr, Action, FrameTarget, Page, Picker, Settings, UiLang};
+use super::{theme, Action, FrameTarget, Page, Picker, Settings, UiLang};
 use crate::ui::i18n::Msg;
 use egui::{Button, DragValue, RichText, Ui};
 use hive_analytics::landscape::{Axis, Region};
@@ -57,16 +57,11 @@ fn axis(ui: &mut Ui, l: UiLang, key: &str, a: &mut Axis, locked: bool) {
     ui.push_id(key, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.strong(key);
-            let bins = ui
-                .label(tr(l, "Bins", "分箱", "Classes", "Klassen", "Інтервали"))
-                .id;
+            let bins = ui.label(l.tr(Msg::LandscapeAxisBins)).id;
             ui.add(DragValue::new(&mut a.bins).range(2..=512))
                 .labelled_by(bins);
             ui.add_enabled_ui(!locked, |ui| {
-                ui.checkbox(
-                    &mut a.periodic,
-                    tr(l, "Periodic", "周期", "Périodique", "Periodisch", "Період."),
-                );
+                ui.checkbox(&mut a.periodic, l.tr(Msg::LandscapePeriodic));
             });
         });
         ui.horizontal_wrapped(|ui| {
@@ -107,76 +102,39 @@ fn region(ui: &mut Ui, key: &str, r: &mut Region, nx: usize, ny: usize) {
 
 fn sampling(ui: &mut Ui, l: UiLang, s: &mut Settings, times: &[f64], indexed: bool, locked: bool) {
     let n = times.len();
-    ui.collapsing(
-        tr(
-            l,
-            "Grid & sample range",
-            "网格与采样区间",
-            "Grille et sélection",
-            "Gitter und Bereich",
-            "Сітка та вибірка",
-        ),
-        |ui| {
-            let old_x = s.x.bins;
-            let old_y = s.y.bins;
-            axis(ui, l, "X", &mut s.x, locked);
-            axis(ui, l, "Y", &mut s.y, locked);
-            rescale_regions(s, old_x, old_y);
-            ui.horizontal_wrapped(|ui| {
-                interval(
-                    ui,
-                    tr(
-                        l,
-                        "Rows · 0-based",
-                        "行号 · 从 0 开始",
-                        "Lignes depuis 0",
-                        "Zeilen ab 0",
-                        "Рядки від 0",
-                    ),
-                    &mut s.first,
-                    &mut s.last,
-                    n,
-                );
-            });
-            if n >= 2 {
-                let t0 = times[s.first.min(n - 1)];
-                let t1 = times[s.last.min(n - 1)];
-                let label = if indexed {
-                    format!("{t0:.0} → {t1:.0}")
-                } else {
-                    format!("{t0:.2} → {t1:.2} ps")
-                };
-                ui.weak(format!(
-                    "{}  {label}",
-                    tr(l, "Time", "时间", "Temps", "Zeit", "Час")
-                ));
-            }
-        },
-    );
+    ui.collapsing(l.tr(Msg::LandscapeGridSampleRange), |ui| {
+        let old_x = s.x.bins;
+        let old_y = s.y.bins;
+        axis(ui, l, "X", &mut s.x, locked);
+        axis(ui, l, "Y", &mut s.y, locked);
+        rescale_regions(s, old_x, old_y);
+        ui.horizontal_wrapped(|ui| {
+            interval(
+                ui,
+                l.tr(Msg::LandscapeRows0Based),
+                &mut s.first,
+                &mut s.last,
+                n,
+            );
+        });
+        if n >= 2 {
+            let t0 = times[s.first.min(n - 1)];
+            let t1 = times[s.last.min(n - 1)];
+            let label = if indexed {
+                format!("{t0:.0} → {t1:.0}")
+            } else {
+                format!("{t0:.2} → {t1:.2} ps")
+            };
+            ui.weak(format!("{}  {label}", l.tr(Msg::LandscapeTime)));
+        }
+    });
     ui.add_space(4.);
-    ui.checkbox(
-        &mut s.compare,
-        tr(
-            l,
-            "Compare regions A and B",
-            "比较 A、B 两个区域",
-            "Comparer les régions A et B",
-            "Gebiete A und B vergleichen",
-            "Порівняти ділянки A і B",
-        ),
-    );
+    ui.checkbox(&mut s.compare, l.tr(Msg::LandscapeCompareRegionsAAndB));
     if !s.compare {
         s.use_blocks = false;
         return;
     }
-    ui.weak(tr(
-        l,
-        "Bin indices from 0. Reverse an interval to cross a periodic boundary.",
-        "分箱从 0 开始。起始编号大于结束编号时跨越周期边界。",
-        "Indices depuis 0. Inverser pour franchir une limite périodique.",
-        "Indizes ab 0. Umgekehrte Bereiche überqueren die Periodengrenze.",
-        "Індекси від 0. Зворотний інтервал перетинає періодичну межу.",
-    ));
+    ui.weak(l.tr(Msg::LandscapeBinIndicesFrom0Reverse));
     region(ui, "A", &mut s.a, s.x.bins, s.y.bins);
     region(ui, "B", &mut s.b, s.x.bins, s.y.bins);
     bootstrap(ui, l, s);
@@ -184,46 +142,16 @@ fn sampling(ui: &mut Ui, l: UiLang, s: &mut Settings, times: &[f64], indexed: bo
 
 fn bootstrap(ui: &mut Ui, l: UiLang, s: &mut Settings) {
     ui.add_space(4.);
-    ui.checkbox(
-        &mut s.use_blocks,
-        tr(
-            l,
-            "95% interval for ΔF",
-            "ΔF 的 95% 区间",
-            "Intervalle à 95 % de ΔF",
-            "95%-Intervall für ΔF",
-            "95% інтервал ΔF",
-        ),
-    );
+    ui.checkbox(&mut s.use_blocks, l.tr(Msg::Landscape95IntervalForDeltaF));
     if s.use_blocks {
         ui.horizontal_wrapped(|ui| {
-            let id = ui
-                .label(tr(
-                    l,
-                    "Draws",
-                    "重采样次数",
-                    "Tirages",
-                    "Stichproben",
-                    "Повтори",
-                ))
-                .id;
+            let id = ui.label(l.tr(Msg::LandscapeDraws)).id;
             ui.add(DragValue::new(&mut s.bootstrap.replicates).range(50..=1000))
                 .labelled_by(id);
-            let block = ui
-                .label(tr(
-                    l,
-                    "Block length",
-                    "块长",
-                    "Taille de bloc",
-                    "Blocklänge",
-                    "Довжина блока",
-                ))
-                .id;
+            let block = ui.label(l.tr(Msg::LandscapeBlockLength)).id;
             ui.add(DragValue::new(&mut s.bootstrap.block_size).range(1..=250000))
                 .labelled_by(block);
-            let seed = ui
-                .label(tr(l, "Seed", "种子", "Graine", "Startwert", "Зерно"))
-                .id;
+            let seed = ui.label(l.tr(Msg::BundleSeed)).id;
             ui.add(DragValue::new(&mut s.bootstrap.seed).range(0..=u32::MAX))
                 .labelled_by(seed);
         });
@@ -235,14 +163,7 @@ impl Page {
         ui.heading(l.tr(Msg::EnergyInput));
         ui.add_space(5.);
         ui.horizontal_wrapped(|ui| {
-            let demo = tr(
-                l,
-                "Coupled rotors",
-                "双转子算例",
-                "Rotors couplés",
-                "Gekoppelte Rotoren",
-                "Зв’язані ротори",
-            );
+            let demo = l.tr(Msg::LandscapeCoupledRotors);
             if ui
                 .selectable_label(self.source.as_ref().is_some_and(|s| s.example), demo)
                 .clicked()
@@ -255,14 +176,7 @@ impl Page {
         });
         if let Some(d) = &self.source {
             let source = if d.metadata["time_kind"] == "index" {
-                tr(
-                    l,
-                    "Independent draws · no physical clock",
-                    "独立平衡样本 · 无物理时间",
-                    "Tirages indépendants sans temps physique",
-                    "Unabhängig, keine physikalische Zeit",
-                    "Незалежні вибірки без фізичного часу",
-                )
+                l.tr(Msg::LandscapeIndependentDrawsNoPhysicalClock)
             } else {
                 d.metadata["source"].as_str().unwrap_or("CSV")
             };
@@ -287,24 +201,10 @@ impl Page {
         }
         ui.collapsing(l.tr(Msg::EnergyColumns), |ui| {
             ui.monospace("frame,time_ps,x,y,weight");
-            ui.label(tr(
-                l,
-                "Equilibrium frames only. Use 1 for equal weights.",
-                "输入等间隔的平衡样本，等权时填 1。",
-                "Équilibre uniquement. Poids égaux de 1.",
-                "Gleichgewichtsdaten, Einheitsgewichte 1.",
-                "Рівноважні кадри, рівні ваги 1.",
-            ));
+            ui.label(l.tr(Msg::LandscapeEquilibriumFramesOnlyUse1));
         });
         if ui
-            .button(tr(
-                l,
-                "Extract from trajectory…",
-                "从轨迹提取坐标…",
-                "Extraire une trajectoire…",
-                "Aus Trajektorie…",
-                "Із траєкторії…",
-            ))
+            .button(l.tr(Msg::LandscapeExtractFromTrajectory))
             .clicked()
         {
             self.next = Some(Action::Import);
@@ -329,14 +229,7 @@ impl Page {
             )
             .clicked();
         if ui
-            .small_button(tr(
-                l,
-                "Restore full grid",
-                "恢复初始设置",
-                "Réinitialiser",
-                "Zurücksetzen",
-                "Скинути",
-            ))
+            .small_button(l.tr(Msg::LandscapeRestoreFullGrid))
             .clicked()
         {
             *s = initial;
@@ -361,14 +254,7 @@ impl Page {
             ui.add_enabled(enabled, Button::new(label)).clicked()
         };
         ui.horizontal_wrapped(|ui| {
-            let ab = tr(
-                l,
-                "Export A/B…",
-                "导出 A/B 构象…",
-                "Exporter A/B…",
-                "A/B exportieren…",
-                "Експорт A/B…",
-            );
+            let ab = l.tr(Msg::LandscapeExportRegions);
             if btn(
                 ui,
                 valid && has_traj && frame_a.is_some() && frame_b.is_some(),
@@ -376,35 +262,21 @@ impl Page {
             ) {
                 self.next = Some(Action::Frames(FrameTarget::Pair));
             }
-            let a_lbl = tr(l, "Export A…", "导出 A…", "Exporter A…", "A…", "Експорт A…");
+            let a_lbl = l.tr(Msg::LandscapeExportA);
             if btn(ui, valid && has_traj && frame_a.is_some(), a_lbl) {
                 self.next = Some(Action::Frames(FrameTarget::RegionA));
             }
-            let b_lbl = tr(l, "Export B…", "导出 B…", "Exporter B…", "B…", "Експорт B…");
+            let b_lbl = l.tr(Msg::LandscapeExportB);
             if btn(ui, valid && has_traj && frame_b.is_some(), b_lbl) {
                 self.next = Some(Action::Frames(FrameTarget::RegionB));
             }
-            let cell_lbl = tr(
-                l,
-                "Export cell…",
-                "导出当前格…",
-                "Cellule…",
-                "Zelle…",
-                "Клітинка…",
-            );
+            let cell_lbl = l.tr(Msg::LandscapeExportCell);
             if btn(ui, valid && has_traj && cell_target.is_some(), cell_lbl) {
                 if let Some(target) = cell_target {
                     self.next = Some(Action::Frames(target));
                 }
             }
-            let bench_lbl = tr(
-                l,
-                "Check rotors…",
-                "转子解析验证…",
-                "Vérifier les rotors…",
-                "Rotoren prüfen…",
-                "Перевірка роторів…",
-            );
+            let bench_lbl = l.tr(Msg::LandscapeCheckRotors);
             if btn(ui, valid, bench_lbl) {
                 self.next = Some(Action::Benchmark);
             }

@@ -1,7 +1,8 @@
 //! Form and command construction for two-dimensional free-energy workflows.
 mod form;
-use super::{runner::source, tr, Path, PathBuf, Picker, Task, Tools, Ui, UiLang};
+use super::{runner::source, Path, PathBuf, Picker, Task, Tools, Ui, UiLang};
 use crate::landscape::FrameTarget;
+use crate::ui::i18n::Msg;
 use anyhow::{ensure, Context, Result};
 use egui::DragValue;
 use std::{fs::File, io::Write, process::Command};
@@ -57,46 +58,11 @@ impl Default for Surface {
 impl Task {
     pub(super) fn surface_title(self, l: UiLang) -> &'static str {
         match self {
-            Self::Coverage => tr(
-                l,
-                "2D · Interval coverage",
-                "二维 · 置信区间覆盖率",
-                "2D · Couverture des intervalles",
-                "2D · Intervallabdeckung",
-                "2D · Покриття інтервалів",
-            ),
-            Self::External => tr(
-                l,
-                "2D · Import trajectory",
-                "二维 · 导入外部轨迹",
-                "2D · Importer une trajectoire",
-                "2D · Trajektorie importieren",
-                "2D · Імпорт траєкторії",
-            ),
-            Self::Rotors => tr(
-                l,
-                "2D · Coupled rotors",
-                "二维 · 耦合转子",
-                "2D · Rotors couplés",
-                "2D · Gekoppelte Rotoren",
-                "2D · Зв’язані ротори",
-            ),
-            Self::SurfaceCheck => tr(
-                l,
-                "2D · Rotor benchmark",
-                "二维 · 转子基准核验",
-                "2D · Validation des rotors",
-                "2D · Rotoren validieren",
-                "2D · Перевірка роторів",
-            ),
-            Self::Frames => tr(
-                l,
-                "2D · Export PDB pair",
-                "二维 · 导出代表构型 PDB",
-                "2D · Exporter les PDB",
-                "2D · PDB-Paar exportieren",
-                "2D · Експорт пари PDB",
-            ),
+            Self::Coverage => l.tr(Msg::Umbrella2dIntervalCoverage),
+            Self::External => l.tr(Msg::Umbrella2dImportTrajectory),
+            Self::Rotors => l.tr(Msg::Umbrella2dCoupledRotors),
+            Self::SurfaceCheck => l.tr(Msg::Umbrella2dRotorBenchmark),
+            Self::Frames => l.tr(Msg::Umbrella2dExportPdbPair),
             _ => unreachable!(),
         }
     }
@@ -225,11 +191,7 @@ impl Surface {
     }
 
     fn external(&mut self, ui: &mut Ui, l: UiLang) -> bool {
-        ui.weak(tr(l,"Use 1-based PDB atom order. Enter 2, 3 or 4 indices for a distance (nm), angle or signed torsion (°).",
-            "按 PDB 中的原子顺序从 1 编号。输入 2、3 或 4 个编号，分别计算距离（nm）、夹角或有符号二面角（°）。",
-            "Ordre du PDB, à partir de 1. Saisir 2, 3 ou 4 indices pour une distance (nm), un angle ou une torsion signée (°).",
-            "PDB-Reihenfolge ab 1. Zwei, drei oder vier Indizes für Abstand (nm), Winkel oder Torsion (°).",
-            "Нумерація за порядком у PDB від 1. Введіть 2, 3 або 4 номери для відстані (нм), кута чи торсії зі знаком (°)."));
+        ui.weak(l.tr(Msg::UmbrellaUse1BasedPdbAtom));
         for (label, axis) in ["X", "Y"].into_iter().zip(&mut self.axes) {
             ui.horizontal(|ui| {
                 let id = ui.strong(label).id;
@@ -238,34 +200,20 @@ impl Surface {
             });
         }
         if self.bundled {
-            ui.weak(tr(
-                l,
-                "Index only · no physical clock or PBC",
-                "仅使用样本序号，无物理时间或周期边界",
-                "Indices seuls, sans temps physique ni périodicité",
-                "Nur Index, ohne physikalische Zeit oder PBC",
-                "Лише індекс, без фізичного часу й періодичних меж",
-            ));
+            ui.weak(l.tr(Msg::UmbrellaIndexOnlyNoPhysicalClock));
         } else {
             self.physical_settings(ui, l);
         }
         integer(
             ui,
-            tr(
-                l,
-                "First frame (0-based)",
-                "起始帧（从 0 计）",
-                "Première image (dès 0)",
-                "Erstes Bild (ab 0)",
-                "Перший кадр (від 0)",
-            ),
+            l.tr(Msg::UmbrellaFirstFrame0Based),
             &mut self.start,
             0,
             u32::MAX,
         );
         integer(
             ui,
-            tr(l, "Stride", "帧间隔步数", "Pas", "Schrittweite", "Крок"),
+            l.tr(Msg::UmbrellaStrideLabel),
             &mut self.stride,
             1,
             u32::MAX,
@@ -277,46 +225,20 @@ impl Surface {
 
     fn physical_settings(&mut self, ui: &mut Ui, l: UiLang) {
         ui.horizontal_wrapped(|ui| {
-            let id = ui
-                .label(tr(
-                    l,
-                    "ps per input frame",
-                    "原轨迹帧间隔（ps）",
-                    "ps par image",
-                    "ps je Eingabebild",
-                    "пс на вхідний кадр",
-                ))
-                .id;
+            let id = ui.label(l.tr(Msg::UmbrellaPsPerInputFrame)).id;
             ui.add(egui::TextEdit::singleline(&mut self.interval).desired_width(96.))
                 .labelled_by(id);
         });
         ui.checkbox(
             &mut self.pbc,
-            tr(
-                l,
-                "PBC · orthorhombic minimum image",
-                "周期边界 · 正交盒最小镜像",
-                "Périodicité · image minimale orthorhombique",
-                "Periodisch · orthorhombisches Minimalbild",
-                "Періодичність · ортогональний мінімальний образ",
-            ),
+            l.tr(Msg::UmbrellaPbcOrthorhombicMinimumImage),
         );
     }
 
     fn end_frame(&mut self, ui: &mut Ui, l: UiLang) {
         let mut limit = self.stop.is_some();
         ui.horizontal_wrapped(|ui| {
-            let check = ui.checkbox(
-                &mut limit,
-                tr(
-                    l,
-                    "Stop before frame",
-                    "结束帧（不含）",
-                    "Arrêt avant l’image",
-                    "Stopp vor Bild",
-                    "Зупинити перед кадром",
-                ),
-            );
+            let check = ui.checkbox(&mut limit, l.tr(Msg::UmbrellaStopBeforeFrame));
             if check.changed() {
                 self.stop = limit.then_some(self.start.saturating_add(1000));
             }
@@ -342,14 +264,7 @@ impl Tools {
         if matches!(task, Task::External | Task::Frames) {
             ui.checkbox(
                 &mut self.options.surface.bundled,
-                tr(
-                    l,
-                    "Use bundled rotor PDB and XTC",
-                    "使用内置转子 PDB 和 XTC",
-                    "Utiliser les PDB et XTC intégrés",
-                    "Mitgelieferte Rotor-PDB und XTC nutzen",
-                    "Використати вбудовані PDB та XTC роторів",
-                ),
+                l.tr(Msg::UmbrellaUseBundledRotorPdbAnd),
             );
             if !self.options.surface.bundled {
                 self.browse(ui, l, Picker::Pdb, "PDB");
@@ -365,21 +280,11 @@ impl Tools {
             }
             Task::External => s.external(ui, l) && files,
             Task::Rotors => {
-                ui.label(tr(l,"Independent draws from a synthetic five-site model. Frame numbers have no physical time scale.",
-                    "五位点模型的独立抽样。帧序号不代表物理时间。",
-                    "Tirages indépendants d’un modèle à cinq sites. Sans échelle de temps physique.",
-                    "Unabhängige Stichproben aus einem Modell mit fünf Zentren. Keine physikalische Zeitskala.",
-                    "Незалежні вибірки з п’ятицентрової моделі без фізичної шкали часу."));
+                ui.label(l.tr(Msg::UmbrellaIndependentDrawsFromASynthetic));
+                integer(ui, l.tr(Msg::BundleSeed), &mut s.seed, 0, u32::MAX);
                 integer(
                     ui,
-                    tr(l, "Seed", "种子", "Graine", "Startwert", "Зерно"),
-                    &mut s.seed,
-                    0,
-                    u32::MAX,
-                );
-                integer(
-                    ui,
-                    tr(l, "Frames", "构型数", "Images", "Bilder", "Кадри"),
+                    l.tr(Msg::UmbrellaFramesLabel),
                     &mut s.count,
                     1000,
                     200000,
@@ -388,14 +293,7 @@ impl Tools {
                 true
             }
             Task::SurfaceCheck => {
-                ui.label(tr(
-                    l,
-                    "Compare the current rotor grid to the discrete Boltzmann distribution.",
-                    "将当前转子网格与离散玻尔兹曼分布比较。",
-                    "Comparer la grille à la distribution de Boltzmann discrète.",
-                    "Rotorgitter mit der diskreten Boltzmann-Verteilung vergleichen.",
-                    "Порівняти ґратку з дискретним розподілом Больцмана.",
-                ));
+                ui.label(l.tr(Msg::UmbrellaCompareTheCurrentRotorGrid));
                 ui.horizontal(|ui| {
                     let id = ui.label("TV ≤").id;
                     ui.add(
@@ -418,14 +316,7 @@ impl Tools {
 
 fn current(ui: &mut Ui, l: UiLang, s: &Surface) -> bool {
     if s.profile.is_none() {
-        ui.weak(tr(
-            l,
-            "Run the 2D analysis with current settings first.",
-            "请先按当前设置执行二维分析。",
-            "Exécutez d’abord l’analyse 2D avec les réglages actuels.",
-            "Zuerst die aktuelle 2D-Analyse ausführen.",
-            "Спершу виконайте 2D-аналіз із поточними параметрами.",
-        ));
+        ui.weak(l.tr(Msg::UmbrellaRunThe2dAnalysisWith));
         return false;
     }
     true

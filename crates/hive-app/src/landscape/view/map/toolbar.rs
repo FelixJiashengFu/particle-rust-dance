@@ -1,4 +1,5 @@
-use super::{tr, Map, Quantity, Settings, TraceMode, UiLang};
+use super::{Map, Quantity, Settings, TraceMode, UiLang};
+use crate::ui::i18n::Msg;
 use egui::Ui;
 use hive_analytics::landscape::Surface;
 
@@ -30,57 +31,13 @@ impl Map {
     ) {
         ui.horizontal_wrapped(|ui| {
             for (mode, title, enabled) in [
-                (
-                    Quantity::Energy,
-                    tr(
-                        l,
-                        "Free energy",
-                        "自由能",
-                        "Énergie libre",
-                        "Freie Energie",
-                        "Вільна енергія",
-                    ),
-                    true,
-                ),
-                (
-                    Quantity::Mass,
-                    tr(
-                        l,
-                        "Probability",
-                        "概率",
-                        "Probabilité",
-                        "Wahrscheinlichkeit",
-                        "Імовірність",
-                    ),
-                    true,
-                ),
-                (
-                    Quantity::Count,
-                    tr(l, "Count", "计数", "Nombre", "Anzahl", "Кількість"),
-                    true,
-                ),
-                (
-                    Quantity::Support,
-                    tr(
-                        l,
-                        "Weight ESS",
-                        "权重 ESS",
-                        "ESS pondéré",
-                        "Gewichtete ESS",
-                        "Зважена ESS",
-                    ),
-                    true,
-                ),
+                (Quantity::Energy, l.tr(Msg::UmbrellaFreeEnergy), true),
+                (Quantity::Mass, l.tr(Msg::LandscapeProbability), true),
+                (Quantity::Count, l.tr(Msg::LandscapeCount), true),
+                (Quantity::Support, l.tr(Msg::LandscapeWeightEss), true),
                 (
                     Quantity::SplitDiff,
-                    tr(
-                        l,
-                        "Half diff",
-                        "前后半差",
-                        "Écart moitiés",
-                        "Hälftendiff.",
-                        "Різн. половин",
-                    ),
+                    l.tr(Msg::LandscapeHalfDiff),
                     has_halves,
                 ),
             ] {
@@ -94,13 +51,9 @@ impl Map {
             if !draft.compare {
                 self.select = 0;
             }
-            ui.selectable_value(
-                &mut self.select,
-                0,
-                tr(l, "Inspect", "查看", "Examiner", "Prüfen", "Огляд"),
-            );
+            ui.selectable_value(&mut self.select, 0, l.tr(Msg::ToolInspect));
             ui.add_enabled_ui(edit && draft.compare, |ui| {
-                let tag = tr(l, "Draw", "框选", "Tracer", "Markieren", "Вибрати");
+                let tag = l.tr(Msg::LandscapeDraw);
                 ui.selectable_value(&mut self.select, 1, format!("{tag} A"));
                 ui.selectable_value(&mut self.select, 2, format!("{tag} B"));
             });
@@ -111,17 +64,7 @@ impl Map {
         ui.horizontal_wrapped(|ui| {
             if self.mode == Quantity::Energy {
                 let cap_changed = ui
-                    .checkbox(
-                        &mut self.use_f_max,
-                        tr(
-                            l,
-                            "Cap F_max",
-                            "上限 F_max",
-                            "Plafond F_max",
-                            "Limit F_max",
-                            "Межа F_max",
-                        ),
-                    )
+                    .checkbox(&mut self.use_f_max, l.tr(Msg::LandscapeCapFMax))
                     .changed();
                 let mut val_changed = false;
                 ui.add_enabled_ui(self.use_f_max, |ui| {
@@ -140,50 +83,20 @@ impl Map {
                 }
             }
             if ui
-                .checkbox(
-                    &mut self.show_contours,
-                    tr(l, "Contours", "等值线", "Contours", "Konturen", "Ізолінії"),
-                )
+                .checkbox(&mut self.show_contours, l.tr(Msg::LandscapeContours))
                 .changed()
             {
                 self.contours = None;
             }
             ui.separator();
             for (tm, lbl) in [
-                (
-                    TraceMode::Marginals,
-                    tr(l, "Marginal", "边际", "Marginale", "Rand", "Маргіналі"),
-                ),
-                (
-                    TraceMode::Slices,
-                    tr(
-                        l,
-                        "1D slice",
-                        "一维切片",
-                        "Coupe 1D",
-                        "1D-Schnitt",
-                        "1D-зріз",
-                    ),
-                ),
-                (
-                    TraceMode::Both,
-                    tr(l, "Both", "叠加", "Les deux", "Beide", "Обидва"),
-                ),
+                (TraceMode::Marginals, l.tr(Msg::LandscapeMarginal)),
+                (TraceMode::Slices, l.tr(Msg::LandscapeSlice)),
+                (TraceMode::Both, l.tr(Msg::LandscapeBoth)),
             ] {
                 ui.selectable_value(&mut self.trace_mode, tm, lbl);
             }
-            if self.viewport.is_zoomed()
-                && ui
-                    .small_button(tr(
-                        l,
-                        "Reset view",
-                        "重置视图",
-                        "Réinit. vue",
-                        "Ansicht zurück",
-                        "Скинути вид",
-                    ))
-                    .clicked()
-            {
+            if self.viewport.is_zoomed() && ui.small_button(l.tr(Msg::ZaoReset)).clicked() {
                 self.viewport.reset();
             }
         });

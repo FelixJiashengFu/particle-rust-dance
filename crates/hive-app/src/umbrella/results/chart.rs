@@ -1,8 +1,9 @@
 //! Two vertically aligned panels share the same CV axis with zoom, pan, and histogram overlays.
 use super::{
-    baseline::Baseline, chart_input, display, num, theme, tr, Bin, Results, ResultsInput, UiLang,
+    baseline::Baseline, chart_input, display, num, theme, Bin, Results, ResultsInput, UiLang,
 };
 use crate::ui::glass;
+use crate::ui::i18n::Msg;
 use egui::{pos2, vec2, Align2, FontId, Painter, Pos2, Rect, Role, Sense, Shape, Stroke, Ui};
 
 pub(super) struct Plot {
@@ -417,23 +418,9 @@ fn build_plot(
 
 fn chart_label(lang: UiLang, probability: bool) -> &'static str {
     if probability {
-        tr(
-            lang,
-            "WHAM probability profile",
-            "WHAM 概率分布曲线",
-            "Profil de probabilité WHAM",
-            "WHAM-Wahrscheinlichkeitsprofil",
-            "Профіль імовірності WHAM",
-        )
+        lang.tr(Msg::UmbrellaWhamProbabilityProfile)
     } else {
-        tr(
-            lang,
-            "WHAM free-energy profile",
-            "WHAM 自由能曲线",
-            "Profil d’énergie libre WHAM",
-            "WHAM-Freie-Energie-Profil",
-            "Профіль вільної енергії WHAM",
-        )
+        lang.tr(Msg::UmbrellaWhamFreeEnergyProfile)
     }
 }
 

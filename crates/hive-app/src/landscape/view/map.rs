@@ -3,7 +3,8 @@ mod render;
 mod toolbar;
 pub(super) mod viewport;
 
-use super::{glass, map_a11y, theme, tr, Settings, Study, UiLang};
+use super::{glass, map_a11y, theme, Settings, Study, UiLang};
+use crate::ui::i18n::Msg;
 use contours::{compute_contours, ContourSegment};
 use egui::{vec2, Color32, Rect, Role, Sense, TextureHandle, Ui};
 use hive_analytics::landscape::{Region, Surface};
@@ -347,14 +348,7 @@ impl Map {
             let w = ui.available_width().min(770.);
             let h = (w * 0.86).clamp(260., 580.);
             let (outer, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click_and_drag());
-            let title = tr(
-                l,
-                "2D free-energy landscape",
-                "二维自由能面图",
-                "Paysage d’énergie libre 2D",
-                "2D-Freie-Energie-Landschaft",
-                "2D-ландшафт вільної енергії",
-            );
+            let title = l.tr(Msg::LandscapeMapTitle);
             glass::a11y_label(
                 &resp,
                 Role::Canvas,
@@ -436,14 +430,7 @@ impl Map {
             };
             glass::a11y_live_status(ui, resp.id.with("live_status"), &live);
             self.inspect(ui, study, areas);
-            ui.weak(tr(
-                l,
-                "Hover or use arrow keys to inspect. Scroll to zoom, drag to pan. Cyan = marginal, amber = 1D slice.",
-                "悬停或用方向键查看，滚轮缩放、拖拽平移。青色为边际概率，琥珀色为一维切片。",
-                "Survoler ou flèches pour inspecter. Molette pour zoomer. Cyan = marginale, ambre = coupe 1D.",
-                "Zeiger oder Pfeiltasten zum Prüfen. Scrollen zoomt. Cyan = Rand, Bernstein = 1D-Schnitt.",
-                "Наведіть або стрілки для огляду. Коліщатко — зум. Блакитний = маргіналь, бурштиновий = 1D-зріз.",
-            ));
+            ui.weak(l.tr(Msg::LandscapeMapHint));
         });
     }
 }

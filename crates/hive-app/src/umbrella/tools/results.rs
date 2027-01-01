@@ -4,17 +4,7 @@ use serde_json::Value;
 
 fn path_row(ui: &mut Ui, l: UiLang, path: &Path) {
     ui.horizontal_wrapped(|ui| {
-        if ui
-            .small_button(tr(
-                l,
-                "Copy path",
-                "复制路径",
-                "Copier le chemin",
-                "Pfad kopieren",
-                "Копіювати шлях",
-            ))
-            .clicked()
-        {
+        if ui.small_button(l.tr(Msg::EnergyCopypath)).clicked() {
             ui.ctx().copy_text(path.display().to_string());
         }
         ui.label(path.display().to_string());
@@ -39,34 +29,11 @@ fn study(ui: &mut Ui, l: UiLang, data: &Value, path: &Path) -> Option<Event> {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(case);
                 if row["passed"] == true {
-                    ui.colored_label(
-                        emerald(),
-                        tr(l, "Passed", "通过", "Réussi", "Bestanden", "Пройдено"),
-                    );
+                    ui.colored_label(emerald(), l.tr(Msg::UmbrellaPassed));
                 } else {
-                    ui.colored_label(
-                        rose(),
-                        tr(
-                            l,
-                            "Failed",
-                            "未通过",
-                            "Échec",
-                            "Fehlgeschlagen",
-                            "Не пройдено",
-                        ),
-                    );
+                    ui.colored_label(rose(), l.tr(Msg::UmbrellaFailed));
                 }
-                if ui
-                    .small_button(tr(
-                        l,
-                        "Load CSV",
-                        "载入 CSV",
-                        "Charger CSV",
-                        "CSV laden",
-                        "Відкрити CSV",
-                    ))
-                    .clicked()
-                {
+                if ui.small_button(l.tr(Msg::UmbrellaLoadCsv)).clicked() {
                     event = Some(Event::Csv(dir.join(format!("{case}.csv"))));
                     ui.ctx().request_repaint();
                 }
@@ -79,14 +46,7 @@ fn study(ui: &mut Ui, l: UiLang, data: &Value, path: &Path) -> Option<Event> {
                 ui.label(format!("TV {}", number(&row["total_variation"])));
                 ui.label(format!(
                     "{}  ·  RMSE {} kBT",
-                    tr(
-                        l,
-                        "Analytic",
-                        "解析对照",
-                        "Analytique",
-                        "Analytisch",
-                        "Аналітично"
-                    ),
+                    l.tr(Msg::UmbrellaAnalytic),
                     number(&row["analytic_rmse_kbt"])
                 ));
             });
@@ -122,17 +82,7 @@ fn frame_results(ui: &mut Ui, l: UiLang, data: &Value, path: &Path) -> Option<Ev
                 number(&frame["y"])
             ));
             if let Some(xyz_name) = frame["xyz"].as_str() {
-                if ui
-                    .small_button(tr(
-                        l,
-                        "Open in 3D viewer",
-                        "在 3D 视图中打开",
-                        "Ouvrir en 3D",
-                        "Im 3D-Viewer öffnen",
-                        "Відкрити у 3D",
-                    ))
-                    .clicked()
-                {
+                if ui.small_button(l.tr(Msg::UmbrellaOpenIn3dViewer)).clicked() {
                     event = Some(Event::OpenConformer(path.with_file_name(xyz_name)));
                     ui.ctx().request_repaint();
                 }
@@ -149,14 +99,7 @@ fn surface_results(ui: &mut Ui, l: UiLang, out: &runner::Outcome, path: &Path) -
         Task::Coverage => {
             ui.strong(format!(
                 "{}   {}/{}  ·  {}",
-                tr(
-                    l,
-                    "Coverage across all seeds",
-                    "全部种子的覆盖率",
-                    "Couverture toutes graines",
-                    "Abdeckung über alle Läufe",
-                    "Покриття за всіма запусками"
-                ),
+                l.tr(Msg::UmbrellaCoverageAcrossAllSeeds),
                 data["covered"],
                 data["seeds"],
                 number(&data["coverage"])
@@ -166,14 +109,7 @@ fn surface_results(ui: &mut Ui, l: UiLang, out: &runner::Outcome, path: &Path) -
                 number(&data["wilson_95"][0]),
                 number(&data["wilson_95"][1]),
                 data["valid_intervals"],
-                tr(
-                    l,
-                    "valid intervals",
-                    "个有效区间",
-                    "intervalles valides",
-                    "gültige Intervalle",
-                    "дійсних інтервалів"
-                )
+                l.tr(Msg::UmbrellaValidIntervals)
             ));
             ui.label(format!(
                 "ΔF / kBT  {}   ·   RMSE / kBT  {}   ·   TV ≤ {}    {}/{}",
@@ -187,11 +123,7 @@ fn surface_results(ui: &mut Ui, l: UiLang, out: &runner::Outcome, path: &Path) -
             path_row(ui, l, &path.with_file_name("protocol.json"));
         }
         Task::External | Task::Rotors => {
-            ui.strong(format!(
-                "{}  {}",
-                data["frames"],
-                tr(l, "frames", "帧", "images", "Bilder", "кадрів")
-            ));
+            ui.strong(format!("{}  {}", data["frames"], l.tr(Msg::Frames)));
             for axis in ["x", "y"] {
                 let a = &data[axis];
                 ui.label(format!(
@@ -233,7 +165,7 @@ fn summary(ui: &mut Ui, l: UiLang, out: &runner::Outcome, path: &Path) -> Option
         Task::Distance => {
             ui.label(format!(
                 "{}  ·  {}   ·   Δt {} ps   ·   max |Δd| {:.3e} nm",
-                tr(l, "Frames", "帧数", "Images", "Bilder", "Кадри"),
+                l.tr(Msg::UmbrellaFrames),
                 data["frames"],
                 number(&data["dt"]),
                 data["mdanalysis_max_abs_error_nm"]
@@ -253,14 +185,7 @@ fn summary(ui: &mut Ui, l: UiLang, out: &runner::Outcome, path: &Path) -> Option
             }
             ui.label(format!(
                 "{}  ·  {}",
-                tr(
-                    l,
-                    "MBAR overlap gap",
-                    "MBAR 重叠矩阵谱隙",
-                    "Écart spectral MBAR",
-                    "MBAR-Spektrallücke",
-                    "Спектральна щілина MBAR"
-                ),
+                l.tr(Msg::UmbrellaMbarOverlapGap),
                 number(&data["overlap"]["spectral_gap"])
             ));
             if out.task == Task::Thin {
@@ -288,21 +213,11 @@ fn summary(ui: &mut Ui, l: UiLang, out: &runner::Outcome, path: &Path) -> Option
                 ui.strong(format!(
                     "{}  {}   ·   {samples}  {}",
                     windows.len(),
-                    tr(l, "windows", "个窗口", "fenêtres", "Fenster", "вікон"),
-                    tr(l, "samples", "个样本", "échantillons", "Proben", "вибірок")
+                    l.tr(Msg::UmbrellaWindows2),
+                    l.tr(Msg::UmbrellaSamples)
                 ));
                 if data["bias_checked"] == false {
-                    ui.colored_label(
-                        amber(),
-                        tr(
-                            l,
-                            "No bias column checked",
-                            "未核对偏置能列",
-                            "Biais non vérifié",
-                            "Bias nicht geprüft",
-                            "Зміщення не перевірено",
-                        ),
-                    );
+                    ui.colored_label(amber(), l.tr(Msg::UmbrellaNoBiasColumnChecked));
                 }
             }
         }
@@ -321,24 +236,14 @@ impl Tools {
                 ui.strong(job.task.title(l));
                 ui.label(format!("{} s", job.started.elapsed().as_secs()));
                 if ui
-                    .add_enabled(
-                        !job.stopping(),
-                        Button::new(tr(l, "Cancel", "取消", "Annuler", "Abbrechen", "Скасувати")),
-                    )
+                    .add_enabled(!job.stopping(), Button::new(l.tr(Msg::LabStop)))
                     .clicked()
                 {
                     job.stop();
                 }
             });
             if matches!(job.task, Task::Study | Task::Coverage) {
-                ui.weak(tr(
-                    l,
-                    "Cancelling stops Python. An active native calculation may finish.",
-                    "取消会停止 Python。正在执行的原生计算可能会运行至结束。",
-                    "L’annulation arrête Python. Un calcul natif en cours peut se terminer.",
-                    "Abbrechen stoppt Python. Ein laufender nativer Schritt kann noch enden.",
-                    "Скасування зупиняє Python. Активний нативний розрахунок може завершитися.",
-                ));
+                ui.weak(l.tr(Msg::UmbrellaCancellingStopsPythonAnActive));
             }
         }
         let Some(out) = &self.last else { return };
@@ -347,41 +252,11 @@ impl Tools {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(out.task.title(l));
                 if out.cancelled {
-                    ui.colored_label(
-                        amber(),
-                        tr(
-                            l,
-                            "Cancelled · partial outputs",
-                            "已取消 · 文件可能不完整",
-                            "Annulé · fichiers partiels",
-                            "Abgebrochen · Teilergebnisse",
-                            "Скасовано · неповні файли",
-                        ),
-                    );
+                    ui.colored_label(amber(), l.tr(Msg::UmbrellaCancelledPartialOutputs));
                 } else if out.ok {
-                    ui.colored_label(
-                        emerald(),
-                        tr(
-                            l,
-                            "Completed",
-                            "已完成",
-                            "Terminé",
-                            "Abgeschlossen",
-                            "Завершено",
-                        ),
-                    );
+                    ui.colored_label(emerald(), l.tr(Msg::UmbrellaCompleted));
                 } else {
-                    ui.colored_label(
-                        rose(),
-                        tr(
-                            l,
-                            "Check failed",
-                            "未通过",
-                            "Échec",
-                            "Fehlgeschlagen",
-                            "Помилка",
-                        ),
-                    );
+                    ui.colored_label(rose(), l.tr(Msg::UmbrellaCheckFailed));
                 }
             });
             if let Some(path) = &out.path {
@@ -398,12 +273,9 @@ impl Tools {
                 if out.task == Task::Check || !out.ok {
                     ui.monospace(&out.log);
                 } else {
-                    ui.collapsing(
-                        tr(l, "Run log", "运行日志", "Journal", "Protokoll", "Журнал"),
-                        |ui| {
-                            ui.monospace(&out.log);
-                        },
-                    );
+                    ui.collapsing(l.tr(Msg::UmbrellaRunLog), |ui| {
+                        ui.monospace(&out.log);
+                    });
                 }
             }
         });

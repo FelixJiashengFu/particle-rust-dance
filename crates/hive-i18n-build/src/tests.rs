@@ -186,7 +186,9 @@ fn report_catalog_validates_empty_sections_and_warning_aliases() {
         "lab": { "title": "@studio:hello_world" },
         "mixing": { "title": "@studio:hello_world" },
         "research": { "title": "@studio:hello_world" },
-        "sweep": { "title": "@studio:hello_world" }
+        "sweep": { "title": "@studio:hello_world" },
+        "umbrella": { "title": "@studio:hello_world" },
+        "landscape": { "title": "@studio:hello_world" }
     });
     let err = validate_report_catalog_value(&bad_alias_root, &studio).unwrap_err();
     assert!(err.contains("unknown canonical warning"), "got: {err}");
@@ -204,10 +206,14 @@ fn report_catalog_validates_empty_sections_and_warning_aliases() {
         "lab": { "title": "@studio:hello_world" },
         "mixing": { "title": "@studio:hello_world" },
         "research": { "title": "@studio:hello_world" },
-        "sweep": { "title": "@studio:hello_world" }
+        "sweep": { "title": "@studio:hello_world" },
+        "umbrella": { "title": "@studio:hello_world" },
+        "landscape": { "title": "@studio:hello_world" }
     });
     let resolved = validate_report_catalog_value(&valid_root, &studio).unwrap();
     assert!(resolved.lab.contains_key("low_effective_samples"));
     assert!(resolved.lab.contains_key("low_effective_count"));
     assert!(resolved.research.contains_key("title"));
+    assert!(resolved.umbrella.contains_key("title"));
+    assert!(resolved.landscape.contains_key("title"));
 }
