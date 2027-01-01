@@ -2,6 +2,8 @@
 
 **English** · [简体中文](README.zh-CN.md) · [Download v0.24.0](https://github.com/FelixJiashengFu/particle-rust-dance/releases/tag/v0.24.0) · [Bilingual PDF manual](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-User-Guide.pdf) · [User guide](docs/USER-GUIDE.en.md) · [Technical reference](docs/REFERENCE.en.md)
 
+<a href="https://github.com/FelixJiashengFu/particle-rust-dance#start-of-content" title="Open the repository and select Star at the top right"><img src=".github/star.svg" width="192" height="36" alt="Star on GitHub · particle-rust-dance"></a>
+
 Particle/Dance is a desktop application for **molecular dynamics and electrochemistry**. Simulate particles on the GPU, inspect a trajectory, or open **Energy Lab** to analyze electrolysis measurements, adsorption energies and battery cycling records. Studio and its command-line tools run locally.
 
 **v0.24.0 · Built-in CUDA and live switching.** Studio starts on **wgpu**. Press **F8** while running or paused to switch to Particle/Dance CUDA and back without resetting the particles, clock or timeline. The built-in solver uses the NVIDIA driver directly. CPU Auto chooses between dense and sparse grids. OpenMM CUDA and LAMMPS Kokkos CUDA are optional. [Setup and limits](docs/CUDA.md#english) · [RTX 2080 study in Chinese](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-RTX2080-Comparison-zh-CN.pdf) · [Data and offline explorer](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-RTX2080-Data.zip) · [Release notes](docs/release-notes/v0.24.0.md)

@@ -2,6 +2,8 @@
 
 [English](README.md) · **简体中文** · [下载 v0.24.0](https://github.com/FelixJiashengFu/particle-rust-dance/releases/tag/v0.24.0) · [中英文双语 PDF 使用手册](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-User-Guide.pdf) · [使用指南](docs/USER-GUIDE.zh-CN.md) · [技术参考](docs/REFERENCE.zh-CN.md)
 
+<a href="https://github.com/FelixJiashengFu/particle-rust-dance#start-of-content" title="打开仓库后，点击右上角的 Star"><img src=".github/star-zh.svg" width="182" height="36" alt="在 GitHub 点星 · particle-rust-dance"></a>
+
 Particle/Dance 是一款在本机运行的**分子动力学与电化学研究软件**。你可以在 GPU 上模拟粒子运动、回放轨迹，也可以直接在工作室的**能源实验室（Energy Lab）**里分析电解水制氢、电池容量衰减和电荷输运。
 
 **v0.24.0 · 内置 CUDA 与实时切换**　每次启动默认使用 **wgpu**。实时或暂停时按 **F8** 切换至自研 CUDA，再按一次切回，保留粒子状态、模拟时间和历史记录。内置 CUDA 直接调用 NVIDIA 驱动。CPU 自动模式会在常规和稀疏网格间选择。另可配置 OpenMM CUDA 和 LAMMPS Kokkos CUDA。[设置与限制](docs/CUDA.md) · [RTX 2080 四引擎中文报告](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-RTX2080-Comparison-zh-CN.pdf) · [原始数据与离线图表](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-RTX2080-Data.zip) · [发布说明](docs/release-notes/v0.24.0.md)
