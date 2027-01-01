@@ -240,3 +240,43 @@ fn retains_per_window_histograms_and_summary_statistics() {
     assert!(serialized.get("histograms").is_none());
     assert!(serialized["windows"][0].get("counts").is_none());
 }
+
+#[test]
+fn histogram_statistics_survive_large_and_small_coordinate_units() {
+    let (_, reference) = solve_with_histograms(&exact_windows(), GRID).unwrap();
+    for scale in [1e155, 1e-150] {
+        let mut windows = exact_windows();
+        for w in &mut windows {
+            w.center *= scale;
+            w.kappa = w.kappa / scale / scale;
+            for x in &mut w.samples {
+                *x *= scale;
+            }
+        }
+        let options = Options {
+            min: GRID.min * scale,
+            max: GRID.max * scale,
+            ..GRID
+        };
+        let (profile, hist) = solve_with_histograms(&windows, options).unwrap();
+        let plain = solve(&windows, options).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&plain).unwrap(),
+            serde_json::to_vec(&profile).unwrap()
+        );
+        for (actual, expected) in hist.iter().zip(&reference) {
+            close(actual.mean / scale, expected.mean);
+            close(actual.std_dev / scale, expected.std_dev);
+            assert_eq!(actual.counts, expected.counts);
+        }
+    }
+}
+
+#[test]
+fn cancellation_precedes_processing_window_samples() {
+    let mut windows = exact_windows();
+    windows[1].samples[0] = f64::NAN;
+    let stop = std::sync::atomic::AtomicBool::new(true);
+    let err = solve_interruptible(&windows, GRID, &stop).unwrap_err();
+    assert!(err.to_string().contains("cancelled"));
+}

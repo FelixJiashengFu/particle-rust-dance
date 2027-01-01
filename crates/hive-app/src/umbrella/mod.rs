@@ -14,7 +14,7 @@ use anyhow::{ensure, Context, Result};
 #[cfg(test)]
 use hive_analytics::umbrella::solve;
 use hive_analytics::umbrella::{
-    solve_with_histograms_interruptible, Options, Window, WindowHistogram,
+    solve_interruptible, solve_with_histograms_interruptible, Options, Window, WindowHistogram,
 };
 use serde::Serialize;
 use std::sync::atomic::AtomicBool;
@@ -174,10 +174,15 @@ impl Input {
 }
 
 pub fn run(args: Args) -> Result<()> {
-    compute(&args, &AtomicBool::new(false), true).map(|_| ())
+    compute(&args, &AtomicBool::new(false), Output::Command).map(|_| ())
 }
 
-fn compute(args: &Args, cancel: &AtomicBool, verbose: bool) -> Result<Vec<WindowHistogram>> {
+enum Output {
+    Command,
+    Studio,
+}
+
+fn compute(args: &Args, cancel: &AtomicBool, output: Output) -> Result<Vec<WindowHistogram>> {
     ensure!(
         args.out.symlink_metadata().is_err(),
         "output already exists"
@@ -190,7 +195,13 @@ fn compute(args: &Args, cancel: &AtomicBool, verbose: bool) -> Result<Vec<Window
         tolerance: args.tolerance,
         max_iterations: args.max_iterations,
     };
-    let (profile, histograms) = solve_with_histograms_interruptible(&input.windows, opt, cancel)?;
+    let (profile, histograms) = match output {
+        Output::Command => (
+            solve_interruptible(&input.windows, opt, cancel)?,
+            Vec::new(),
+        ),
+        Output::Studio => solve_with_histograms_interruptible(&input.windows, opt, cancel)?,
+    };
     let intervals = args
         .bootstrap
         .zip(args.block_size)
@@ -199,7 +210,7 @@ fn compute(args: &Args, cancel: &AtomicBool, verbose: bool) -> Result<Vec<Window
         })
         .transpose()?;
     let warnings = export::write(args, &input, &profile, intervals.as_ref())?;
-    if !verbose {
+    if matches!(output, Output::Studio) {
         return Ok(histograms);
     }
     println!(

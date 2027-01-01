@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{ensure, Result};
 
@@ -41,37 +42,28 @@ fn validate(windows: &[Window], options: Options) -> Result<()> {
     Ok(())
 }
 
-fn window_summary(w: &Window, row: &[usize]) -> WindowHistogram {
-    let mut min = f64::INFINITY;
-    let mut max = f64::NEG_INFINITY;
-    let mut sum = 0.0;
-    for &x in &w.samples {
-        min = min.min(x);
-        max = max.max(x);
-        sum += x;
+pub(super) fn window_summary(w: &Window, counts: Vec<u32>) -> WindowHistogram {
+    let min = w.samples.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = w.samples.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    // Center and scale before computing moments. Variance in the original units
+    // can overflow even when every sample and the standard deviation are finite.
+    let span = max - min;
+    let (mut mean, mut m2) = (0., 0.);
+    if span > 0. {
+        for (i, &x) in w.samples.iter().enumerate() {
+            let value = (x - min) / span;
+            let delta = value - mean;
+            mean += delta / (i + 1) as f64;
+            m2 += delta * (value - mean);
+        }
     }
-    let n = w.samples.len() as f64;
-    let mean = sum / n;
-    let std_dev = if w.samples.len() > 1 {
-        let var = w
-            .samples
-            .iter()
-            .map(|&x| {
-                let d = x - mean;
-                d * d
-            })
-            .sum::<f64>()
-            / (n - 1.0);
-        var.sqrt()
-    } else {
-        0.0
-    };
+    let degrees = (w.samples.len() - 1).max(1);
     WindowHistogram {
         label: w.label.clone(),
         center: w.center,
-        counts: row.iter().map(|&c| c as u32).collect(),
-        mean,
-        std_dev,
+        counts,
+        mean: mean.mul_add(span, min),
+        std_dev: (m2 / degrees as f64).sqrt() * span,
         min,
         max,
     }
@@ -80,7 +72,9 @@ fn window_summary(w: &Window, row: &[usize]) -> WindowHistogram {
 pub(super) fn build(
     windows: &[Window],
     options: Options,
-) -> Result<(Profile, Vec<WindowHistogram>)> {
+    cancelled: &AtomicBool,
+) -> Result<(Profile, Vec<Vec<u32>>)> {
+    ensure!(!cancelled.load(Ordering::Relaxed), "WHAM cancelled");
     validate(windows, options)?;
     let width = (options.max - options.min) / options.bins as f64;
     let edges: Vec<_> = (1..options.bins)
@@ -107,8 +101,11 @@ pub(super) fn build(
     let mut counts = Vec::with_capacity(windows.len());
     let mut stats = Vec::with_capacity(windows.len());
     for w in windows {
-        let mut row = vec![0_usize; bins.len()];
+        let mut row = vec![0_u32; bins.len()];
         for (index, &x) in w.samples.iter().enumerate() {
+            if index.is_multiple_of(4096) {
+                ensure!(!cancelled.load(Ordering::Relaxed), "WHAM cancelled");
+            }
             ensure!(
                 (options.min..=options.max).contains(&x),
                 "window {:?} sample {index} ({x}) must be finite and inside [{}, {}]",
@@ -117,7 +114,9 @@ pub(super) fn build(
                 options.max
             );
             let j = edges.partition_point(|&edge| edge <= x);
-            row[j] += 1;
+            row[j] = row[j]
+                .checked_add(1)
+                .ok_or_else(|| anyhow::anyhow!("bin count overflow in window {:?}", w.label))?;
             bins[j].count += 1;
             if row[j] == 1 {
                 bins[j].contributing_windows += 1;
@@ -138,11 +137,6 @@ pub(super) fn build(
     );
     check_connectivity(&counts, windows)?;
     let overlap = adjacent_overlap(&counts, windows);
-    let histograms = windows
-        .iter()
-        .zip(&counts)
-        .map(|(w, row)| window_summary(w, row))
-        .collect();
     Ok((
         Profile {
             bins,
@@ -152,13 +146,13 @@ pub(super) fn build(
             residual: 0.0,
             bin_width: width,
         },
-        histograms,
+        counts,
     ))
 }
 
 /// Traverse the bipartite window-bin graph. Visit each row and column once,
 /// even if every window samples every bin.
-fn check_connectivity(counts: &[Vec<usize>], windows: &[Window]) -> Result<()> {
+fn check_connectivity(counts: &[Vec<u32>], windows: &[Window]) -> Result<()> {
     let mut seen_bins = vec![false; counts[0].len()];
     let mut seen_windows = vec![false; windows.len()];
     seen_windows[0] = true;
@@ -188,7 +182,7 @@ fn check_connectivity(counts: &[Vec<usize>], windows: &[Window]) -> Result<()> {
     Ok(())
 }
 
-fn adjacent_overlap(counts: &[Vec<usize>], windows: &[Window]) -> Vec<Overlap> {
+fn adjacent_overlap(counts: &[Vec<u32>], windows: &[Window]) -> Vec<Overlap> {
     let mut order: Vec<_> = (0..windows.len()).collect();
     order.sort_by(|&a, &b| windows[a].center.total_cmp(&windows[b].center));
     order

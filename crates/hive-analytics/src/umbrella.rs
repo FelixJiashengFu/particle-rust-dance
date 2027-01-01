@@ -100,8 +100,9 @@ pub fn solve_interruptible(
     options: Options,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Profile> {
-    let (profile, _) = solve_with_histograms_interruptible(windows, options, cancelled)?;
-    Ok(profile)
+    // Bootstrap replicates only need the profile. Release counts before allocating bias tables.
+    let (profile, _) = histogram::build(windows, options, cancelled)?;
+    iterate(windows, options, cancelled, profile)
 }
 
 /// Same estimator as [`solve`], also returning per-window bin counts and summary statistics.
@@ -122,7 +123,22 @@ pub fn solve_with_histograms_interruptible(
     options: Options,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<(Profile, Vec<WindowHistogram>)> {
-    let (mut profile, histograms) = histogram::build(windows, options)?;
+    let (profile, counts) = histogram::build(windows, options, cancelled)?;
+    let profile = iterate(windows, options, cancelled, profile)?;
+    let histograms = windows
+        .iter()
+        .zip(counts)
+        .map(|(w, row)| histogram::window_summary(w, row))
+        .collect();
+    Ok((profile, histograms))
+}
+
+fn iterate(
+    windows: &[Window],
+    options: Options,
+    cancelled: &std::sync::atomic::AtomicBool,
+    mut profile: Profile,
+) -> Result<Profile> {
     let occupied: Vec<_> = profile.bins.iter_mut().filter(|b| b.count != 0).collect();
     let log_counts: Vec<_> = occupied.iter().map(|b| (b.count as f64).ln()).collect();
     let mut states = windows
@@ -150,7 +166,7 @@ pub fn solve_with_histograms_interruptible(
             }
             profile.iterations = iteration;
             profile.residual = residual;
-            return Ok((profile, histograms));
+            return Ok(profile);
         }
     }
     bail!(

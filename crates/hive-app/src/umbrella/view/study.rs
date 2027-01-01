@@ -281,7 +281,7 @@ impl Dataset {
             seed: s.seed,
             out: out.clone(),
         };
-        let histograms = compute(&args, cancel, false)?;
+        let histograms = compute(&args, cancel, super::super::Output::Studio)?;
         let path = out.join("profile.json");
         let profile = serde_json::from_slice(&fs::read(&path)?)?;
         Ok(Study {
