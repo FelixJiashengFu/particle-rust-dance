@@ -13,9 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-_HERE = str(Path(__file__).resolve().parent)
-_TESTS_PYTHON_DIR = str(Path(__file__).resolve().parents[1])
-for _entry in (_TESTS_PYTHON_DIR, _HERE):
+for _entry in map(str, Path(__file__).resolve().parents[:2]):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
 

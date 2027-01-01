@@ -73,7 +73,7 @@ LAB_SUMMARY_REQUIRED = frozenset(
     {"condition", "value", "metric", "seeds", "mean", "sem", "paired_delta_vs_0", "paired_sem"}
 )
 STUDY_NAME_RE = re.compile(r"[\w-][\w .-]{0,127}")
-METRIC_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+METRIC_RE = re.compile(r"\A[A-Za-z0-9_.#-]{1,128}\Z")
 COLUMN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 LAB_WARNING_RE = re.compile(r"[a-z0-9_:-]{1,64}")
 SIGNED_INT_RE = re.compile(r"-?[0-9]{1,20}")

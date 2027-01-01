@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator
 
-from research_mcp_pkg.io import LAB_MODES, _numeric, _require
+from research_mcp_pkg.io import LAB_MODES, SIGNED_INT_RE, _numeric, _require
 
 
 def parse_lab_key_int(raw: str) -> int:
@@ -78,3 +78,20 @@ def lab_modes_stream(
             else None
         )
         yield rec, step, None, k_val
+
+
+def _parse_lab_mode_row(record: list[str]) -> dict[str, int | float]:
+    row: dict[str, int | float] = {}
+    for key, value in zip(LAB_MODES, record, strict=True):
+        _require(len(value) <= 64)
+        if key in ("condition", "seed", "step"):
+            _require(value.isascii() and value.isdigit())
+            row[key] = int(value)
+        elif key in ("h", "k", "l"):
+            _require(SIGNED_INT_RE.fullmatch(value))
+            row[key] = int(value)
+        else:
+            x = float(value)
+            _require(_numeric(x))
+            row[key] = x
+    return row

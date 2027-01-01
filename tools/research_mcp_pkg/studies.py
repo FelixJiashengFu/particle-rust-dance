@@ -11,7 +11,6 @@ from typing import Any
 
 from research_mcp_lab import (
     extract_lab_collapse_reasons,
-    extract_lab_example_outliers,
     extract_lab_study_seed_info,
     lab_condition_caveats,
     parse_lab_summary_row,
@@ -44,6 +43,7 @@ from research_mcp_pkg.io import (
     _unavailable,
     _validate_params,
 )
+from research_mcp_pkg.lab_examples import extract_lab_example_outliers
 from research_mcp_pkg.projections import (
     _linked_qm_results,
     _project_analytics_params,

@@ -6,7 +6,6 @@ import csv
 import os
 from typing import Any
 
-from research_mcp_lab import extract_lab_example_outliers, modes_match_outlier_example
 from research_mcp_lab import (
     parse_optional_bool as _parse_optional_bool,
 )
@@ -29,7 +28,6 @@ from research_mcp_pkg.io import (
     MAX_STUDY_JSON,
     ORDER,
     SCHEMA_V1,
-    SIGNED_INT_RE,
     SPECTRUM,
     THERMO,
     THERMO_SPECIES_COL_RE,
@@ -44,6 +42,7 @@ from research_mcp_pkg.io import (
     _resolve_condition,
     _unavailable_curve,
 )
+from research_mcp_pkg.lab_examples import extract_lab_example_outliers, modes_match_outlier_example
 from research_mcp_pkg.query import (
     CurveQuery,
     paginate_curve_items,
@@ -52,7 +51,13 @@ from research_mcp_pkg.query import (
     validate_sf_query,
     validate_time_curve_query,
 )
-from research_mcp_pkg.query_streams import lab_modes_stream, parse_lab_key_int, sk_stream, step_time_stream
+from research_mcp_pkg.query_streams import (
+    _parse_lab_mode_row,
+    lab_modes_stream,
+    parse_lab_key_int,
+    sk_stream,
+    step_time_stream,
+)
 from research_mcp_sweep import sweep_order_curve, sweep_structure_factor
 
 __all__ = [
@@ -310,23 +315,6 @@ def _curve(
             )
             rows = [project_row(_parse_research_curve_row(keys, rec, suffix), cols) for rec in page_recs]
             return _curve_payload(study, offset, (rows, next_offset, total_rows, matched_rows), seed=seed)
-
-
-def _parse_lab_mode_row(record: list[str]) -> dict[str, int | float]:
-    row: dict[str, int | float] = {}
-    for key, value in zip(LAB_MODES, record, strict=True):
-        _require(len(value) <= 64)
-        if key in ("condition", "seed", "step"):
-            _require(value.isascii() and value.isdigit())
-            row[key] = int(value)
-        elif key in ("h", "k", "l"):
-            _require(SIGNED_INT_RE.fullmatch(value))
-            row[key] = int(value)
-        else:
-            x = float(value)
-            _require(_numeric(x))
-            row[key] = x
-    return row
 
 
 def _read_lab_modes_csv(
