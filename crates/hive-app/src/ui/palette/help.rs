@@ -166,7 +166,7 @@ pub fn show_help(
         Vec2::new(width, height),
     );
     let mut close = false;
-    let mut focus_ring: Vec<Id> = Vec::with_capacity(2 + SingleKeyShortcutMode::ALL.len());
+    let mut focus_ring: Vec<Id> = Vec::with_capacity(3 + SingleKeyShortcutMode::ALL.len());
     let card_resp = glass::card(
         ctx,
         id,

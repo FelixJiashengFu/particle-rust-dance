@@ -1,5 +1,6 @@
 //! Tests for background per-frame summary scans, generation guarding,
 //! clickable time-series plot & frame table navigation, and structure-mode export.
+use super::super::trajectory::TrajectoryKey;
 use super::super::*;
 use crate::lab::load::load_trajectory_file;
 use hive_analytics::write_extended_xyz_trajectory;
@@ -292,4 +293,68 @@ fn structure_mode_observable_export_dialog_writes_complete_bundle() {
     ] {
         assert!(bundle_dir.join(expected).is_file(), "missing {expected}");
     }
+}
+
+#[test]
+fn export_observables_opens_and_preempts_active_trajectory_job() {
+    let (_dir, path, cfg) = build_trajectory(4, 5);
+    let ctx = egui::Context::default();
+    let mut lab = load_lab(&path, &cfg);
+    wait_summary_scan(&mut lab, &ctx);
+    lab.dialogs.enable_stub_open();
+
+    let (_tx, rx) = std::sync::mpsc::channel();
+    let key = TrajectoryKey {
+        gen: lab.trajectory.gen,
+        frame_idx: 1,
+        reference_idx: None,
+    };
+    lab.job = Some((Work::Trajectory(key), Job::from_receiver(rx)));
+    assert!(lab.busy());
+    assert!(!lab.ui_busy());
+
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        lab.export_observables(ui).unwrap();
+    });
+    out.textures_delta.clear();
+    assert!(lab.dialogs.is_active(LabDialog::ExportObservables));
+    assert!(lab.pending_observable_export.is_some());
+    assert!(lab.ui_busy());
+
+    let export_root = tempfile::tempdir().unwrap();
+    lab.dialogs.inject_result(DialogResult::Selected {
+        key: LabDialog::ExportObservables,
+        path: export_root.path().to_path_buf(),
+    });
+    lab.poll_dialogs(&ctx);
+    assert!(lab.error.is_none(), "{:?}", lab.error);
+    assert!(lab.pending_observable_export.is_none());
+    assert!(matches!(lab.job, Some((Work::Save, _))));
+    wait_job(&mut lab);
+    assert!(lab.status.contains("Particle-Dance-observables-"));
+    assert_eq!(std::fs::read_dir(export_root.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn export_observables_preserves_payload_when_blocking_study_job_is_active() {
+    let (_dir, path, cfg) = build_trajectory(4, 5);
+    let ctx = egui::Context::default();
+    let mut lab = load_lab(&path, &cfg);
+    wait_summary_scan(&mut lab, &ctx);
+
+    let input = lab.build_observable_export_input().unwrap();
+    lab.pending_observable_export = Some(Box::new(input));
+    let (_tx, rx) = std::sync::mpsc::channel();
+    lab.job = Some((Work::Study, Job::from_receiver(rx)));
+    lab.dialogs.mark_active(LabDialog::ExportObservables);
+    let export_root = tempfile::tempdir().unwrap();
+    lab.dialogs.inject_result(DialogResult::Selected {
+        key: LabDialog::ExportObservables,
+        path: export_root.path().to_path_buf(),
+    });
+    lab.poll_dialogs(&ctx);
+
+    assert_eq!(lab.error.as_deref(), Some("A job is already active"));
+    assert!(lab.pending_observable_export.is_some());
+    assert!(matches!(lab.job, Some((Work::Study, _))));
 }

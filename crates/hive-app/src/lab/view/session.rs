@@ -141,7 +141,7 @@ impl Laboratory {
     }
 
     pub(super) fn open_yaml_dialog(&mut self, ctx: &egui::Context) {
-        if self.busy() {
+        if self.ui_busy() {
             return;
         }
         let spec = FileDialogSpec::pick_file().with_filter("YAML", &["yml", "yaml"]);
@@ -152,7 +152,7 @@ impl Laboratory {
     }
 
     pub(super) fn open_trajectory_dialog(&mut self, ctx: &egui::Context) {
-        if self.busy() {
+        if self.ui_busy() {
             return;
         }
         let spec =
@@ -164,7 +164,7 @@ impl Laboratory {
     }
 
     pub(super) fn open_study_dialog(&mut self, ctx: &egui::Context) {
-        if self.busy() {
+        if self.ui_busy() {
             return;
         }
         if self
@@ -213,10 +213,6 @@ impl Laboratory {
     ) {
         match key {
             LabDialog::ExportStudy => {
-                if self.job.is_some() {
-                    self.error = Some("A job is already active".to_owned());
-                    return;
-                }
                 let Some((study, target)) = self.pending_study_export.as_ref() else {
                     return;
                 };
@@ -234,14 +230,14 @@ impl Laboratory {
                 }
             }
             LabDialog::ExportObservables => {
-                if self.job.is_some() {
+                if self.has_blocking_job() {
                     self.error = Some("A job is already active".to_owned());
                     return;
                 }
                 let Some(input) = self.pending_observable_export.take() else {
                     return;
                 };
-                let spawned = self.spawn_worker_job(ctx, Work::Save, move |progress| {
+                let _ = self.spawn_worker_job(ctx, Work::Save, move |progress| {
                     let now = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)?
                         .as_millis();
@@ -249,15 +245,8 @@ impl Laboratory {
                     super::super::export::write_trajectory_bundle(&input, &dir, progress)?;
                     Ok(Output::Saved(Some(dir)))
                 });
-                if !spawned {
-                    self.error = Some("Failed to start observable export".to_owned());
-                }
             }
             LabDialog::SaveYaml => {
-                if self.job.is_some() {
-                    self.error = Some("A job is already active".to_owned());
-                    return;
-                }
                 let Some(yaml) = self.pending_yaml_save.clone() else {
                     return;
                 };

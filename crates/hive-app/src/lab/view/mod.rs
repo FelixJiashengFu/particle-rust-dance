@@ -361,11 +361,7 @@ impl Laboratory {
         self.poll(*l);
         self.poll_trajectory_summary(ui.ctx());
         self.poll_dialogs(ui.ctx());
-        let busy = self.dialogs.has_active()
-            || self
-                .job
-                .as_ref()
-                .is_some_and(|(k, _)| !matches!(k, Work::Trajectory(_)));
+        let busy = self.ui_busy();
         let mut action = Action::Stay;
         let fg = surface_fill(&crate::ui::themes::pal());
         egui::CentralPanel::no_frame()
@@ -463,6 +459,14 @@ impl Laboratory {
         if let Err(e) = self.start(ctx, work, lang) {
             self.error = Some(e.to_string());
         }
+    }
+    fn has_blocking_job(&self) -> bool {
+        self.job
+            .as_ref()
+            .is_some_and(|(k, _)| !matches!(k, Work::Trajectory(_)))
+    }
+    fn ui_busy(&self) -> bool {
+        self.dialogs.has_active() || self.has_blocking_job()
     }
     pub fn busy(&self) -> bool {
         self.job.is_some() || self.dialogs.has_active()
