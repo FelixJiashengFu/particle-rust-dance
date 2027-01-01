@@ -1,9 +1,9 @@
 use std::fmt;
 use std::ops::Deref;
 
-use crate::config::{RuntimeOverrides, SimulationConfig};
+use crate::config::{RuntimeOverrides, SimField, SimulationConfig};
 
-use super::validation::validate_config;
+use super::validation::{check_finite, validate_config};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidationLevel {
@@ -46,6 +46,27 @@ impl fmt::Display for ValidationError {
             errs.len(),
             errs.join("; ")
         )
+    }
+}
+
+impl RuntimeOverrides {
+    /// Check raw edits before rounding, clamping, or applying a higher-priority alias.
+    /// Otherwise a non-finite input can silently turn into a valid integer or lower bound.
+    pub fn validate_finite(&self) -> Result<(), ValidationError> {
+        let mut messages = Vec::new();
+        for &field in SimField::ALL {
+            if let Some(value) = self.sim.value(field) {
+                check_finite(&mut messages, field.canonical_path(), value as f32);
+            }
+        }
+        for (path, &value) in &self.params {
+            check_finite(&mut messages, path, value);
+        }
+        if messages.is_empty() {
+            Ok(())
+        } else {
+            Err(ValidationError { messages })
+        }
     }
 }
 
@@ -130,6 +151,7 @@ impl ValidatedConfig {
         &self,
         overrides: &RuntimeOverrides,
     ) -> std::result::Result<Self, ValidationError> {
+        overrides.validate_finite()?;
         Self::try_new(self.config.apply_overrides(overrides))
     }
 }

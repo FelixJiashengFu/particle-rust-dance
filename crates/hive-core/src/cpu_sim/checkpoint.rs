@@ -35,6 +35,7 @@ impl CpuSimulation {
         engine: super::CpuEngine,
         state: EngineState,
     ) -> anyhow::Result<Self> {
+        overrides.validate_finite()?;
         state.ensure_layout(state.particles.len(), live.simulation.compensated_drift)?;
         let mut config = live.clone();
         config.simulation.size = state.box_size;

@@ -22,22 +22,6 @@ pub(crate) enum YamlEmission {
     Tagged,
 }
 
-trait IntoOverrideF32 {
-    fn into_override_f32(self) -> f32;
-}
-
-impl IntoOverrideF32 for f32 {
-    fn into_override_f32(self) -> f32 {
-        self
-    }
-}
-
-impl IntoOverrideF32 for u32 {
-    fn into_override_f32(self) -> f32 {
-        self as f32
-    }
-}
-
 trait SimFieldValue {
     fn into_opt_f32(self) -> Option<f32>;
 }
@@ -237,9 +221,10 @@ macro_rules! define_sim_fields {
             }
 
             /// The typed override that shares its setting with a parameter path.
-            fn value(&self, field: SimField) -> Option<f32> {
+            /// f64 represents both f32 and every u32 exactly, including long barostat intervals.
+            pub(crate) fn value(&self, field: SimField) -> Option<f64> {
                 match field {
-                    $(SimField::$ov_variant => self.$ov_field.map(IntoOverrideF32::into_override_f32),)*
+                    $(SimField::$ov_variant => self.$ov_field.map(f64::from),)*
                     _ => None,
                 }
             }
@@ -308,7 +293,11 @@ pub(super) fn parse_size_axis(name: &str) -> Option<SimField> {
 /// The scalar setting that a parameter path `simulation.*` names.
 fn sim_field_of(path: &str) -> Option<SimField> {
     let field = path.strip_prefix("simulation.")?;
-    (!field.contains('.')).then(|| parse_sim_field(field))?
+    match field.split_once('.') {
+        Some((size, axis)) if normalize_ident(size) == "size" => parse_size_axis(axis),
+        Some(_) => None,
+        None => parse_sim_field(field),
+    }
 }
 
 impl RuntimeOverrides {
@@ -347,11 +336,13 @@ impl RuntimeOverrides {
         });
     }
 
-    /// Sets a parameter and drops a typed override of the same setting. Removing the parameter
-    /// again then restores the configured value.
+    /// Sets a parameter and drops earlier aliases and typed edits of that setting. Removing it
+    /// restores the configured value.
     pub fn set_param(&mut self, path: &str, value: f32) {
         if let Some(field) = sim_field_of(path) {
             self.sim.clear(field);
+            self.params
+                .retain(|key, _| key == path || sim_field_of(key) != Some(field));
         }
         self.params.insert(path.to_string(), value);
     }
