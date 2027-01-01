@@ -237,6 +237,10 @@ def validate_columns_against_header(
     return columns
 
 
+def _param_close(a: int | float, b: int | float) -> bool:
+    return math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-9)
+
+
 def _matches_param_filters(
     params: dict[str, Any], filters: dict[str, int | float | dict[str, int | float]]
 ) -> bool:
@@ -247,11 +251,11 @@ def _matches_param_filters(
         if not _numeric(val):
             return False
         if isinstance(spec, dict):
-            if "min" in spec and val < spec["min"]:
+            if "min" in spec and val < spec["min"] and not _param_close(val, spec["min"]):
                 return False
-            if "max" in spec and val > spec["max"]:
+            if "max" in spec and val > spec["max"] and not _param_close(val, spec["max"]):
                 return False
-        elif val != spec:
+        elif not _param_close(val, spec):
             return False
     return True
 
@@ -341,6 +345,10 @@ def apply_condition_query(
 ) -> tuple[list[dict[str, Any]], int, int | None]:
     available_params = {k for c in all_conds for k in c.get("params", {})}
     available_obs = {k for c in all_conds for k in c.get("observables", {})}
+    if query.param_filters is not None and available_params:
+        for key in query.param_filters:
+            if key not in available_params:
+                raise QueryValidationError(f"unknown param_filters key: {key!r}")
     if query.observables is not None:
         for name in query.observables:
             if name not in available_obs:

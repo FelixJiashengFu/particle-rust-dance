@@ -394,6 +394,8 @@ class ResearchMCPQueryFiltersAndWindowingTests(unittest.TestCase):
                 lambda: study_conditions_data(
                     root_fd, "sweep-01", param_filters={f"p{i}": 1.0 for i in range(40)}
                 ),
+                lambda: study_conditions_data(root_fd, "sweep-01", param_filters={"simulation.dt": 0.004}),
+                lambda: study_conditions_data(root_fd, "lab-01", param_filters={"strain-x": 0.1}),
                 lambda: study_conditions_data(root_fd, "lab-01", equilibration_status="maybe"),
                 lambda: study_conditions_data(root_fd, "sweep-01", caveat_filter={"unknown_flag": True}),
                 lambda: study_conditions_data(root_fd, "sweep-01", observables=["no_such_metric"]),
