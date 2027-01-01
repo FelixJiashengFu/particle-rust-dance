@@ -78,8 +78,8 @@ pub use export::{
 pub use health::{health_warnings, FrameHealth, HealthLog, Instability, RunHealth};
 pub use hydrate::{
     adapt_config_to_trajectory_frame, config_from_trajectory_frame, hydrate_trajectory,
-    reconcile_config_to_snapshot, ConfigMismatchPolicy, HydratedTrajectory, OrderHydrationPolicy,
-    TrajectoryHydrationOptions,
+    reconcile_config_to_snapshot, ConfigMismatchPolicy, HydratedTrajectory, MixingHydrationPolicy,
+    OrderHydrationPolicy, TrajectoryHydrationOptions,
 };
 pub use materials::{materials_morphology, MaterialMorphology, MaterialsOptions};
 pub use msd::{MsdOrigin, MsdPoint, MsdTracker};

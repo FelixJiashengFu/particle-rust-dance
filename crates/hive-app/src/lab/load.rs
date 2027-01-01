@@ -10,7 +10,7 @@ use hive_analytics::{
     local::{LocalMap, MAX_LAB_PARTICLES},
     read_extended_xyz_frames_with_budget,
     scattering::ReciprocalPlane,
-    ThermoHistory, TrajectoryHydrationOptions, MAX_TRAJECTORY_BYTES,
+    MixingHydrationPolicy, ThermoHistory, TrajectoryHydrationOptions, MAX_TRAJECTORY_BYTES,
 };
 use hive_core::{
     ensure_valid_config, parse_yaml_config, ParticleSnapshot, SimulationConfig, MAX_YAML_BYTES,
@@ -97,6 +97,7 @@ pub fn load_trajectory_file(path: &Path) -> Result<LoadedTrajectory> {
         parsed,
         &TrajectoryHydrationOptions {
             name: Some(name),
+            mixing_policy: MixingHydrationPolicy::Skip,
             ..Default::default()
         },
     )?;
