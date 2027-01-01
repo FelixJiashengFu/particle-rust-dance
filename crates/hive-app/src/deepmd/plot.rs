@@ -1,7 +1,8 @@
 use super::dynamics::{chair, Frame};
 use crate::ui::{
+    glass,
     i18n::{Msg, UiLang},
-    theme::accent,
+    theme::{accent, amber},
 };
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
@@ -239,10 +240,8 @@ pub(super) fn show_plot(
     observable: &mut Observable,
 ) -> PlotOutcome {
     let first = &frames[0];
-    let values: Vec<f64> = frames.iter().map(|f| observable.value(f, first)).collect();
     let end = frames.len() - 1;
     let space_width = ui.available_width();
-    let (y_min, y_max) = y_bounds(&values, *observable);
 
     ui.horizontal_wrapped(|ui| {
         for opt in Observable::ALL {
@@ -250,6 +249,8 @@ pub(super) fn show_plot(
         }
     });
 
+    let values: Vec<f64> = frames.iter().map(|f| observable.value(f, first)).collect();
+    let (y_min, y_max) = y_bounds(&values, *observable);
     let (space, response) =
         ui.allocate_exact_size(Vec2::new(space_width, 108.), Sense::click_and_drag());
     let painter = ui.painter_at(space);
@@ -298,10 +299,21 @@ pub(super) fn show_plot(
     }
 
     let cur = &frames[*cursor];
+    glass::a11y_label(
+        &response,
+        egui::Role::Canvas,
+        format!(
+            "{} ({}, {:.1} fs)",
+            observable.label(lang),
+            observable.format_value(values[*cursor]),
+            cur.time()
+        ),
+    );
+    glass::paint_focus_ring_rect(&painter, &response, space.shrink(2.0), 4.0);
     painter.circle_filled(
         Pos2::new(geo.x_of(cur.step), geo.y_of(values[*cursor])),
         4.,
-        Color32::from_rgb(255, 180, 54),
+        amber(),
     );
 
     PlotOutcome { seeked }

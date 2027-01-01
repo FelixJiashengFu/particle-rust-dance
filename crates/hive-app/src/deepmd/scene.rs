@@ -1,6 +1,18 @@
 use super::dynamics::{Frame, LINKS};
-use crate::ui::i18n::{Msg, UiLang};
-use egui::{Align2, Color32, FontId, Pos2, Sense, Stroke, Ui, Vec2};
+use crate::ui::{
+    glass,
+    i18n::{Msg, UiLang},
+};
+use egui::{
+    Align2, Color32, EventFilter, FontId, Key, Modifiers, Pos2, Role, Sense, Stroke, Ui, Vec2,
+};
+
+const DEFAULT_YAW: f32 = -0.27;
+const DEFAULT_ELEVATION: f32 = 0.54;
+const DEFAULT_ZOOM: f32 = 1.0;
+pub(super) const ORBIT_STEP: f32 = 0.15;
+const ORBIT_FINE_STEP: f32 = 0.03;
+const ZOOM_STEP_FACTOR: f32 = 1.15;
 
 pub(super) struct View {
     pub(super) yaw: f32,
@@ -10,29 +22,126 @@ pub(super) struct View {
     pub(super) forces: bool,
 }
 
-impl View {
-    pub(super) fn new() -> Self {
+impl Default for View {
+    fn default() -> Self {
         Self {
-            yaw: -0.27,
-            elevation: 0.54,
-            zoom: 1.,
+            yaw: DEFAULT_YAW,
+            elevation: DEFAULT_ELEVATION,
+            zoom: DEFAULT_ZOOM,
             hydrogen: true,
             forces: false,
         }
     }
+}
 
-    pub(super) fn scene(&mut self, ui: &mut Ui, fr: &Frame, h: f32, lang: UiLang) {
-        let (rect, response) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::drag());
+impl View {
+    pub(super) fn orbit_step(&mut self, dyaw: f32, delev: f32) {
+        self.yaw += dyaw;
+        self.elevation = (self.elevation + delev).clamp(-1.57, 1.57);
+    }
+
+    pub(super) fn zoom_step(&mut self, dir: f32) {
+        let factor = if dir >= 0. {
+            ZOOM_STEP_FACTOR
+        } else {
+            1. / ZOOM_STEP_FACTOR
+        };
+        self.zoom = (self.zoom * factor).clamp(0.55, 2.5);
+    }
+
+    fn reset_camera(&mut self) {
+        self.yaw = DEFAULT_YAW;
+        self.elevation = DEFAULT_ELEVATION;
+        self.zoom = DEFAULT_ZOOM;
+    }
+
+    fn handle_input(&mut self, ui: &Ui, response: &egui::Response) {
+        if response.clicked() {
+            response.request_focus();
+        }
         if response.dragged() {
             let d = response.drag_delta();
-            self.yaw += d.x * 0.008;
-            self.elevation = (self.elevation + d.y * 0.008).clamp(-1.57, 1.57);
+            self.orbit_step(d.x * 0.008, d.y * 0.008);
         }
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             self.zoom = (self.zoom * (scroll * 0.002).exp()).clamp(0.55, 2.5);
         }
+        if !response.has_focus() {
+            return;
+        }
+        ui.ctx().memory_mut(|m| {
+            m.set_focus_lock_filter(
+                response.id,
+                EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
+        let (mut dyaw, mut delev, mut zoom_dir, mut reset) = (0., 0., 0., false);
+        ui.ctx().input_mut(|i| {
+            if i.consume_key(Modifiers::SHIFT, Key::ArrowLeft) {
+                dyaw -= ORBIT_FINE_STEP;
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+                dyaw -= ORBIT_STEP;
+            }
+            if i.consume_key(Modifiers::SHIFT, Key::ArrowRight) {
+                dyaw += ORBIT_FINE_STEP;
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                dyaw += ORBIT_STEP;
+            }
+            if i.consume_key(Modifiers::SHIFT, Key::ArrowUp) {
+                delev -= ORBIT_FINE_STEP;
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                delev -= ORBIT_STEP;
+            }
+            if i.consume_key(Modifiers::SHIFT, Key::ArrowDown) {
+                delev += ORBIT_FINE_STEP;
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                delev += ORBIT_STEP;
+            }
+            if i.consume_key(Modifiers::NONE, Key::Plus)
+                || i.consume_key(Modifiers::SHIFT, Key::Plus)
+                || i.consume_key(Modifiers::NONE, Key::Equals)
+                || i.consume_key(Modifiers::SHIFT, Key::Equals)
+            {
+                zoom_dir += 1.;
+            }
+            if i.consume_key(Modifiers::NONE, Key::Minus)
+                || i.consume_key(Modifiers::SHIFT, Key::Minus)
+            {
+                zoom_dir -= 1.;
+            }
+            reset =
+                i.consume_key(Modifiers::NONE, Key::R) || i.consume_key(Modifiers::NONE, Key::Home);
+        });
+        if reset {
+            self.reset_camera();
+            return;
+        }
+        if dyaw != 0. || delev != 0. {
+            self.orbit_step(dyaw, delev);
+        }
+        if zoom_dir != 0. {
+            self.zoom_step(zoom_dir);
+        }
+    }
+
+    pub(super) fn scene(&mut self, ui: &mut Ui, fr: &Frame, h: f32, lang: UiLang) {
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
+        glass::a11y_label(
+            &response,
+            Role::Canvas,
+            format!(
+                "{} — C₆H₁₂ ({})",
+                lang.tr(Msg::DeepmdLab),
+                lang.tr(Msg::DeepmdDrag)
+            ),
+        );
+        self.handle_input(ui, &response);
         let paint = ui.painter_at(rect);
         paint.rect_filled(rect, 9., Color32::from_rgb(10, 24, 43));
         let scale = (rect.width() / 6.2).min((rect.height() - 34.) / 5.2) * self.zoom;
@@ -112,6 +221,7 @@ impl View {
             FontId::proportional(14.),
             fg,
         );
+        glass::paint_focus_ring_rect(&paint, &response, rect.shrink(2.0), 9.0);
     }
 }
 

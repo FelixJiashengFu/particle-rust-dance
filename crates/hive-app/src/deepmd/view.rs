@@ -2,16 +2,17 @@ use super::command::{export, load_xyz_frame, read_run_dir};
 use super::dynamics::{chair, Frame, MAX_STEPS};
 use super::network::Model;
 use super::plot::{show_plot, Observable};
-use super::scene::View;
+use super::scene::{View, ORBIT_STEP};
 use crate::ui::{
     file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
+    glass,
     i18n::{Msg, UiLang},
     palette::ModalFocusState,
-    theme::accent,
+    theme::{accent, amber, labeled_compact_button},
     themes::{color32, pal},
     workspace_header::{show_workspace_header_with_focus, WorkspaceHeaderConfig},
 };
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui, Vec2};
 use std::path::Path;
 use std::time::Duration;
 
@@ -24,17 +25,17 @@ enum DialogKey {
 
 pub struct Panel {
     model: Model,
-    frames: Vec<Frame>,
-    cursor: usize,
+    pub(super) frames: Vec<Frame>,
+    pub(super) cursor: usize,
     kelvin: f64,
-    playing: bool,
-    guard: bool,
+    pub(super) playing: bool,
+    pub(super) guard: bool,
     observable: Observable,
     export_to_cursor: bool,
-    view: View,
+    pub(super) view: View,
     dialogs: AsyncDialogRunner<DialogKey>,
-    notice: String,
-    notice_is_error: bool,
+    pub(super) notice: String,
+    pub(super) notice_is_error: bool,
 }
 
 impl Panel {
@@ -50,7 +51,7 @@ impl Panel {
             guard: false,
             observable: Observable::MeanCc,
             export_to_cursor: false,
-            view: View::new(),
+            view: View::default(),
             dialogs: AsyncDialogRunner::new(),
             notice: String::new(),
             notice_is_error: false,
@@ -210,6 +211,25 @@ impl Panel {
                 self.view.elevation = 0.18;
                 self.view.zoom = 1.;
             }
+            let step = Vec2::new(26., 24.);
+            if labeled_compact_button(ui, "←", lang.tr(Msg::OrbitLeftLeft), step).clicked() {
+                self.view.orbit_step(-ORBIT_STEP, 0.);
+            }
+            if labeled_compact_button(ui, "→", lang.tr(Msg::OrbitRightRight), step).clicked() {
+                self.view.orbit_step(ORBIT_STEP, 0.);
+            }
+            if labeled_compact_button(ui, "↑", lang.tr(Msg::OrbitUpUp), step).clicked() {
+                self.view.orbit_step(0., -ORBIT_STEP);
+            }
+            if labeled_compact_button(ui, "↓", lang.tr(Msg::OrbitDownDown), step).clicked() {
+                self.view.orbit_step(0., ORBIT_STEP);
+            }
+            if labeled_compact_button(ui, "−", lang.tr(Msg::ZoomOut), step).clicked() {
+                self.view.zoom_step(-1.);
+            }
+            if labeled_compact_button(ui, "+", lang.tr(Msg::ZoomInPlus), step).clicked() {
+                self.view.zoom_step(1.);
+            }
             ui.separator();
             if ui
                 .add_enabled(!self.busy(), egui::Button::new(lang.tr(Msg::DeepmdLoadXyz)))
@@ -246,18 +266,16 @@ impl Panel {
         ui.horizontal_wrapped(|ui| {
             ui.weak(lang.tr(Msg::DeepmdScope));
             if self.guard {
-                ui.colored_label(Color32::from_rgb(238, 140, 57), lang.tr(Msg::DeepmdWarning));
+                let text = lang.tr(Msg::DeepmdWarning);
+                glass::a11y_live_region(&ui.colored_label(amber(), text), true, text);
             }
             if self.cursor == MAX_STEPS {
-                ui.strong(lang.tr(Msg::DeepmdLimit));
+                let text = lang.tr(Msg::DeepmdLimit);
+                glass::a11y_live_region(&ui.strong(text), false, text);
             }
         });
         if !self.notice.is_empty() {
-            if self.notice_is_error {
-                ui.colored_label(Color32::from_rgb(238, 110, 90), &self.notice);
-            } else {
-                ui.label(&self.notice);
-            }
+            glass::a11y_live_region(&ui.label(&self.notice), self.notice_is_error, &self.notice);
         }
         let f = &self.frames[self.cursor];
         let h = (available - 300.).max(180.);

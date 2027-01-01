@@ -304,3 +304,5 @@ fn panel_renders_all_observables_and_handles_keyboard_stepping() {
     assert!(!panel.playing());
     assert_eq!(panel.cursor(), before);
 }
+
+mod a11y;
