@@ -2,14 +2,13 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::bonds::split_pair_name;
 use super::electrostatics::ElectrostaticsField;
-use super::modes::{BarostatMode, IntegratorMode, ThermostatMode};
-use super::particle_field::{parse_particle_field, ParticleField};
-use super::schema::{ForceKind, SimulationConfig};
-use super::sim_field::{parse_sim_field, parse_size_axis, SimField};
-use super::spatial::BoundaryMode;
-use super::MAX_PASSES_PER_FRAME;
+use super::param_path::{CanonicalParamPath, ThreeBodyScopeMatch};
+use super::particle_field::ParticleField;
+use super::schema::{ForceKind, SimSettings, SimulationConfig};
+use super::sim_field::SimField;
+
+pub use super::sim_field::SimSettingsOverrides;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LiveParamSpec {
@@ -18,57 +17,6 @@ pub struct LiveParamSpec {
     pub min: f32,
     pub max: f32,
     pub default: f32,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct SimSettingsOverrides {
-    pub dt: Option<f32>,
-    pub max_velocity: Option<f32>,
-    pub max_force: Option<f32>,
-    pub target_velocity: Option<f32>,
-    pub target_velocity_strength: Option<f32>,
-    pub passes_per_frame: Option<u32>,
-    pub boundary: Option<BoundaryMode>,
-    pub integrator: Option<IntegratorMode>,
-    pub thermostat: Option<ThermostatMode>,
-    pub langevin_gamma: Option<f32>,
-    pub barostat: Option<BarostatMode>,
-    pub target_pressure: Option<f32>,
-    pub barostat_tau: Option<f32>,
-    pub compressibility: Option<f32>,
-    pub barostat_every: Option<u32>,
-    pub wall_sigma: Option<f32>,
-    pub wall_epsilon: Option<f32>,
-    pub cutoff_r: Option<f32>,
-    pub cutoff_d: Option<f32>,
-}
-
-impl SimSettingsOverrides {
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
-    pub fn override_count(&self) -> usize {
-        usize::from(self.dt.is_some())
-            + usize::from(self.max_velocity.is_some())
-            + usize::from(self.max_force.is_some())
-            + usize::from(self.target_velocity.is_some())
-            + usize::from(self.target_velocity_strength.is_some())
-            + usize::from(self.passes_per_frame.is_some())
-            + usize::from(self.boundary.is_some())
-            + usize::from(self.integrator.is_some())
-            + usize::from(self.thermostat.is_some())
-            + usize::from(self.langevin_gamma.is_some())
-            + usize::from(self.barostat.is_some())
-            + usize::from(self.target_pressure.is_some())
-            + usize::from(self.barostat_tau.is_some())
-            + usize::from(self.compressibility.is_some())
-            + usize::from(self.barostat_every.is_some())
-            + usize::from(self.wall_sigma.is_some())
-            + usize::from(self.wall_epsilon.is_some())
-            + usize::from(self.cutoff_r.is_some())
-            + usize::from(self.cutoff_d.is_some())
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -88,118 +36,6 @@ impl RuntimeOverrides {
     }
 }
 
-/// Unified parsed parameter path shared by reflection, YAML canonicalization, and serialization.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CanonicalParamPath<'a> {
-    Simulation(SimField),
-    Particle {
-        species: &'a str,
-        field: ParticleField,
-    },
-    Pairwise {
-        kind: ForceKind,
-        pair: [String; 2],
-        param: &'a str,
-    },
-    ThreeBody {
-        kind: ForceKind,
-        scope: ThreeBodyScopeMatch,
-        param: &'a str,
-    },
-    Individual {
-        kind: ForceKind,
-        target: Option<&'a str>,
-        param: &'a str,
-    },
-    Electrostatics(ElectrostaticsField),
-}
-
-impl<'a> CanonicalParamPath<'a> {
-    pub(crate) fn parse(path: &'a str, species_names: &[String]) -> Option<Self> {
-        let parts: Vec<&str> = path.split('.').collect();
-        match parts.as_slice() {
-            ["simulation", field] => parse_sim_field(field).map(Self::Simulation),
-            ["simulation", size, axis] if normalize_ident(size) == "size" => {
-                parse_size_axis(axis).map(Self::Simulation)
-            }
-            ["electrostatics", field] => {
-                ElectrostaticsField::parse(field).map(Self::Electrostatics)
-            }
-            ["particles", species, field] => {
-                if !species_names.iter().any(|s| s == species) {
-                    return None;
-                }
-                parse_particle_field(field).map(|field| Self::Particle { species, field })
-            }
-            ["interactions", force, param] => {
-                let kind = ForceKind::from_yaml_name(force)?;
-                kind.is_individual().then_some(Self::Individual {
-                    kind,
-                    target: None,
-                    param,
-                })
-            }
-            ["interactions", first, second, param] => {
-                let (kind, scope_str) = if let Some(k) = ForceKind::from_yaml_name(first) {
-                    (k, *second)
-                } else {
-                    (ForceKind::from_yaml_name(second)?, *first)
-                };
-                if kind.is_pairwise() {
-                    let (a, b) = split_pair_name(scope_str, species_names)?;
-                    Some(Self::Pairwise {
-                        kind,
-                        pair: [a, b],
-                        param,
-                    })
-                } else if kind.is_three_body() {
-                    let scope = parse_three_body_scope(scope_str, species_names)?;
-                    Some(Self::ThreeBody { kind, scope, param })
-                } else if kind.is_individual() {
-                    let target = if matches!(scope_str, "global" | "all" | "*") {
-                        None
-                    } else {
-                        Some(scope_str)
-                    };
-                    Some(Self::Individual {
-                        kind,
-                        target,
-                        param,
-                    })
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn to_canonical_string(&self) -> String {
-        match self {
-            Self::Simulation(field) => field.canonical_path().to_string(),
-            Self::Particle { species, field } => {
-                format!("particles.{species}.{}", field.canonical_name())
-            }
-            Self::Pairwise { kind, pair, param } => {
-                SimulationConfig::canonical_pair_param_path(pair, *kind, param)
-            }
-            Self::ThreeBody { kind, scope, param } => {
-                let scope_str = match scope {
-                    ThreeBodyScopeMatch::Global => "global".to_string(),
-                    ThreeBodyScopeMatch::Triplet([a, b, c]) => format!("{a}-{b}-{c}"),
-                };
-                format!("interactions.{}.{scope_str}.{param}", kind.canonical_name())
-            }
-            Self::Individual {
-                kind,
-                target,
-                param,
-            } => SimulationConfig::canonical_indiv_param_path(*target, *kind, param),
-            Self::Electrostatics(field) => format!("electrostatics.{}", field.key()),
-        }
-    }
-}
-
 enum ParamTarget<'a> {
     Simulation(SimField),
     Particle { index: usize, field: ParticleField },
@@ -209,89 +45,96 @@ enum ParamTarget<'a> {
     Electrostatics(ElectrostaticsField),
 }
 
+impl SimSettings {
+    /// Exhaustive comparison of force-affecting simulation settings.
+    ///
+    /// Adding any field to `SimSettings` will fail to compile here until it is explicitly
+    /// classified as force-affecting or ignored.
+    fn force_parameters_differ(&self, other: &Self) -> bool {
+        let Self {
+            size,
+            boundary,
+            three_dimensions,
+            min_grid_size,
+            neighbor_skin,
+            max_force,
+            compensated_drift,
+            magnetic_rotation,
+            wall_sigma,
+            wall_epsilon,
+            cutoff_r,
+            cutoff_d,
+            // Non-force-affecting settings (integration, thermostat, barostat, init, scheduling):
+            count: _,
+            conversion_rate: _,
+            dt: _,
+            max_velocity: _,
+            target_velocity: _,
+            target_velocity_strength: _,
+            passes_per_frame: _,
+            integrator: _,
+            thermostat: _,
+            langevin_gamma: _,
+            thermostat_tau: _,
+            remove_drift: _,
+            force_tolerance: _,
+            barostat: _,
+            target_pressure: _,
+            barostat_tau: _,
+            compressibility: _,
+            barostat_every: _,
+            init_temperature: _,
+            initial_lattice: _,
+            initial_core_scale: _,
+            initial_cell: _,
+        } = self;
+
+        *size != other.size
+            || *boundary != other.boundary
+            || *three_dimensions != other.three_dimensions
+            || *min_grid_size != other.min_grid_size
+            || *neighbor_skin != other.neighbor_skin
+            || *max_force != other.max_force
+            || *compensated_drift != other.compensated_drift
+            || *magnetic_rotation != other.magnetic_rotation
+            || (*wall_sigma, *wall_epsilon) != (other.wall_sigma, other.wall_epsilon)
+            || (*cutoff_r, *cutoff_d) != (other.cutoff_r, other.cutoff_d)
+    }
+}
+
 impl SimulationConfig {
     /// Whether replacing this configuration invalidates cached forces at fixed positions.
+    ///
+    /// Uses exhaustive struct destructuring on both `SimulationConfig` and `SimSettings` so
+    /// newly added fields fail compilation until explicitly classified.
     pub fn force_parameters_differ(&self, other: &Self) -> bool {
-        let (prev, next) = (&self.simulation, &other.simulation);
-        prev.size != next.size
-            || prev.boundary != next.boundary
-            || prev.three_dimensions != next.three_dimensions
-            || prev.min_grid_size != next.min_grid_size
-            || prev.neighbor_skin != next.neighbor_skin
-            || prev.max_force != next.max_force
-            || prev.compensated_drift != next.compensated_drift
-            || prev.magnetic_rotation != next.magnetic_rotation
-            || (prev.wall_sigma, prev.wall_epsilon) != (next.wall_sigma, next.wall_epsilon)
-            || (prev.cutoff_r, prev.cutoff_d) != (next.cutoff_r, next.cutoff_d)
-            || self.particles != other.particles
-            || self.pairwise != other.pairwise
-            || self.three_body != other.three_body
-            || self.individual != other.individual
-            || self.electrostatics != other.electrostatics
+        let Self {
+            simulation,
+            particles,
+            pairwise,
+            three_body,
+            individual,
+            electrostatics,
+            // Non-force-affecting metadata and auxiliary schedules:
+            name: _,
+            description: _,
+            annealing: _,
+            reactions: _,
+            bond_rules: _,
+            live_params: _,
+        } = self;
+
+        simulation.force_parameters_differ(&other.simulation)
+            || *particles != other.particles
+            || *pairwise != other.pairwise
+            || *three_body != other.three_body
+            || *individual != other.individual
+            || *electrostatics != other.electrostatics
     }
 
     pub fn apply_overrides(&self, overrides: &RuntimeOverrides) -> Self {
         let mut cfg = self.clone();
-        let s = &mut cfg.simulation;
-        let o = &overrides.sim;
-        if let Some(v) = o.dt {
-            s.dt = v;
-        }
-        if let Some(v) = o.max_velocity {
-            s.max_velocity = v;
-        }
-        if let Some(v) = o.max_force {
-            s.max_force = v;
-        }
-        if let Some(v) = o.target_velocity {
-            s.target_velocity = v;
-        }
-        if let Some(v) = o.target_velocity_strength {
-            s.target_velocity_strength = v;
-        }
-        if let Some(v) = o.passes_per_frame {
-            s.passes_per_frame = v;
-        }
-        s.passes_per_frame = s.passes_per_frame.clamp(1, MAX_PASSES_PER_FRAME);
-        if let Some(v) = o.boundary {
-            s.boundary = v;
-        }
-        if let Some(v) = o.integrator {
-            s.integrator = v;
-        }
-        if let Some(v) = o.thermostat {
-            s.thermostat = v;
-        }
-        if let Some(v) = o.langevin_gamma {
-            s.langevin_gamma = v;
-        }
-        if let Some(v) = o.barostat {
-            s.barostat = v;
-        }
-        if let Some(v) = o.target_pressure {
-            s.target_pressure = v;
-        }
-        if let Some(v) = o.barostat_tau {
-            s.barostat_tau = v;
-        }
-        if let Some(v) = o.compressibility {
-            s.compressibility = v;
-        }
-        if let Some(v) = o.barostat_every {
-            s.barostat_every = v;
-        }
-        if let Some(v) = o.wall_sigma {
-            s.wall_sigma = v;
-        }
-        if let Some(v) = o.wall_epsilon {
-            s.wall_epsilon = v;
-        }
-        if let Some(v) = o.cutoff_r {
-            s.cutoff_r = v;
-        }
-        if let Some(v) = o.cutoff_d {
-            s.cutoff_d = v;
-        }
+        cfg.simulation.apply_typed_overrides(&overrides.sim);
         for (path, val) in &overrides.params {
             cfg.set_param_by_path(path, *val);
         }
@@ -412,13 +255,7 @@ impl SimulationConfig {
         match target {
             ParamTarget::Simulation(field) => self.simulation.set_field(field, value),
             ParamTarget::Particle { index, field } => {
-                let sp = &mut self.particles[index];
-                match field {
-                    ParticleField::Radius => sp.def.radius = value,
-                    ParticleField::Mass => sp.def.mass = value.max(1e-4),
-                    ParticleField::Charge => sp.def.charge = value,
-                    ParticleField::Distribution => sp.def.distribution = value.max(0.0),
-                }
+                self.particles[index].def.set_field(field, value);
             }
             ParamTarget::Pairwise { index, param } => {
                 set_param_case_insensitive(&mut self.pairwise[index].params, param, value);
@@ -441,15 +278,7 @@ impl SimulationConfig {
     pub fn get_param_by_path(&self, path: &str) -> Option<f32> {
         match self.resolve_param_path(path)? {
             ParamTarget::Simulation(field) => self.simulation.field(field),
-            ParamTarget::Particle { index, field } => {
-                let sp = &self.particles[index];
-                Some(match field {
-                    ParticleField::Radius => sp.def.radius,
-                    ParticleField::Mass => sp.def.mass,
-                    ParticleField::Charge => sp.def.charge,
-                    ParticleField::Distribution => sp.def.distribution,
-                })
-            }
+            ParamTarget::Particle { index, field } => Some(self.particles[index].def.field(field)),
             ParamTarget::Pairwise { index, param } => {
                 get_param_case_insensitive(&self.pairwise[index].params, param)
             }
@@ -461,60 +290,6 @@ impl SimulationConfig {
             }
             ParamTarget::Electrostatics(field) => self.electrostatics.as_ref()?.field(field),
         }
-    }
-}
-
-/// Parsed three-body scope matching `parse_interactions` semantics.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ThreeBodyScopeMatch {
-    Global,
-    Triplet([String; 3]),
-}
-
-/// Parses a three-body scope string (`"global"`, `"all"`, `"*"`, `"A-B-C"`, `"A-B"`, or `"A"`).
-pub(crate) fn parse_three_body_scope(
-    scope: &str,
-    species_names: &[String],
-) -> Option<ThreeBodyScopeMatch> {
-    let scope = scope.trim();
-    if matches!(scope, "global" | "all" | "*") {
-        return Some(ThreeBodyScopeMatch::Global);
-    }
-    // Exact species names may contain dashes, so match them before splitting.
-    if species_names.iter().any(|s| s == scope) {
-        return Some(ThreeBodyScopeMatch::Triplet(std::array::from_fn(|_| {
-            scope.to_string()
-        })));
-    }
-    // Serialization expands a one-species shorthand to name-name-name.
-    if let Some(name) = species_names.iter().find(|name| {
-        name.contains('-')
-            && scope
-                .strip_prefix(name.as_str())
-                .and_then(|rest| rest.strip_prefix('-'))
-                .and_then(|rest| rest.strip_prefix(name.as_str()))
-                .and_then(|rest| rest.strip_prefix('-'))
-                == Some(name.as_str())
-    }) {
-        return Some(ThreeBodyScopeMatch::Triplet(std::array::from_fn(|_| {
-            name.clone()
-        })));
-    }
-    let parts: Vec<&str> = scope.split('-').map(str::trim).collect();
-    if parts.len() == 3 && parts.iter().all(|p| !p.is_empty()) {
-        Some(ThreeBodyScopeMatch::Triplet([
-            parts[0].to_string(),
-            parts[1].to_string(),
-            parts[2].to_string(),
-        ]))
-    } else if parts.len() == 2 && parts.iter().all(|p| !p.is_empty()) {
-        Some(ThreeBodyScopeMatch::Triplet([
-            parts[0].to_string(),
-            parts[1].to_string(),
-            parts[1].to_string(),
-        ]))
-    } else {
-        None
     }
 }
 
@@ -568,75 +343,7 @@ fn set_param_case_insensitive(params: &mut BTreeMap<String, f32>, key: &str, val
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn exact_hyphenated_species_takes_precedence_over_three_body_shorthand() {
-        let names = vec!["A-B".to_string()];
-        for scope in [" A-B ", "A-B-A-B-A-B"] {
-            assert_eq!(
-                parse_three_body_scope(scope, &names),
-                Some(ThreeBodyScopeMatch::Triplet(std::array::from_fn(
-                    |_| "A-B".to_string()
-                )))
-            );
-        }
-    }
-
-    #[test]
-    fn canonical_param_path_normalizes_sim_size_particle_and_interactions() {
-        let species = vec!["Si".to_string(), "O".to_string()];
-
-        assert_eq!(
-            CanonicalParamPath::parse("simulation.dt", &species)
-                .map(|p| p.to_canonical_string())
-                .as_deref(),
-            Some("simulation.dT")
-        );
-        assert_eq!(
-            CanonicalParamPath::parse("simulation.dT", &species)
-                .map(|p| p.to_canonical_string())
-                .as_deref(),
-            Some("simulation.dT")
-        );
-        assert_eq!(
-            CanonicalParamPath::parse("simulation.size.x", &species)
-                .map(|p| p.to_canonical_string())
-                .as_deref(),
-            Some("simulation.size.width")
-        );
-        assert_eq!(
-            CanonicalParamPath::parse("simulation.size.width", &species)
-                .map(|p| p.to_canonical_string())
-                .as_deref(),
-            Some("simulation.size.width")
-        );
-        assert_eq!(
-            CanonicalParamPath::parse("particles.Si.Mass", &species)
-                .map(|p| p.to_canonical_string())
-                .as_deref(),
-            Some("particles.Si.mass")
-        );
-        assert_eq!(
-            CanonicalParamPath::parse("particles.Unknown.mass", &species),
-            None
-        );
-        assert_eq!(
-            CanonicalParamPath::parse("interactions.stillinger_weber.Si.lambda", &species)
-                .map(|p| p.to_canonical_string())
-                .as_deref(),
-            Some("interactions.stillinger_weber.Si-Si-Si.lambda")
-        );
-        assert_eq!(
-            CanonicalParamPath::parse("interactions.stillinger_weber.Typo.lambda", &species),
-            None
-        );
-        assert_eq!(
-            CanonicalParamPath::parse("interactions.gravity.force", &species)
-                .map(|p| p.to_canonical_string())
-                .as_deref(),
-            Some("interactions.gravity.global.force")
-        );
-    }
+    use crate::config::BoundaryMode;
 
     #[test]
     fn sim_settings_override_count_tracks_each_field() {

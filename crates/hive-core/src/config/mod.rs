@@ -3,6 +3,7 @@ mod cell;
 mod electrostatics;
 mod gpu_pack;
 mod modes;
+mod param_path;
 mod particle_field;
 mod reflection;
 mod schema;
@@ -14,13 +15,15 @@ pub use bonds::{parse_hex_color, split_pair_name, BondRule, BondStyle, ResolvedB
 pub use cell::{CellSite, InitialCell};
 pub use electrostatics::{Electrostatics, ElectrostaticsMethod};
 pub use modes::{BarostatMode, IntegratorMode, ThermostatMode};
+pub(crate) use param_path::{parse_three_body_scope, CanonicalParamPath, ThreeBodyScopeMatch};
+pub(crate) use particle_field::ParticleField;
 pub use reflection::{normalize_ident, LiveParamSpec, RuntimeOverrides, SimSettingsOverrides};
-pub(crate) use reflection::{parse_three_body_scope, CanonicalParamPath, ThreeBodyScopeMatch};
 pub use schema::{
     should_run_reactions, AnnealStage, ConversionDef, ForceKind, IndividualForceRule,
     PairwiseForceRule, ParticleDef, ReactionDef, SimSettings, SimulationConfig, SpeciesSpec,
     ThreeBodyForceRule,
 };
+pub(crate) use sim_field::{FiniteCheck, SimField, YamlEmission};
 pub use spatial::{BoundaryMode, BoxSize, MAX_GRID_CELLS};
 
 /// Maximum number of particles allowed by default in a simulation configuration.
