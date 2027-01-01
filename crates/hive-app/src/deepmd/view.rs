@@ -1,6 +1,8 @@
-use super::command::export;
-use super::dynamics::{Frame, LINKS, MAX_STEPS};
+use super::command::{export, load_xyz_frame, read_run_dir};
+use super::dynamics::{chair, Frame, MAX_STEPS};
 use super::network::Model;
+use super::plot::{show_plot, Observable};
+use super::scene::View;
 use crate::ui::{
     file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
     i18n::{Msg, UiLang},
@@ -9,8 +11,16 @@ use crate::ui::{
     themes::{color32, pal},
     workspace_header::{show_workspace_header_with_focus, WorkspaceHeaderConfig},
 };
-use egui::{Align2, Color32, FontId, Pos2, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, RichText, Ui};
+use std::path::Path;
 use std::time::Duration;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum DialogKey {
+    Export,
+    LoadXyz,
+    LoadRun,
+}
 
 pub struct Panel {
     model: Model,
@@ -19,17 +29,12 @@ pub struct Panel {
     kelvin: f64,
     playing: bool,
     guard: bool,
+    observable: Observable,
+    export_to_cursor: bool,
     view: View,
-    dialogs: AsyncDialogRunner<()>,
+    dialogs: AsyncDialogRunner<DialogKey>,
     notice: String,
-}
-
-struct View {
-    yaw: f32,
-    elevation: f32,
-    zoom: f32,
-    hydrogen: bool,
-    forces: bool,
+    notice_is_error: bool,
 }
 
 impl Panel {
@@ -43,19 +48,19 @@ impl Panel {
             kelvin: 300.,
             playing: true,
             guard: false,
-            view: View {
-                yaw: -0.27,
-                elevation: 0.54,
-                zoom: 1.,
-                hydrogen: true,
-                forces: false,
-            },
+            observable: Observable::MeanCc,
+            export_to_cursor: false,
+            view: View::new(),
             dialogs: AsyncDialogRunner::new(),
             notice: String::new(),
+            notice_is_error: false,
         }
     }
     pub fn busy(&self) -> bool {
         self.dialogs.has_active()
+    }
+    fn can_step(&self) -> bool {
+        self.cursor < MAX_STEPS && (!self.guard || self.cursor + 1 < self.frames.len())
     }
     fn restart(&mut self) {
         self.frames.clear();
@@ -64,8 +69,9 @@ impl Panel {
         self.cursor = 0;
         self.guard = false;
         self.notice.clear();
+        self.notice_is_error = false;
     }
-    fn advance(&mut self) {
+    pub(super) fn advance(&mut self) {
         if self.cursor + 1 < self.frames.len() {
             self.cursor += 1;
             return;
@@ -82,10 +88,87 @@ impl Panel {
             self.playing = false;
         }
     }
+    pub(super) fn step_backward(&mut self) {
+        if self.cursor > 0 {
+            self.playing = false;
+            self.cursor -= 1;
+        }
+    }
+    pub(super) fn step_forward(&mut self) {
+        if self.can_step() {
+            self.playing = false;
+            self.advance();
+        }
+    }
+    pub(super) fn handle_export(&mut self, parent_dir: &Path) {
+        let mut dir = parent_dir.join("cyclohexane-deepmd");
+        for i in 2..=1000 {
+            if !dir.exists() {
+                break;
+            }
+            dir = parent_dir.join(format!("cyclohexane-deepmd-{i}"));
+        }
+        let slice = if self.export_to_cursor {
+            &self.frames[..=self.cursor]
+        } else {
+            &self.frames[..]
+        };
+        match export(&dir, slice) {
+            Ok(()) => {
+                let count = slice.len();
+                let total = self.frames.len();
+                self.notice_is_error = false;
+                self.notice = if self.export_to_cursor && count < total {
+                    format!(
+                        "Exported {count}/{total} frames (up to cursor) → {}",
+                        dir.display()
+                    )
+                } else {
+                    format!("Exported {count} frames → {}", dir.display())
+                };
+            }
+            Err(e) => {
+                self.notice_is_error = true;
+                self.notice = format!("{e:#}");
+            }
+        }
+    }
+    pub(super) fn handle_load_xyz(&mut self, path: &Path) {
+        match load_xyz_frame(&self.model, path) {
+            Ok(frame) => {
+                self.frames = vec![frame];
+                self.cursor = 0;
+                self.playing = false;
+                self.guard = false;
+                self.notice_is_error = false;
+                self.notice = format!("Loaded XYZ (1 frame) ← {}", path.display());
+            }
+            Err(e) => {
+                self.notice_is_error = true;
+                self.notice = format!("Load XYZ failed: {e:#}");
+            }
+        }
+    }
+    pub(super) fn handle_load_run(&mut self, dir: &Path) {
+        match read_run_dir(&self.model, dir) {
+            Ok(frames) => {
+                let count = frames.len();
+                self.frames = frames;
+                self.cursor = 0;
+                self.playing = false;
+                self.guard = false;
+                self.notice_is_error = false;
+                self.notice = format!("Loaded run ({count} frames) ← {}", dir.display());
+            }
+            Err(e) => {
+                self.notice_is_error = true;
+                self.notice = format!("Load run failed: {e:#}");
+            }
+        }
+    }
     fn controls(&mut self, ui: &mut Ui, lang: UiLang) {
         ui.horizontal_wrapped(|ui| {
-            let can_step =
-                self.cursor < MAX_STEPS && (!self.guard || self.cursor + 1 < self.frames.len());
+            let can_step = self.can_step();
             let button = if self.playing {
                 Msg::DeepmdStop
             } else {
@@ -101,8 +184,7 @@ impl Panel {
                 .add_enabled(can_step, egui::Button::new(lang.tr(Msg::DeepmdStep)))
                 .clicked()
             {
-                self.playing = false;
-                self.advance();
+                self.step_forward();
             }
             if ui.button(lang.tr(Msg::DeepmdReset)).clicked() {
                 self.restart();
@@ -128,14 +210,35 @@ impl Panel {
                 self.view.elevation = 0.18;
                 self.view.zoom = 1.;
             }
+            ui.separator();
+            if ui
+                .add_enabled(!self.busy(), egui::Button::new(lang.tr(Msg::DeepmdLoadXyz)))
+                .clicked()
+            {
+                self.playing = false;
+                self.dialogs.open(
+                    DialogKey::LoadXyz,
+                    FileDialogSpec::pick_file().with_filter("XYZ", &["xyz"]),
+                    ui.ctx(),
+                );
+            }
+            if ui
+                .add_enabled(!self.busy(), egui::Button::new(lang.tr(Msg::DeepmdLoadRun)))
+                .clicked()
+            {
+                self.playing = false;
+                self.dialogs
+                    .open(DialogKey::LoadRun, FileDialogSpec::pick_folder(), ui.ctx());
+            }
             if ui
                 .add_enabled(!self.busy(), egui::Button::new(lang.tr(Msg::DeepmdExport)))
                 .clicked()
             {
                 self.playing = false;
                 self.dialogs
-                    .open((), FileDialogSpec::pick_folder(), ui.ctx());
+                    .open(DialogKey::Export, FileDialogSpec::pick_folder(), ui.ctx());
             }
+            ui.checkbox(&mut self.export_to_cursor, lang.tr(Msg::DeepmdExportCursor));
         });
     }
     fn body(&mut self, ui: &mut Ui, lang: UiLang, available: f32) {
@@ -150,10 +253,14 @@ impl Panel {
             }
         });
         if !self.notice.is_empty() {
-            ui.label(&self.notice);
+            if self.notice_is_error {
+                ui.colored_label(Color32::from_rgb(238, 110, 90), &self.notice);
+            } else {
+                ui.label(&self.notice);
+            }
         }
         let f = &self.frames[self.cursor];
-        let h = (available - 260.).max(180.);
+        let h = (available - 300.).max(180.);
         self.view.scene(ui, f, h, lang);
         ui.add_space(7.);
         ui.horizontal_wrapped(|ui| {
@@ -173,60 +280,20 @@ impl Panel {
                 lang.tr(Msg::DeepmdDelta),
                 1000. * (f.total() - self.frames[0].total())
             ));
+            ui.separator();
+            ui.monospace(format!("{}  {:.3}", lang.tr(Msg::DeepmdChair), chair(&f.x)));
         });
-        let end = self.frames.len() - 1;
-        let (space, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 90.), Sense::hover());
-        let painter = ui.painter_at(space);
-        let mut rect = space;
-        rect.max.x -= 40.;
-        rect.max.y -= 16.;
-        let y = |a: f64| rect.bottom() - rect.height() * ((a - 1.44) / 0.18) as f32;
-        let x = |i: usize| rect.left() + rect.width() * (i as f32 / end.max(100) as f32);
-        for level in [1.46, 1.53, 1.60] {
-            painter.hline(
-                rect.x_range(),
-                y(level),
-                Stroke::new(1., ui.visuals().weak_text_color().gamma_multiply(0.3)),
-            );
-            painter.text(
-                Pos2::new(space.right() - 4., y(level)),
-                Align2::RIGHT_CENTER,
-                format!("{level:.2}"),
-                FontId::monospace(11.),
-                ui.visuals().text_color(),
-            );
-        }
-        for (t, pos, align) in [
-            (0., rect.left(), Align2::LEFT_BOTTOM),
-            (
-                end.max(100) as f32 / 4.,
-                rect.center().x,
-                Align2::CENTER_BOTTOM,
-            ),
-            (end.max(100) as f32 / 2., rect.right(), Align2::RIGHT_BOTTOM),
-        ] {
-            painter.text(
-                Pos2::new(pos, space.bottom()),
-                align,
-                format!("{t} fs"),
-                FontId::monospace(11.),
-                ui.visuals().text_color(),
-            );
-        }
-        if end > 0 {
-            let points = self
-                .frames
-                .iter()
-                .map(|p| Pos2::new(x(p.step), y(p.mean_cc())))
-                .collect();
-            painter.add(egui::Shape::line(points, Stroke::new(1.6, accent())));
-        }
-        painter.circle_filled(
-            Pos2::new(x(f.step), y(f.mean_cc())),
-            4.,
-            Color32::from_rgb(255, 180, 54),
+        let plot_outcome = show_plot(
+            ui,
+            lang,
+            &self.frames,
+            &mut self.cursor,
+            &mut self.observable,
         );
+        if plot_outcome.seeked {
+            self.playing = false;
+        }
+        let end = self.frames.len() - 1;
         ui.spacing_mut().slider_width = (ui.available_width() - 250.).max(80.);
         if ui
             .add_enabled(
@@ -241,18 +308,23 @@ impl Panel {
 
     pub fn show(&mut self, ui: &mut Ui, lang: &mut UiLang, focus: &mut ModalFocusState) -> bool {
         for result in self.dialogs.poll() {
-            if let DialogResult::Selected { path, .. } = result {
-                let mut dir = path.join("cyclohexane-deepmd");
-                for i in 2..=1000 {
-                    if !dir.exists() {
-                        break;
-                    }
-                    dir = path.join(format!("cyclohexane-deepmd-{i}"));
+            if let DialogResult::Selected { key, path } = result {
+                match key {
+                    DialogKey::Export => self.handle_export(&path),
+                    DialogKey::LoadXyz => self.handle_load_xyz(&path),
+                    DialogKey::LoadRun => self.handle_load_run(&path),
                 }
-                self.notice = match export(&dir, &self.frames[..=self.cursor]) {
-                    Ok(()) => dir.display().to_string(),
-                    Err(e) => format!("{e:#}"),
-                };
+            }
+        }
+        if !self.busy()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && !ui.ctx().egui_wants_keyboard_input()
+        {
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
+                self.step_backward();
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) {
+                self.step_forward();
             }
         }
         let mut back = false;
@@ -294,121 +366,30 @@ impl Panel {
     }
 }
 
-impl View {
-    fn scene(&mut self, ui: &mut Ui, fr: &Frame, h: f32, lang: UiLang) {
-        let (rect, response) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::drag());
-        if response.dragged() {
-            let d = response.drag_delta();
-            self.yaw += d.x * 0.008;
-            self.elevation = (self.elevation + d.y * 0.008).clamp(-1.57, 1.57);
-        }
-        if response.hovered() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            self.zoom = (self.zoom * (scroll * 0.002).exp()).clamp(0.55, 2.5);
-        }
-        let paint = ui.painter_at(rect);
-        paint.rect_filled(rect, 9., Color32::from_rgb(10, 24, 43));
-        let scale = (rect.width() / 6.2).min((rect.height() - 34.) / 5.2) * self.zoom;
-        let (sy, cy) = self.yaw.sin_cos();
-        let (se, ce) = self.elevation.sin_cos();
-        let project = |xyz: [f64; 3]| {
-            let [a, b, c] = xyz.map(|v| v as f32);
-            let u = a * cy + b * sy;
-            let v = b * cy - a * sy;
-            (Vec2::new(u, -(v * se + c * ce)) * scale, c * se - v * ce)
-        };
-        let px = fr.x.map(|v| {
-            let (p, z) = project(v);
-            (rect.center() + p, z)
-        });
-        let mut shapes = Vec::with_capacity(170);
-        for (a, b) in LINKS {
-            if !self.hydrogen && b >= 6 {
-                continue;
-            }
-            let ((p, z), (q, w)) = (px[a], px[b]);
-            let line = q - p;
-            let width = if b < 6 { 0.21 } else { 0.14 };
-            for k in 0..8 {
-                let t = k as f32 / 8.;
-                let seg = [p + line * t, p + line * (t + 0.13)];
-                let mut layers = Vec::with_capacity(8);
-                for level in 0..8 {
-                    let light = level as f32 / 8.;
-                    let channels = if b < 6 {
-                        [45. + 90. * light, 82. + 103. * light, 135. + 107. * light]
-                    } else {
-                        [102. + 107. * light, 133. + 99. * light, 163. + 91. * light]
-                    };
-                    let [r, g, b] = channels.map(|v| v as u8);
-                    let delta = line.normalized().rot90() * scale * width * 0.18 * light;
-                    layers.push(egui::Shape::line_segment(
-                        [seg[0] + delta, seg[1] + delta],
-                        Stroke::new(scale * width * (1. - light), Color32::from_rgb(r, g, b)),
-                    ));
-                }
-                shapes.push((z + (w - z) * (t + 0.0625), egui::Shape::Vec(layers)));
-            }
-        }
-        for (i, &(p, z)) in px.iter().enumerate() {
-            if !self.hydrogen && i >= 6 {
-                continue;
-            }
-            let r = if i < 6 { 0.408 } else { 0.253 };
-            let sphere = atom_shapes(p, i, scale, r);
-            shapes.push((z + r * 0.94, egui::Shape::Vec(sphere)));
-        }
-        shapes.sort_by(|a, b| a.0.total_cmp(&b.0));
-        paint.extend(shapes.into_iter().map(|s| s.1));
-        if self.forces {
-            for (i, &(p, _)) in px.iter().enumerate() {
-                if self.hydrogen || i < 6 {
-                    let vec = project(fr.f[i]).0 * 0.24;
-                    if vec.length() > 2. {
-                        paint.arrow(p, vec, Stroke::new(2., Color32::from_rgb(255, 187, 87)));
-                    }
-                }
-            }
-        }
-        let fg = Color32::from_rgb(189, 215, 240);
-        paint.text(
-            rect.left_top() + Vec2::splat(15.),
-            Align2::LEFT_TOP,
-            "NVE   /   0.5 fs   /   PBE · def2-SVP",
-            FontId::monospace(14.),
-            fg,
-        );
-        paint.text(
-            rect.left_bottom() + Vec2::new(15., -14.),
-            Align2::LEFT_BOTTOM,
-            lang.tr(Msg::DeepmdDrag),
-            FontId::proportional(14.),
-            fg,
-        );
+#[cfg(test)]
+impl Panel {
+    pub(super) fn frames(&self) -> &[Frame] {
+        &self.frames
     }
-}
-
-fn atom_shapes(p: Pos2, i: usize, scale: f32, r: f32) -> Vec<egui::Shape> {
-    let mut sphere = vec![];
-    for k in 0..28 {
-        let t = k as f32 / 28.;
-        let color = if i < 6 {
-            [36. + 65. * t, 78. + 106. * t, 151. + 102. * t]
-        } else {
-            [143. + 113. * t, 173. + 83. * t, 204. + 52. * t]
-        };
-        let [red, green, blue] = color.map(|v| v as u8);
-        sphere.push(egui::Shape::circle_filled(
-            p - Vec2::new(0.32, 0.48) * scale * r * t,
-            scale * r * (1. - t),
-            Color32::from_rgb(red, green, blue),
-        ));
+    pub(super) fn cursor(&self) -> usize {
+        self.cursor
     }
-    sphere.push(egui::Shape::circle_filled(
-        p - Vec2::new(0.26, 0.40) * scale * r,
-        scale * r * 0.11,
-        Color32::from_white_alpha(180),
-    ));
-    sphere
+    pub(super) fn set_cursor(&mut self, cursor: usize) {
+        self.cursor = cursor.min(self.frames.len().saturating_sub(1));
+    }
+    pub(super) fn set_export_to_cursor(&mut self, enabled: bool) {
+        self.export_to_cursor = enabled;
+    }
+    pub(super) fn notice(&self) -> &str {
+        &self.notice
+    }
+    pub(super) fn notice_is_error(&self) -> bool {
+        self.notice_is_error
+    }
+    pub(super) fn playing(&self) -> bool {
+        self.playing
+    }
+    pub(super) fn set_observable(&mut self, observable: Observable) {
+        self.observable = observable;
+    }
 }
