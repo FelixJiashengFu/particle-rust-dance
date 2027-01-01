@@ -175,19 +175,24 @@ class SamplingTests(unittest.TestCase):
         self.assertEqual((run["n"], run["first_step"], run["last_step"]), (17, 0, 64))
         self.assertGreater(run["sem"], 0)
 
-    def _write_thermo(self, name, n=64, stride=4, dt=0.008):
+    def _write_thermo(self, name, n=64, stride=4, dt=0.008, *, include_volume=False, empty_vol_idx=None):
         path = self.folder / name
         with path.open("w", encoding="utf-8") as f:
-            print("step,time,kinetic_energy,potential_energy,total_energy,temperature,msqv,pressure", file=f)
+            header = "step,time,kinetic_energy,potential_energy,total_energy,temperature,msqv,pressure"
+            if include_volume:
+                header += ",volume"
+            print(header, file=f)
             pe = self.rng.normal(-2.0, 0.2, size=n)
             temp = self.rng.normal(0.8, 0.05, size=n)
             press = self.rng.normal(0.5, 0.1, size=n)
+            vol = self.rng.normal(125.0, 2.5, size=n)
             ke = 1.5 * temp
             for i in range(n):
-                print(
-                    f"{stride * i},{i * dt:.8f},{ke[i]},{pe[i]},{ke[i] + pe[i]},{temp[i]},1.0,{press[i]}",
-                    file=f,
-                )
+                line = f"{stride * i},{i * dt:.8f},{ke[i]},{pe[i]},{ke[i] + pe[i]},{temp[i]},1.0,{press[i]}"
+                if include_volume:
+                    cell = "" if empty_vol_idx == i else f"{vol[i]}"
+                    line += f",{cell}"
+                print(line, file=f)
         return path
 
     def _write_order(self, name, dim=3, n=12, stride=16, dt=0.032, missing_idx=None):
@@ -308,6 +313,24 @@ class SamplingTests(unittest.TestCase):
         self.assertAlmostEqual(mixed["ensemble_sem"], 1.0)
         self.assertIsNone(mixed["within_chain_sem"])
         json.dumps(mixed, allow_nan=False)
+
+    def test_diagnose_bundle_optional_volume_column(self):
+        nvt1 = self._write_thermo("nvt-1.csv")
+        nvt2 = self._write_thermo("nvt-2.csv")
+        nvt_bundle = diagnose_bundle([nvt1, nvt2])
+        self.assertNotIn("volume", nvt_bundle["observables"])
+
+        npt1 = self._write_thermo("npt-1.csv", include_volume=True)
+        npt2 = self._write_thermo("npt-2.csv", include_volume=True)
+        npt_bundle = diagnose_bundle([npt1, npt2])
+        self.assertIn("volume", npt_bundle["observables"])
+        self.assertEqual(len(npt_bundle["observables"]["volume"]["runs"]), 2)
+        self.assertIsNotNone(npt_bundle["observables"]["volume"]["replicas"]["rhat"])
+
+        # Empty volume cell or mixed NVT/NPT seeds skips optional volume cleanly
+        bad_vol = self._write_thermo("npt-bad.csv", include_volume=True, empty_vol_idx=5)
+        self.assertNotIn("volume", diagnose_bundle([npt1, bad_vol])["observables"])
+        self.assertNotIn("volume", diagnose_bundle([npt1, nvt2])["observables"])
 
 
 if __name__ == "__main__":

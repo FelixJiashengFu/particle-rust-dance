@@ -106,7 +106,9 @@ def _write_json(path: Path, payload: Any) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def make_synthetic_sweep_bundle(root: Path, name: str = "synth-sweep") -> Path:
+def make_synthetic_sweep_bundle(
+    root: Path, name: str = "synth-sweep", *, include_volume: bool = False
+) -> Path:
     bundle = root / name
     bundle.mkdir(parents=True, exist_ok=True)
     seeds = [17, 42]
@@ -121,24 +123,28 @@ def make_synthetic_sweep_bundle(root: Path, name: str = "synth-sweep") -> Path:
             _write_json(bundle / rf, {"seed": seed, "condition_index": c_idx})
             with (bundle / tf).open("w", encoding="utf-8", newline="") as handle:
                 writer = csv.writer(handle)
-                writer.writerow(
-                    [
-                        "step",
-                        "time",
-                        "potential_energy",
-                        "temperature",
-                        "pressure",
-                        "kinetic_energy",
-                        "total_energy",
-                    ]
-                )
+                cols = [
+                    "step",
+                    "time",
+                    "potential_energy",
+                    "temperature",
+                    "pressure",
+                    "kinetic_energy",
+                    "total_energy",
+                ]
+                if include_volume:
+                    cols.append("volume")
+                writer.writerow(cols)
                 for i in range(16):
                     osc = 0.05 * math.sin(i * 0.7 + seed * 0.1 + c_idx)
                     pe = -1.5 - 0.2 * c_idx + osc
                     temp = 0.8 + 0.3 * c_idx + 0.04 * math.cos(i * 0.6 + seed * 0.1)
                     pres = 0.5 + 0.1 * c_idx + 0.03 * osc
                     ke = 1.2 * temp
-                    writer.writerow([i * 4, f"{i * 0.01:.8f}", pe, temp, pres, ke, pe + ke])
+                    row: list[Any] = [i * 4, f"{i * 0.01:.8f}", pe, temp, pres, ke, pe + ke]
+                    if include_volume:
+                        row.append(120.0 + 5.0 * c_idx + 1.5 * osc)
+                    writer.writerow(row)
         conditions.append(
             {
                 "condition_index": c_idx,
@@ -384,10 +390,16 @@ def assert_mcp_sweep_and_lab_multi_observable(case: unittest.TestCase, root: Pat
         case.assertEqual(d2_page["conditions"][0]["status"], "unavailable")
         case.assertEqual(d2_page["conditions"][0]["reason"], "skipped_incomplete_metric")
 
-        with case.assertRaises(ValueError):
-            sampling_diagnostics_data(root_fd, "mcp-multi-lab", column="nonexistent")
-        with case.assertRaises(ValueError):
+        from research_mcp_pkg.io import QueryValidationError
+
+        with case.assertRaises(QueryValidationError) as lab_err:
+            sampling_diagnostics_data(root_fd, "mcp-multi-lab", column="nonexistent", offset=1, limit=1)
+        case.assertIn("d2_min", str(lab_err.exception))
+        case.assertIn("temperature", str(lab_err.exception))
+        with case.assertRaises(QueryValidationError) as sweep_err:
             sampling_diagnostics_data(root_fd, "mcp-multi-sweep", column="nonexistent")
+        case.assertIn("nonexistent", str(sweep_err.exception))
+        case.assertIn("potential_energy", str(sweep_err.exception))
 
         # 5. Malformed per-condition observables rejected
         diag_path = sweep_dir / "diagnostics.json"

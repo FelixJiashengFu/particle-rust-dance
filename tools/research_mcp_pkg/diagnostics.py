@@ -90,10 +90,30 @@ def _parse_observables_map(raw_obs: dict[str, Any], seeds: list[int]) -> dict[st
     return observables
 
 
+def _require_available_column(
+    column: str, primary: str, raw_obs: dict[str, Any] | None, conditions: list[Any] | None = None
+) -> None:
+    if column == primary:
+        return
+    cols = {primary}
+    if raw_obs is not None:
+        cols.update(k for k in raw_obs if isinstance(k, str) and COLUMN_RE.fullmatch(k))
+    for cond in conditions or ():
+        if isinstance(cond, dict) and isinstance(obs := cond.get("observables"), dict):
+            cols.update(k for k in obs if isinstance(k, str) and COLUMN_RE.fullmatch(k))
+    listed = ", ".join(sorted(cols)[:MAX_LISTED])
+    raise QueryValidationError(
+        f"observable column {column!r} is not available in diagnostics; available columns: {listed}"
+    )
+
+
 def _sampling_diagnostics_v1(
     directory: int, study: str, meta: dict[str, Any], column: str | None
 ) -> dict[str, Any]:
     data = _json(directory, "diagnostics.json", MAX_STUDY_JSON)
+    primary_col = data.get("column")
+    _require(isinstance(primary_col, str) and COLUMN_RE.fullmatch(primary_col))
+    assert isinstance(primary_col, str)
     sk_start = data.get("sk_start_step")
     _require(sk_start is None or (type(sk_start) is int and 0 <= sk_start < 2**64))
     sk_mode = data.get("sk_window_mode")
@@ -106,7 +126,7 @@ def _sampling_diagnostics_v1(
         if raw_obs is not None and column in raw_obs:
             _, parsed = _parse_observable_entry(raw_obs[column], meta["seeds"])
         else:
-            _require(column == data.get("column"))
+            _require_available_column(column, primary_col, raw_obs)
             parsed = _parse_observable_diag(data, meta["seeds"], ".csv")
         return dict(
             study=study,
@@ -177,43 +197,20 @@ def _has_condition_observable(conditions: list[Any], column: str) -> bool:
     )
 
 
-def _project_condition_observable(
-    conditions: list[dict[str, Any]], column: str, *, known_present: bool = False
-) -> list[dict[str, Any]] | None:
-    if not conditions or not (known_present or _has_condition_observable(conditions, column)):
-        return None
-    projected: list[dict[str, Any]] = []
-    for c in conditions:
-        observables = c.get("observables")
-        if isinstance(observables, dict) and column in observables:
-            obs = observables[column]
-            projected.append(
-                dict(
-                    condition_index=c["condition_index"],
-                    params=c["params"],
-                    runs=obs["runs"],
-                    replicas=obs["replicas"],
-                    ensemble_mean=obs["ensemble_mean"],
-                    ensemble_sem=obs["ensemble_sem"],
-                    within_chain_sem=obs["within_chain_sem"],
-                )
-            )
-        else:
-            projected.append(
-                dict(
-                    condition_index=c["condition_index"],
-                    params=c["params"],
-                    available=False,
-                    status="unavailable",
-                    reason="skipped_incomplete_metric",
-                    runs=[],
-                    replicas=None,
-                    ensemble_mean=None,
-                    ensemble_sem=None,
-                    within_chain_sem=None,
-                )
-            )
-    return projected
+def _project_condition_observable(cond: dict[str, Any], column: str) -> dict[str, Any]:
+    entry = cond.get("observables", {}).get(column)
+    if entry is None:
+        entry = dict(
+            available=False,
+            status="unavailable",
+            reason="skipped_incomplete_metric",
+            runs=[],
+            replicas=None,
+            ensemble_mean=None,
+            ensemble_sem=None,
+            within_chain_sem=None,
+        )
+    return dict(condition_index=cond["condition_index"], params=cond["params"], **entry)
 
 
 def _cut_runs(entry: dict[str, Any]) -> dict[str, Any]:
@@ -342,10 +339,8 @@ def _sampling_diagnostics_v2(
                 ],
                 **extra_meta,
             )
-        projected = _project_condition_observable(
-            conditions, column, known_present=_has_condition_observable(raw_conds, column)
-        )
-        if projected is not None:
+        if _has_condition_observable(raw_conds, column):
+            projected = [_project_condition_observable(c, column) for c in conditions]
             return dict(
                 study=study,
                 study_kind=meta["study_kind"],
@@ -356,7 +351,7 @@ def _sampling_diagnostics_v2(
                 conditions=[_cut_condition(c) for c in projected],
                 **extra_meta,
             )
-        _require(column == data.get("column"))
+        _require_available_column(column, data["column"], raw_obs, raw_conds)
         return dict(
             study=study,
             study_kind=meta["study_kind"],

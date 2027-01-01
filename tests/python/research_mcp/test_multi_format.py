@@ -227,6 +227,55 @@ class ResearchMCPMultiFormatTests(unittest.TestCase):
             with patch.dict(sys.modules, {"sampling": SimpleNamespace(diagnose=stub_diagnose)}):
                 assert_mcp_sweep_and_lab_multi_observable(self, self.root)
 
+    def test_npt_volume_diagnostics_and_missing_column_validation(self) -> None:
+        from importlib.util import find_spec
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from _multi_obs_fixtures import make_synthetic_sweep_bundle, stub_diagnose
+        from research import diagnose_bundle
+        from research_mcp import _directory, sampling_diagnostics_data
+        from research_mcp_pkg.io import QueryValidationError
+
+        npt_dir = make_synthetic_sweep_bundle(self.root, "g-npt-sweep", include_volume=True)
+        nvt_dir = make_synthetic_sweep_bundle(self.root, "h-nvt-sweep", include_volume=False)
+        if find_spec("pymbar"):
+            diagnose_bundle(npt_dir)
+            diagnose_bundle(nvt_dir)
+        else:
+            with patch.dict(sys.modules, {"sampling": SimpleNamespace(diagnose=stub_diagnose)}):
+                diagnose_bundle(npt_dir)
+                diagnose_bundle(nvt_dir)
+
+        with _directory(self.root) as root_fd:
+            npt_all = sampling_diagnostics_data(root_fd, "g-npt-sweep")
+            for cond in npt_all["conditions"]:
+                self.assertIn("volume", cond["observables"])
+            vol = sampling_diagnostics_data(root_fd, "g-npt-sweep", column="volume")
+            self.assertEqual(vol["column"], "volume")
+            self.assertEqual(len(vol["conditions"]), 2)
+
+            with self.assertRaises(QueryValidationError) as density_err:
+                sampling_diagnostics_data(root_fd, "g-npt-sweep", column="density")
+            self.assertIn("density", str(density_err.exception))
+            self.assertIn(
+                "kinetic_energy, potential_energy, pressure, temperature, volume",
+                str(density_err.exception),
+            )
+
+            with self.assertRaises(QueryValidationError) as nvt_vol_err:
+                sampling_diagnostics_data(root_fd, "h-nvt-sweep", column="volume")
+            self.assertIn("volume", str(nvt_vol_err.exception))
+            self.assertIn(
+                "kinetic_energy, potential_energy, pressure, temperature",
+                str(nvt_vol_err.exception),
+            )
+
+            with self.assertRaises(QueryValidationError) as v1_err:
+                sampling_diagnostics_data(root_fd, "a-research", column="density")
+            self.assertIn("density", str(v1_err.exception))
+            self.assertIn("temperature", str(v1_err.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
