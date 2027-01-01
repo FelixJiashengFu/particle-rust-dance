@@ -1,5 +1,5 @@
-use super::command::{export, load_xyz_frame, read_run_dir};
 use super::dynamics::{chair, Frame, MAX_STEPS};
+use super::files::{DialogKey, Job, Outcome};
 use super::network::Model;
 use super::plot::{show_plot, Observable};
 use super::scene::{View, ORBIT_STEP};
@@ -13,18 +13,11 @@ use crate::ui::{
     workspace_header::{show_workspace_header_with_focus, WorkspaceHeaderConfig},
 };
 use egui::{RichText, Ui, Vec2};
-use std::path::Path;
-use std::time::Duration;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum DialogKey {
-    Export,
-    LoadXyz,
-    LoadRun,
-}
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 pub struct Panel {
-    model: Model,
+    model: Arc<Model>,
+    job: Option<Job>,
     pub(super) frames: Vec<Frame>,
     pub(super) cursor: usize,
     kelvin: f64,
@@ -40,10 +33,11 @@ pub struct Panel {
 
 impl Panel {
     pub fn new() -> Self {
-        let model = Model::load();
+        let model = Arc::new(Model::load());
         let initial = Frame::start(&model, 300.).expect("validated bundled geometry");
         Self {
             model,
+            job: None,
             frames: vec![initial],
             cursor: 0,
             kelvin: 300.,
@@ -58,7 +52,7 @@ impl Panel {
         }
     }
     pub fn busy(&self) -> bool {
-        self.dialogs.has_active()
+        self.job.is_some() || self.dialogs.has_active()
     }
     fn can_step(&self) -> bool {
         self.cursor < MAX_STEPS && (!self.guard || self.cursor + 1 < self.frames.len())
@@ -101,75 +95,66 @@ impl Panel {
             self.advance();
         }
     }
-    pub(super) fn handle_export(&mut self, parent_dir: &Path) {
-        let mut dir = parent_dir.join("cyclohexane-deepmd");
-        for i in 2..=1000 {
-            if !dir.exists() {
-                break;
-            }
-            dir = parent_dir.join(format!("cyclohexane-deepmd-{i}"));
+    pub(super) fn start_file(&mut self, key: DialogKey, path: PathBuf, ctx: &egui::Context) {
+        if self.busy() {
+            return;
         }
-        let slice = if self.export_to_cursor {
+        self.playing = false;
+        self.notice.clear();
+        self.notice_is_error = false;
+        let selected = if self.export_to_cursor {
             &self.frames[..=self.cursor]
         } else {
             &self.frames[..]
         };
-        match export(&dir, slice) {
-            Ok(()) => {
-                let count = slice.len();
-                let total = self.frames.len();
-                self.notice_is_error = false;
-                self.notice = if self.export_to_cursor && count < total {
-                    format!(
-                        "Exported {count}/{total} frames (up to cursor) → {}",
-                        dir.display()
-                    )
-                } else {
-                    format!("Exported {count} frames → {}", dir.display())
-                };
-            }
-            Err(e) => {
+        match Job::start(key, path, Arc::clone(&self.model), selected, ctx) {
+            Ok(job) => self.job = Some(job),
+            Err(err) => {
+                self.notice = format!("{err:#}");
                 self.notice_is_error = true;
-                self.notice = format!("{e:#}");
             }
         }
     }
-    pub(super) fn handle_load_xyz(&mut self, path: &Path) {
-        match load_xyz_frame(&self.model, path) {
-            Ok(frame) => {
-                self.frames = vec![frame];
-                self.cursor = 0;
-                self.playing = false;
-                self.guard = false;
-                self.notice_is_error = false;
-                self.notice = format!("Loaded XYZ (1 frame) ← {}", path.display());
-            }
-            Err(e) => {
-                self.notice_is_error = true;
-                self.notice = format!("Load XYZ failed: {e:#}");
-            }
-        }
-    }
-    pub(super) fn handle_load_run(&mut self, dir: &Path) {
-        match read_run_dir(&self.model, dir) {
-            Ok(frames) => {
-                let count = frames.len();
+
+    pub(super) fn poll_file(&mut self, lang: UiLang) {
+        let Some(result) = self.job.as_ref().and_then(Job::poll) else {
+            return;
+        };
+        self.job = None;
+        self.notice_is_error = result.is_err();
+        let unit = lang.tr(Msg::Frames);
+        self.notice = match result {
+            Ok(Outcome::Loaded(path, frames)) => {
                 self.frames = frames;
                 self.cursor = 0;
-                self.playing = false;
                 self.guard = false;
-                self.notice_is_error = false;
-                self.notice = format!("Loaded run ({count} frames) ← {}", dir.display());
+                format!(
+                    "{} · {} {unit} ← {}",
+                    lang.tr(Msg::Loaded),
+                    self.frames.len(),
+                    path.display()
+                )
             }
-            Err(e) => {
-                self.notice_is_error = true;
-                self.notice = format!("Load run failed: {e:#}");
+            Ok(Outcome::Saved(dir, count)) => {
+                let total = self.frames.len();
+                let size = if count == total {
+                    count.to_string()
+                } else {
+                    format!("{count}/{total}")
+                };
+                format!(
+                    "{} · {size} {unit} → {}",
+                    lang.tr(Msg::LabSaved),
+                    dir.display()
+                )
             }
-        }
+            Err(err) => format!("{err:#}"),
+        };
     }
+
     fn controls(&mut self, ui: &mut Ui, lang: UiLang) {
         ui.horizontal_wrapped(|ui| {
-            let can_step = self.can_step();
+            let can_step = !self.busy() && self.can_step();
             let button = if self.playing {
                 Msg::DeepmdStop
             } else {
@@ -187,13 +172,17 @@ impl Panel {
             {
                 self.step_forward();
             }
-            if ui.button(lang.tr(Msg::DeepmdReset)).clicked() {
+            if ui
+                .add_enabled(!self.busy(), egui::Button::new(lang.tr(Msg::DeepmdReset)))
+                .clicked()
+            {
                 self.restart();
                 self.playing = false;
             }
             ui.separator();
             if ui
-                .add(
+                .add_enabled(
+                    !self.busy(),
                     egui::Slider::new(&mut self.kelvin, 50.0..=450.0)
                         .step_by(10.)
                         .text(lang.tr(Msg::DeepmdLabel)),
@@ -231,34 +220,34 @@ impl Panel {
                 self.view.zoom_step(1.);
             }
             ui.separator();
-            if ui
-                .add_enabled(!self.busy(), egui::Button::new(lang.tr(Msg::DeepmdLoadXyz)))
-                .clicked()
-            {
-                self.playing = false;
-                self.dialogs.open(
-                    DialogKey::LoadXyz,
-                    FileDialogSpec::pick_file().with_filter("XYZ", &["xyz"]),
-                    ui.ctx(),
-                );
+            for (key, label) in [
+                (DialogKey::LoadXyz, Msg::DeepmdLoadXyz),
+                (DialogKey::LoadRun, Msg::DeepmdLoadRun),
+                (DialogKey::Export, Msg::DeepmdExport),
+            ] {
+                if ui
+                    .add_enabled(!self.busy(), egui::Button::new(lang.tr(label)))
+                    .clicked()
+                {
+                    self.playing = false;
+                    let spec = match key {
+                        DialogKey::LoadXyz => {
+                            FileDialogSpec::pick_file().with_filter("XYZ", &["xyz"])
+                        }
+                        DialogKey::LoadRun | DialogKey::Export => FileDialogSpec::pick_folder(),
+                    };
+                    self.dialogs.open(key, spec, ui.ctx());
+                }
             }
-            if ui
-                .add_enabled(!self.busy(), egui::Button::new(lang.tr(Msg::DeepmdLoadRun)))
-                .clicked()
-            {
-                self.playing = false;
-                self.dialogs
-                    .open(DialogKey::LoadRun, FileDialogSpec::pick_folder(), ui.ctx());
+            ui.add_enabled(
+                !self.busy(),
+                egui::Checkbox::new(&mut self.export_to_cursor, lang.tr(Msg::DeepmdExportCursor)),
+            );
+            if self.job.is_some() {
+                ui.spinner();
+                let text = lang.tr(Msg::Running);
+                glass::a11y_live_region(&ui.label(text), false, text);
             }
-            if ui
-                .add_enabled(!self.busy(), egui::Button::new(lang.tr(Msg::DeepmdExport)))
-                .clicked()
-            {
-                self.playing = false;
-                self.dialogs
-                    .open(DialogKey::Export, FileDialogSpec::pick_folder(), ui.ctx());
-            }
-            ui.checkbox(&mut self.export_to_cursor, lang.tr(Msg::DeepmdExportCursor));
         });
     }
     fn body(&mut self, ui: &mut Ui, lang: UiLang, available: f32) {
@@ -327,12 +316,12 @@ impl Panel {
     pub fn show(&mut self, ui: &mut Ui, lang: &mut UiLang, focus: &mut ModalFocusState) -> bool {
         for result in self.dialogs.poll() {
             if let DialogResult::Selected { key, path } = result {
-                match key {
-                    DialogKey::Export => self.handle_export(&path),
-                    DialogKey::LoadXyz => self.handle_load_xyz(&path),
-                    DialogKey::LoadRun => self.handle_load_run(&path),
-                }
+                self.start_file(key, path, ui.ctx());
             }
+        }
+        self.poll_file(*lang);
+        if self.job.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         if !self.busy()
             && !egui::Popup::is_any_open(ui.ctx())

@@ -1,5 +1,6 @@
 use super::command::{export, load_xyz_frame, read_run_dir};
 use super::dynamics::{accepts, chair, Frame};
+use super::files::DialogKey;
 use super::network::Model;
 use super::plot::{frame_index_at_x, y_bounds, Observable, CHAIR_GUARDRAIL};
 use super::view::Panel;
@@ -191,6 +192,24 @@ fn plot_bounds_and_frame_seeking_cover_all_observables() {
     assert_eq!(frame_index_at_x(150.0, rect, 21), 20);
 }
 
+fn file_job(panel: &mut Panel, key: DialogKey, path: &std::path::Path) {
+    let ctx = egui::Context::default();
+    panel.start_file(key, path.to_owned(), &ctx);
+    assert!(panel.busy());
+    // A second dialog completion cannot replace the outstanding job.
+    panel.start_file(DialogKey::LoadRun, path.join("not-a-run"), &ctx);
+    assert!(!panel.playing());
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while panel.busy() {
+        panel.poll_file(crate::ui::i18n::UiLang::En);
+        assert!(
+            std::time::Instant::now() < end,
+            "file operation did not complete"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 #[test]
 fn panel_export_preserves_full_run_and_failed_loads_keep_trajectory() {
     let root = tempfile::tempdir().unwrap();
@@ -203,7 +222,7 @@ fn panel_export_preserves_full_run_and_failed_loads_keep_trajectory() {
 
     // Scrub backward and export with default settings: all 9 frames must be exported.
     panel.set_cursor(2);
-    panel.handle_export(root.path());
+    file_job(&mut panel, DialogKey::Export, root.path());
     assert!(!panel.notice_is_error());
     assert!(panel.notice().contains("9 frames"));
     let exported_dir = root.path().join("cyclohexane-deepmd");
@@ -212,7 +231,7 @@ fn panel_export_preserves_full_run_and_failed_loads_keep_trajectory() {
 
     // Enable export_to_cursor and verify only 3 frames (0..=2) are exported.
     panel.set_export_to_cursor(true);
-    panel.handle_export(root.path());
+    file_job(&mut panel, DialogKey::Export, root.path());
     assert!(!panel.notice_is_error());
     assert!(panel.notice().contains("3/9 frames"));
     let truncated_dir = root.path().join("cyclohexane-deepmd-2");
@@ -222,19 +241,19 @@ fn panel_export_preserves_full_run_and_failed_loads_keep_trajectory() {
     // Attempting to load an invalid XYZ or incomplete folder leaves active trajectory intact.
     let bad_xyz = root.path().join("bad.xyz");
     std::fs::write(&bad_xyz, "3\nbad\nC 0 0 0\n").unwrap();
-    panel.handle_load_xyz(&bad_xyz);
+    file_job(&mut panel, DialogKey::LoadXyz, &bad_xyz);
     assert!(panel.notice_is_error());
     assert_eq!(panel.frames().len(), 9);
     assert_eq!(panel.cursor(), 2);
 
     let incomplete_dir = root.path().join("incomplete");
     std::fs::create_dir(&incomplete_dir).unwrap();
-    panel.handle_load_run(&incomplete_dir);
+    file_job(&mut panel, DialogKey::LoadRun, &incomplete_dir);
     assert!(panel.notice_is_error());
     assert_eq!(panel.frames().len(), 9);
 
     // Loading the full exported run restores all 9 frames and resets cursor to 0.
-    panel.handle_load_run(&exported_dir);
+    file_job(&mut panel, DialogKey::LoadRun, &exported_dir);
     assert!(!panel.notice_is_error());
     assert_eq!(panel.frames().len(), 9);
     assert_eq!(panel.cursor(), 0);
