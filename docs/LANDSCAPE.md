@@ -11,7 +11,7 @@
 1. 在热图上点击一个网格，切换自由能、概率和权重有效样本量。边缘曲线为两个一维边际概率。灰格没有正权重。网格以左下角为原点。
 2. 图上四角的 A 是跨越两个周期边界的同一区域。分箱编号从 0 开始，包含两端。33 → 2 表示 33、34、35、0、1、2。普通矩形可直接框选，跨边界的范围用数字输入。区域不能重叠。
 3. 设置行号区间和网格。更改网格会改变分箱编号对应的坐标范围。重新确认选区并点击“开始分析”。开启 ΔF 区间时，为真实时间序列选择能覆盖相关时间的块长，至少留出四个完整区块。
-4. 点击“导出报告”，选择父目录。每次新建目录，保留原始 CSV、配套元数据、单元格表、边际分布、JSON、SHA-256 和离线中英双语 HTML。报告会保留输入文件及其元数据，分享前请检查内容。
+4. 点击“导出报告”，选择父目录。每次新建目录，保留原始 CSV、配套元数据、单元格表、边际分布、JSON、SHA-256 和离线 HTML（`main` 构建支持五种语言）。报告会保留输入文件及其元数据，分享前请检查内容。
 5. 用“采样与验证”中的“二维”任务读取真实轨迹、运行独立基准、检查区间覆盖率或导出 A、B 两个代表构象。内置文件选项可直接使用打包的 PDB 与 XTC。
 
 From an extracted archive, use the executable shown below. From source, build with `cargo build --release --locked -p hive-app` and use `target/release/particle-hive-rs`. Choose a new directory for every run.
@@ -20,7 +20,7 @@ From an extracted archive, use the executable shown below. From source, build wi
 ./particle-dance landscape --example --out rotors --bootstrap 200 --block-size 1 --seed 42
 ```
 
-Open `rotors/index.html`. Select a cell by mouse, touch or arrow keys, then change the observable. The chart separates missing support from measured low probability. The example consists of **36,000 independent equilibrium draws** on a pair of coupled torsions. The five sites have fixed 0.154 nm bonds and 112° angles. Carbon labels are placeholders. Frame indices in the XTC do not represent physical time. The example does not model a specific molecule or its kinetics.
+On `main`, the offline report supports English, Chinese, Ukrainian, French and German. Open `rotors/index.html`. Select a cell by mouse, touch or arrow keys, then change the observable. The chart separates missing support from measured low probability. The example consists of **36,000 independent equilibrium draws** on a pair of coupled torsions. The five sites have fixed 0.154 nm bonds and 112° angles. Carbon labels are placeholders. Frame indices in the XTC do not represent physical time. The example does not model a specific molecule or its kinetics.
 
 ## 外部轨迹 · Trajectory bridge
 

@@ -11,6 +11,12 @@ particle-hive-rs trajectory structure-factor docs/phase-gallery/frames/silicon-c
   --species Si --start-step 4000 --k-max 3 --per-mode > silicon.csv
 ```
 
+## 按物种对比较已有结果 · Comparing partial RDF transforms
+
+从 `main` 构建时，由分物种 RDF 得到的 $S_{ab}(q)$ 使用自项 $\delta_{ab}$，密度因子为 $\sqrt{\rho_a\rho_b}$。取 $g_{ab}(r)=1$ 时，同种曲线为 1，异种曲线为 0。此前给异种曲线也加了 1。跨版本比较请从同一份 RDF 重新计算。下文的直接坐标求和与总 RDF 的自项保持原样。
+
+Source builds on `main` use the self term $\delta_{ab}$ and density factor $\sqrt{\rho_a\rho_b}$ for the partial RDF transform $S_{ab}(q)$. A flat $g_{ab}(r)=1$ yields 1 for like species and 0 for unlike species. Older exports added 1 to unlike pairs as well. Recompute from the same RDF when comparing versions. The total RDF transform and direct coordinate sum below are unchanged.
+
 ## 归一化 · Normalization
 
 $$
