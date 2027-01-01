@@ -218,6 +218,9 @@ pub fn toggle_play(
     {
         return;
     }
+    if AnalyticsController::is_live(state) && state.sim.paused {
+        analytics.cache.detach_analytics_only_bundle();
+    }
     state.sim.toggle_paused();
     analytics.last_replay_tick = Instant::now();
 }
@@ -258,10 +261,7 @@ pub fn return_to_live(
 ) {
     let lang = state.chrome.lang;
     if AnalyticsController::is_live(state) {
-        if analytics.cache.is_analytics_only_bundle() {
-            analytics.cache.bundle = None;
-            analytics.cache.clear_thermo();
-        }
+        analytics.cache.detach_analytics_only_bundle();
         state.sim.resume();
         return;
     }
@@ -301,9 +301,11 @@ pub fn return_to_live(
         }
     };
     analytics.history.truncate_after_cursor();
-    analytics.cache.truncate_thermo_after_step(snap.step);
-    analytics.cache.truncate_order_after_time(snap.sim_time);
-    analytics.cache.truncate_mixing_after_step(snap.step);
+    if !analytics.cache.detach_analytics_only_bundle() {
+        analytics.cache.truncate_thermo_after_step(snap.step);
+        analytics.cache.truncate_order_after_time(snap.sim_time);
+        analytics.cache.truncate_mixing_after_step(snap.step);
+    }
     // The MSD reference restarts at the resumed frame: the worker and the UI series agree on it.
     analytics.cache.reset_msd(&snap);
     analytics.bump_msd_gen();

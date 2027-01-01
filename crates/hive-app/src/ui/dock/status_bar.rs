@@ -33,6 +33,7 @@ pub struct TimelineInfo {
     pub bytes_used: usize,
     pub max_bytes: usize,
     pub capture_stride: u64,
+    pub analytics_only_bundle: bool,
 }
 
 /// Reserve the same leading column for both lines of the status capsule.
@@ -71,7 +72,7 @@ pub fn show_status_bar(
         |ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
-                if tl.frame_count > 0 {
+                if tl.frame_count > 0 || tl.analytics_only_bundle {
                     timeline_row(ui, state, &tl, wide, &mut action);
                 }
                 let status_row_id = ui.make_persistent_id("status_bar_row");
@@ -308,7 +309,7 @@ fn timeline_row(
                 .color(text_primary()),
         );
 
-        if is_replay {
+        if is_replay || tl.analytics_only_bundle {
             let resume_resp = ui.add(
                 egui::Button::new(
                     RichText::new(lang.tr(Msg::ResumeLive))

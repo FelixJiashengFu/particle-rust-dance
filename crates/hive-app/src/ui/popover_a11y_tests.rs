@@ -147,6 +147,7 @@ fn tab_reaches_status_bar_energy_drift_and_memory_readouts_and_escape_dismisses(
             bytes_used: 4 * 1024 * 1024,
             max_bytes: 256 * 1024 * 1024,
             capture_stride: 10,
+            analytics_only_bundle: false,
         },
     };
 

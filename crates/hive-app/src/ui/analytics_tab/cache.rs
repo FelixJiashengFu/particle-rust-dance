@@ -424,20 +424,24 @@ impl AnalyticsCache {
     }
 
     /// Attaches a trajectory-free study bundle's saved thermodynamics and metadata without
-    /// touching 3D simulation frames.
+    /// touching 3D simulation frames, clearing all prior non-thermo histories and distributions.
     pub fn apply_analytics_bundle(
         &mut self,
         thermo_history: ThermoHistory,
         bundle: Box<crate::studio::bundle::BundleRunContext>,
     ) {
+        self.clear_all();
         self.thermo_history = thermo_history;
-        self.kinetic_only_pressure_through_step = None;
-        self.energy_reference = None;
-        self.active_sim_time = None;
-        self.thermo_gen = self.thermo_gen.wrapping_add(1);
-        self.cached_robust_range = None;
-        self.cached_thermo_summary = None;
         self.bundle = Some(bundle);
+    }
+
+    /// Detaches an active trajectory-free study bundle and clears its cached series.
+    pub fn detach_analytics_only_bundle(&mut self) -> bool {
+        if !self.is_analytics_only_bundle() {
+            return false;
+        }
+        self.clear_all();
+        true
     }
 
     pub fn clear_all(&mut self) {
