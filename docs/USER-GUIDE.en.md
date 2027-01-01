@@ -1,4 +1,4 @@
-# Particle/Dance v0.24.0 user guide
+# Particle/Dance v0.25.0 user guide
 
 [Research workflows, cross-checks and agent tools](RESEARCH.md)
 
@@ -83,6 +83,31 @@ Press **F8** to switch between wgpu and built-in CUDA. This requires NVIDIA comp
 CPU Auto selects a grid or sparse grid using occupancy and, where useful, tests on copies of the current frame. The menu shows the chosen index. All pairs is useful for checking small systems, up to 4,096 particles in Studio. It includes distant pairs for interactions without a cutoff, which can change the forces. CPU and external engines can reduce the steps per displayed frame to keep controls responsive. All modes use wgpu for display.
 
 On Windows, `Try-GPU-Engines.cmd` starts an isolated GPU example on wgpu. Open **…** to select Python. WSL LAMMPS uses its own environment. Loading the 216-particle LJ example replaces the simulation and its history. External engines support periodic velocity Verlet at fixed volume with no thermostat or barostat. Use force-shifted LJ or WCA for every species pair. [Installation and limits](ENGINE-SWITCHING.md#english)
+
+### Choose CPU precision
+
+For a fixed-volume run, open the engine settings with **…** and choose **CPU · Double precision**. It keeps positions, unwrapped motion, velocities, forces and energy in 64-bit arithmetic between steps. CPU Auto continues to choose between the two standard grids. The display and ordinary XYZ frames use single precision.
+
+![The two double-precision solvers appear in the last row of the built-in engines.](assets/engines-en.png)
+
+Use **CPU · NVE order 4** for smooth periodic systems with `integrator: velocityVerlet`, `thermostat: none`, no barostat and `removeDrift: 0`. One reported step composes three Verlet substeps, the middle one backwards. It costs three force evaluations. Sharp cutoffs, force or velocity limits and interactive edits can spoil the expected accuracy. Halve the time step and compare equal physical durations.
+
+Both modes accept radial pairs, Sutton–Chen metals and electrostatics. For uncut forces they evaluate all pairs, which can be expensive. Studio limits this case to 4,096 particles. For larger systems choose a finite cutoff, set `minGridSize` at least as large and try a positive `neighborSkin`. Angular and bond-order models, reactions, magnetic fields, vortices and Nosé–Hoover are outside these modes. Use the standard solvers for those systems.
+
+Run the packaged 216-atom example from a clean directory. Replace the executable path for your platform.
+
+```sh
+./particle-dance run tools/examples/cpu-f64.yml \
+  --backend cpu-f64 --steps 1000 \
+  --checkpoint fluid.ckpt --out-f64 frame.json
+./particle-dance check-forces tools/examples/cpu-f64.yml \
+  --backend cpu-yoshida4 --steps 1000 --monitor-every 4 \
+  --reject-caps --strict --out-json check.json
+```
+
+The first command saves the final native values and a restart checkpoint. To continue, use the same backend, add `--resume`, increase `--steps` and choose a fresh JSON path. Only the checkpoint preserves all working bits. The second command samples 251 frames and checks the final forces, virial and pressure tensor against independent energy differences. An undisturbed lattice may have zero net force on every atom, giving an inconclusive result. Check a later frame.
+
+Configuration coefficients and the shared initial frame start at single precision. Direct switches between the two double-precision modes retain native values. Switching through other engines uses the portable frame. For Ewald sums, check convergence against `electrostatics.tolerance` as well as the time step. See the [CPU measurements and limitations](CPU-PRECISION.md#english).
 
 ### Play, edit and reset
 
@@ -756,7 +781,7 @@ Use a YAML model, Extended XYZ trajectory or study directory as `FILE`. For traj
 | `--lab` | Open Materials lab. If no source is specified, start with 21, graphene. |
 | `--lang en\|zh\|uk\|fr\|de` | Choose English (default), Chinese, Ukrainian, French or German for this session. |
 | `--fresh` | Ignore saved interface preferences and do not overwrite them. |
-| `--engine ID` | Select the Studio engine for this session. Choices are `native` (default wgpu), `cuda`, `cpu`, `cpu-sparse`, `cpu-direct`, `openmm` and `lammps`. |
+| `--engine ID` | Select the Studio engine for this session. Choices are `native` (default wgpu), `cuda`, `cpu-auto`, `cpu`, `cpu-sparse`, `cpu-direct`, `cpu-f64`, `cpu-yoshida4`, `openmm` and `lammps`. |
 | `--theme ID` | Initial theme. List choices with `themes`. An unknown GUI theme logs a warning. |
 | `--layout NAME` | `classic`, `mirrored`, `bottom-drawer`, `stacked-right`, `floating`, or `focus`. |
 | `--exit-after-frames N` | Exit after N rendered frames. Simulation steps per frame may vary. |
@@ -780,7 +805,7 @@ Supply a file or `--preset ID`. Default backend is GPU, seed is `42`, and length
 
 | Option | Meaning |
 | --- | --- |
-| `--backend gpu\|cpu\|cpu-sparse\|cpu-direct` | Simulation execution backend. |
+| `--backend gpu\|cpu\|cpu-sparse\|cpu-direct\|cpu-f64\|cpu-yoshida4` | Simulation execution backend. |
 | `--steps N`, `--seed N` | Step count and deterministic random seed. |
 | `--start-from PATH` | Start from a saved Extended XYZ frame. The file supplies particles, box, velocities, unwrapped positions and step. An explicit zero velocity means rest. Only a missing velocity column triggers thermal initialization. `--set` cannot change what the frame decides. |
 | `--start-frame INDEX\|last` | Frame of that file. The default is `last`. |
@@ -789,6 +814,7 @@ Supply a file or `--preset ID`. Default backend is GPU, seed is `42`, and length
 | `--resume` | Continue from the checkpoint, or start if there is none yet. |
 | `--overwrite` | Replace a trajectory or checkpoint that already exists. |
 | `--set PATH=VALUE` | Repeatable numeric parameter override. |
+| `--out-f64 PATH` | Write a new JSON file with native per-atom doubles, totals and the pressure tensor. Use either double-precision CPU backend. |
 | `--out-xyz PATH` | Final Extended XYZ snapshot, or trajectory with `--xyz-every K`. |
 | `--xyz-every K` | For positive K, write the initial frame, every K steps and the final frame. Omit for final only. |
 | `--xyz-include-analytics` | Include per-particle order and cluster fields on regularly exported XYZ frames. This adds computation and disk usage. |
@@ -845,7 +871,7 @@ Both take a YAML file or `--preset ID` and write a new directory, given by `--ou
 | `--temperature T` | Temperature. Without it, `targetVelocity`/d of the configuration. |
 | `--seeds S1,S2,...` | `1,2,3,4,5,6,7,8`. One independent run per seed. |
 | `--equilibrate N`, `--steps N` | `20000` and `100000`. Steps before sampling, and sampled steps, of each run. `viscosity` adds half as many steps before sampling to find the mean energy. |
-| `--backend gpu\|cpu\|cpu-sparse\|cpu-direct`, `--set PATH=VALUE` | As in `run`. |
+| `--backend gpu\|cpu\|cpu-sparse\|cpu-direct\|cpu-f64\|cpu-yoshida4`, `--set PATH=VALUE` | As in `run`. |
 | `--pressure P` | `state` only. Imposed pressure. Required if the configuration has no `targetPressure`. |
 | `--density RHO` | `viscosity` only. Scales the box to this number density. Required for a constant-pressure configuration. |
 | `--sample-every N` | Steps between samples, `20` for `state` and `5` for `viscosity`. |
@@ -918,7 +944,7 @@ Run a Cartesian product of numeric parameter values and random seeds. A file or 
 | `--seeds S1,S2,...` | Explicit unique seeds. |
 | `--seed-count N --seed-start S` | N sequential seeds, starting at S (default start `1`). Conflicts with `--seeds`. |
 | `--sizes N1,N2,...` | Particle counts at constant density. The box grows with the count. |
-| `--steps N --backend gpu\|cpu\|cpu-sparse\|cpu-direct` | Per-run simulation controls. |
+| `--steps N --backend gpu\|cpu\|cpu-sparse\|cpu-direct\|cpu-f64\|cpu-yoshida4` | Per-run simulation controls. |
 | `--time T` | Simulated time instead of a number of steps, to compare different time steps. Conflicts with `--steps`. |
 | `--out-dir DIR` | Destination for per-run JSON, `sweep_summary.json`, and `sweep_table.csv`. While computing, the sweep works in `DIR.partial`. |
 | `--resume` | Continue an interrupted sweep, or start it if there is nothing to continue. Seeds can be added. |
@@ -1006,7 +1032,7 @@ For magnetic dynamics use `simulation.magneticRotation: true` to integrate the f
 
 ### `bench`
 
-`--backend gpu|cpu|cpu-sparse|cpu-direct` defaults to GPU. `--counts N1,N2,...` defaults to `1000,10000,50000,100000`, `--steps` defaults to `300`, `--seed` defaults to `42`, and `--preset ID` defaults to `10_benchmark_100k`. Box dimensions scale with particle count to approximately preserve density, subject to a minimum box size. A warmup precedes timing. Output reports wall milliseconds, milliseconds per step, and millions of particle-steps per second. GPU timing waits for completion. Small systems measure dispatch overhead as well as physical calculation cost.
+`--backend gpu|cpu|cpu-sparse|cpu-direct|cpu-f64|cpu-yoshida4` defaults to GPU. `--counts N1,N2,...` defaults to `1000,10000,50000,100000`, `--steps` defaults to `300`, `--seed` defaults to `42`, and `--preset ID` defaults to `10_benchmark_100k`. Box dimensions scale with particle count to approximately preserve density, subject to a minimum box size. A warmup precedes timing. Output reports wall milliseconds, milliseconds per step, and millions of particle-steps per second. GPU timing waits for completion. Small systems measure dispatch overhead as well as physical calculation cost.
 
 ```sh
 ./particle-dance bench --backend cpu --counts 64,128 --steps 10
@@ -1020,7 +1046,7 @@ For magnetic dynamics use `simulation.magneticRotation: true` to integrate the f
 
 Open `docs/RTX2080-Comparison.zh-CN.html` in the extracted package to explore the published timings and energy traces offline in Chinese. Use the command below to measure your own computer.
 
-Each invocation runs the periodic 3D LJ example on one of `native` (default wgpu), `cuda`, `cpu`, `cpu-sparse`, `cpu-direct`, `openmm` or `lammps`. Use `--python` or `PARTICLE_DANCE_PYTHON` with the absolute path to a trusted interpreter for either external engine. All modes create a wgpu device. Check `provider` for the solver. The file also records kinetic energy, potential energy and virial for each delivered frame.
+Each invocation runs the periodic 3D LJ example on one of `native` (default wgpu), `cuda`, `cpu-auto`, `cpu`, `cpu-sparse`, `cpu-direct`, `cpu-f64`, `cpu-yoshida4`, `openmm` or `lammps`. Use `--python` or `PARTICLE_DANCE_PYTHON` with the absolute path to a trusted interpreter for either external engine. All modes create a wgpu device. Check `provider` for the solver. The file also records kinetic energy, potential energy and virial for each delivered frame.
 
 ```sh
 ./particle-dance engine-bench --engine native --side 10 \

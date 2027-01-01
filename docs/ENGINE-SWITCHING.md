@@ -14,10 +14,14 @@
 | CPU · 常规网格 | Rayon 并行计算，用相邻网格寻找粒子对 | `--engine cpu` |
 | CPU · 稀疏网格 | 只索引有粒子的网格，适合稀疏体系 | `--engine cpu-sparse` |
 | CPU · 逐对计算 | 小体系核对，工作室最多 4,096 个粒子 | `--engine cpu-direct` |
+| CPU · 双精度 | 定体积径向相互作用、金属和静电，原生双精度积分 | `--engine cpu-f64` |
+| CPU · 四阶 NVE | 周期性定能量模拟，每步三次力计算 | `--engine cpu-yoshida4` |
 | OpenMM | 默认用 Reference，可显式使用 CUDA | `--engine openmm` |
 | LAMMPS | 默认用 CPU，可通过 Kokkos 指定 CUDA | `--engine lammps` |
 
 **自研 CUDA**　按 **F8** 切换两个内置 GPU 后端。无需重载预设。首次启用时工作室在后台加载驱动，确认接收当前帧后才切换。按住 F8 不会连续切换。默认选择 CUDA 设备 0。[显卡要求、外部加速与复测](CUDA.md) · [RTX 2080 实测图](RTX2080-Comparison.zh-CN.html)
+
+**CPU 精度**　需要保留低位时，载入 [216 粒子示例](../tools/examples/cpu-f64.yml)，选择「CPU · 双精度」。工作室绘图及跨引擎交接使用单精度帧，求解器在本次运行中保留双精度状态。做长时间定量比较时，建议从同一种子独立启动，使用命令行的 `--checkpoint` 续算和 `--out-f64` 导出。平滑的周期性定体积体系若关闭温控和去漂移，还可以选择「CPU · 四阶 NVE」。[误差、成本与限制](CPU-PRECISION.md)
 
 **CPU 自动选择**　切换到该模式或重建求解器时，程序按当前模拟盒和粒子位置统计网格占用率。网格不超过 64 格或占用至少一半时，优先用常规网格。其余情况下，网格总数至少是粒子数的四倍或占用不超过八分之一时，优先用稀疏网格。
 
@@ -27,7 +31,7 @@
 
 已按[显卡设置](CUDA.md)准备两个外部环境时，双击 Windows 发行包里的 `Try-GPU-Engines.cmd`。它会打开一个独立的 216 粒子示例窗口，初始引擎仍是 wgpu。OpenMM 使用所选 Windows Python。LAMMPS 使用 WSL 里的独立环境，无需 Windows 版 MPI。
 
-![工作室的引擎选择界面。Particle/Dance 的 wgpu 与 CUDA 位于第一行，下面列出 CPU 自动选择和三种 CPU 搜索方式及可选的 OpenMM 和 LAMMPS。](assets/engines-zh.png)
+![工作室的引擎选择界面。Particle/Dance 的 wgpu 与 CUDA 位于第一行，最后一排内置选项为 CPU 双精度和四阶 NVE。](assets/engines-zh.png)
 
 **Windows 上的 LAMMPS**　[PyPI 预编译包](https://pypi.org/project/lammps/2025.7.22.4.0/)需要 [Microsoft MPI 运行库](https://www.microsoft.com/en-us/download/details.aspx?id=105289)中的 `msmpi.dll`。如果缺少运行库，请从微软下载并运行 `msmpisetup.exe`，然后重新执行可选安装脚本完成核验。此运行库由用户自行安装。OpenMM 和内置引擎可以独立使用。Linux 和 macOS 的对应预编译包使用 MPICH，可通过 `pip install "lammps[mpi]"` 一并安装。
 
@@ -43,7 +47,7 @@ Windows 用户可先把 ZIP 完整解压到有写入权限的文件夹。`Studio
 **兼容范围与实验记录**
 
 - 工作室始终需要支持 wgpu 的图形设备。CPU 和外部引擎会根据上一批耗时调低每帧步数上限，以便响应操作。积分步长 `dT` 保持不变。
-- 内置引擎共用力场和积分器。普通网格和稀疏网格访问相同的邻近单元。逐对搜索会检查远处粒子，未明确截断的势可能改变受力和能量。启用 `neighborSkin` 时，搜索方法用来构建可复用的邻居表。
+- 普通网格和稀疏网格共用力场及积分器，访问相同的邻近单元。逐对搜索会检查远处粒子，未明确截断的势可能改变受力和能量。启用 `neighborSkin` 时，搜索方法用来构建可复用的邻居表。
 - 两个外部引擎支持 1 至 8,192 个粒子、二维或三维周期性定容 NVE、速度 Verlet 和多物种。每对物种需给出带 `shiftedForceCutoff` 的 Lennard-Jones 势或 WCA 势。截断半径须不大于 `minGridSize` 且小于最短有效盒边的一半。二维帧应在 z = 0 平面。导入帧的粒子 ID 必须唯一，质量必须与物种一致。
 - 外部引擎不接收其他势、外场、反应、退火、静电、控温控压、去漂移、补偿漂移或磁场旋转。编辑物理模型、重置、替换帧、生成粒子或使用施力工具会让外部计算返回原生引擎并提示。
 - 成功切换会保留粒子身份、位置、速度、未折回位移、步数、时间和时间线。目标引擎拒绝交接时，原模拟不变。外部运行中断时会暂停在最后一个已确认帧，可用原生引擎继续。浮点求和、作用范围和限幅策略可能不同。记录切换步数与引擎版本，定量比较时建议从同一个初始帧分别运行。
@@ -62,9 +66,11 @@ Press **F8** to switch the built-in solvers without a restart. [CUDA and GPU pro
 
 Once both external CUDA environments are ready, run `Try-GPU-Engines.cmd` in the Windows release. It opens a separate 216-particle example on wgpu. OpenMM uses the selected Windows Python. WSL LAMMPS uses its own interpreter and requires no Windows MPI.
 
-![Studio starts on wgpu. The first row holds both native GPU solvers. The lower section offers the two external CUDA providers.](assets/engines-en.png)
+![Studio with CPU double precision selected next to the fourth-order NVE solver.](assets/engines-en.png)
 
-The six built-in options are wgpu (`native` or `wgpu`), CUDA (`cuda`), CPU Auto (`cpu-auto`), the parallel CPU cell grid (`cpu`), an occupied-cell index (`cpu-sparse`) and a quadratic reference search (`cpu-direct`, up to 4,096 particles in Studio). The two grid searches share a stencil. The all-pairs search also includes distant interactions when no cutoff was defined, so forces and energy can change. With a positive `neighborSkin`, wgpu and CPU searches can build a reusable list. CUDA rebuilds its grid each step. CPU and external runs adapt their batch sizes to keep the interface responsive without changing the integration time step.
+Studio has eight built-in options and two optional external engines. The standard choices include wgpu (`native` or `wgpu`), CUDA (`cuda`), CPU Auto (`cpu-auto`), the parallel CPU cell grid (`cpu`), an occupied-cell index (`cpu-sparse`) and a quadratic reference search (`cpu-direct`, up to 4,096 particles in Studio). The two grid searches share a stencil. The all-pairs search also includes distant interactions when no cutoff was defined, so forces and energy can change. With a positive `neighborSkin`, wgpu and CPU searches can build a reusable list. CUDA rebuilds its grid each step. CPU and external runs adapt their batch sizes to keep the interface responsive without changing the integration time step.
+
+**Double precision.** Load the [216-atom example](../tools/examples/cpu-f64.yml) and choose `cpu-f64` for native double-precision dynamics or `cpu-yoshida4` for fourth-order NVE. The latter requires periodic velocity Verlet, a fixed volume, no thermostat and no drift removal. Both retain native doubles between steps. Display and handoff frames remain single precision. For quantitative comparisons start each solver from the same seed and use `--checkpoint` and `--out-f64` in batch runs. [Accuracy, costs and limits](CPU-PRECISION.md#english)
 
 **CPU Auto.** On entry or after rebuilding, the current grid occupancy guides the choice. Tiny grids (up to 64 cells) and grids at least half occupied use the regular grid. Otherwise four or more cells per particle or occupancy up to 1/8 selects the sparse index. For remaining cases above 4,096 particles, sparse wins below 1/4 occupancy. At or below 4,096 particles, the two paths each take two timed steps on fresh copies in ABBA order. Sparse must take less than 95% of the regular grid time. The live clock never advances during calibration. The picker displays the selected index.
 
@@ -106,7 +112,7 @@ export PARTICLE_DANCE_PYTHON="$PWD/.engine-env/bin/python"
 
 For a source checkout the binary is `target/release/particle-hive-rs` (add `.exe` on Windows). The optional Python extra is `.[engines]`. The local interpreter runs in isolated mode, so use an environment with packages installed in its own site-packages.
 
-**Batch runs.** Use `--backend gpu`, `cpu`, `cpu-sparse` or `cpu-direct` for `run`, `bench`, `sweep`, `fluid` and `check-forces`. OpenMM and LAMMPS are Studio options. Checkpoints and sweep resumes require the original backend. Keep all-pairs benchmark counts small.
+**Batch runs.** Use `--backend gpu`, `cpu`, `cpu-sparse` or `cpu-direct` for `run`, `bench`, `sweep`, `fluid` and `check-forces`. For supported models, `cpu-f64` and `cpu-yoshida4` also work in `run`, `bench`, `sweep` and `check-forces`. OpenMM and LAMMPS are Studio options. Checkpoints and sweep resumes require the original backend. Keep all-pairs benchmark counts small.
 
 ```sh
 ./particle-dance run tools/examples/engine-switch.yml --backend cpu-sparse --steps 40 --seed 42
