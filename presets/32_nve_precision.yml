@@ -1,0 +1,24 @@
+# A periodic, fixed-volume model for comparing CPU solvers.
+# Repeat from the same seed. Halve dT and double the steps to hold time fixed.
+name: "NVE precision | Lennard-Jones (3D)"
+description: "Compare energy and momentum drift with default, double and fourth-order CPU integration."
+simulation:
+  count: 512
+  threeDimensions: true
+  size: { width: 10, height: 10, depth: 10 }
+  boundary: periodic
+  initialLattice: true
+  initTemperature: 0.7
+  minGridSize: 2.5
+  neighborSkin: 0.4
+  dT: !param;min=0.0001;max=0.004 0.002
+  integrator: velocityVerlet
+  thermostat: none
+  maxVelocity: 100
+  maxForce: 100000
+  passesPerFrame: 4
+particles:
+  Ar: { color: "4CCBDD", radius: 0.5, mass: 1, distribution: 1 }
+interactions:
+  lennardJones:
+    Ar-Ar: { sigma: 1, epsilon: 1, shiftedForceCutoff: 2.5 }

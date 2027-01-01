@@ -143,6 +143,8 @@ fn native_switches_follow_the_same_live_frame_time_and_identity() {
         EngineChoice::Cpu,
         EngineChoice::Sparse,
         EngineChoice::Direct,
+        EngineChoice::Precision,
+        EngineChoice::Yoshida,
         EngineChoice::Native,
     ] {
         let before = live.gpu.engine_state().unwrap();
@@ -250,4 +252,43 @@ fn automatic_grid_does_not_consume_trial_steps() {
         live.select(EngineChoice::Native, None).unwrap();
         assert_eq!(live.gpu.step_count(), 7);
     }
+}
+
+#[test]
+fn switching_precision_modes_does_not_round_through_the_viewport() {
+    let cfg = example();
+    let Ok(gpu) = GpuSimulation::new_headless(&cfg, 42) else {
+        eprintln!("No adapter");
+        return;
+    };
+    let mut live = Live::new(gpu);
+    live.select(EngineChoice::Precision, None).unwrap();
+    live.step(5).unwrap();
+    let native = |live: &Live| {
+        let Solver::Cpu(_, Some(cpu)) = &live.solver else {
+            panic!("Expected CPU");
+        };
+        cpu.precision_state().unwrap().clone()
+    };
+    let before = native(&live);
+    assert!(before
+        .particles
+        .iter()
+        .any(|p| p.position.as_vec3().as_dvec3() != p.position));
+    live.select(EngineChoice::Yoshida, None).unwrap();
+    assert_eq!(native(&live), before);
+    let viewport = live.gpu.engine_state().unwrap().to_bytes();
+    let mut rejected = RuntimeOverrides::default();
+    rejected.sim.thermostat = Some(hive_core::ThermostatMode::Langevin);
+    assert!(live.update_overrides(&rejected).is_err());
+    assert_eq!(live.gpu.engine_state().unwrap().to_bytes(), viewport);
+    assert_eq!(native(&live), before);
+    let mut edit = RuntimeOverrides::default();
+    edit.set_param("simulation.neighborSkin", 0.3);
+    live.update_overrides(&edit).unwrap();
+    assert_eq!(native(&live), before);
+    live.step(4).unwrap();
+    assert_eq!(live.gpu.step_count(), 9);
+    live.select(EngineChoice::Precision, None).unwrap();
+    assert_eq!(live.current(), EngineChoice::Precision);
 }

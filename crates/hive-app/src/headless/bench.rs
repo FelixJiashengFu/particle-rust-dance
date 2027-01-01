@@ -114,6 +114,19 @@ fn measure(cfg: &SimulationConfig, args: &BenchArgs, warmup: u32) -> Result<Meas
     })
 }
 
+fn default_benchmark(backend: BackendChoice) -> &'static str {
+    // The ordinary benchmark has no cutoff and would be quadratic on the
+    // double-precision backends. Start those on a finite-range NVE example.
+    if backend
+        .cpu_engine()
+        .is_some_and(hive_core::CpuEngine::uses_f64)
+    {
+        "32_nve_precision"
+    } else {
+        "10_benchmark_100k"
+    }
+}
+
 /// With --config keep the user's exact lattice. Preset sweeps retain the
 /// historical count scaling and output format for single measurements.
 pub fn cmd_bench(args: BenchArgs) -> Result<()> {
@@ -131,7 +144,7 @@ pub fn cmd_bench(args: BenchArgs) -> Result<()> {
     let loaded = load_config_source(
         args.config.as_deref(),
         args.preset.as_deref(),
-        "10_benchmark_100k",
+        default_benchmark(args.backend),
     )?;
     let base = &loaded.config;
     let label = loaded.preset_id.as_deref().unwrap_or(&base.name);

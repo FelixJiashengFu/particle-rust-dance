@@ -221,6 +221,10 @@ pub fn preset_text<'a>(
             Msg::Preset31ConstantPressureFluidName,
             Msg::Preset31ConstantPressureFluidSummary,
         ),
+        "32_nve_precision" => (
+            Msg::Preset32NvePrecisionName,
+            Msg::Preset32NvePrecisionSummary,
+        ),
         _ => return (en_name, en_summary),
     };
     (lang.tr(pair.0), lang.tr(pair.1))

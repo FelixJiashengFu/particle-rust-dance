@@ -153,7 +153,7 @@ particle-hive-rs trajectory --help
 | --- | --- |
 | 力场 | 径向作用，含两种依赖配位数的简化 Tersoff，另有 Stillinger–Weber 三体角项和五种外场。数学章节给出导数、截断与限幅。 |
 | 时间推进 | 速度 Verlet、Langevin BAOAB、能量最小化。支持周期、反射、软墙边界，以及分段退火、与质量有关的反应能垒和物种转化。 |
-| 后端 | 工作室默认用 Particle/Dance GPU 推进模拟，支持三种 CPU 搜索和可选的 OpenMM、LAMMPS。所有工作室模式均用 wgpu 显示。批处理和基准测试可选四种内置后端。[适用范围](ENGINE-SWITCHING.md) |
+| 后端 | 工作室默认使用 wgpu，可选 CUDA、CPU 自动选择、三种常规 CPU 搜索、CPU 双精度、四阶 NVE、OpenMM 和 LAMMPS。[引擎适用范围](ENGINE-SWITCHING.md) · [CPU 精度指南](CPU-PRECISION.md) |
 | 渲染 | 解析球面替身、动态键圆柱、三种键样式、七种着色模式、六种色图、截面和物种可见性。显示的键按 YAML 距离规则绘制。 |
 | 观测 | 能量、温度、维里压强、速度分布、径向分布、MSD、键取向序参量、DBSCAN 聚类、结构因子和密度剖面。 |
 | 实验记录 | 支持种子复现、参数扫描、集合比较、Extended XYZ 轨迹、曲线 CSV、汇总 JSON、离屏 PNG 和工作室帧序列。 |
@@ -546,7 +546,7 @@ particle-hive-rs bench --counts 1000,10000 --steps 100 --backend cpu
 
 <a name="presets"></a>
 
-## 28 个内置科学预设
+## 29 个内置科学预设
 
 | ID | 维度 | 默认 $`N`$ | 物理机制与亮点 |
 | --- | :---: | ---: | --- |
@@ -578,6 +578,7 @@ particle-hive-rs bench --counts 1000,10000 --steps 100 --backend cpu
 | [29_fluorite](../presets/29_fluorite.yml) | 3D | 324 | 切换中心物种，比较 Ca 的八配位和 F 的四配位。 |
 | [30_nial_b2](../presets/30_nial_b2.yml) | 3D | 432 | 比较镍子晶格和全部位点的倒空间截面。 |
 | [31_constant_pressure_fluid](../presets/31_constant_pressure_fluid.yml) | 3D | 1,000 | 拖动压强或温度，观察 Lennard-Jones 流体自动达到新的密度。 |
+| [32_nve_precision](../presets/32_nve_precision.yml) | 3D | 512 | 对照双精度 Verlet 和四阶 NVE 的能量及动量漂移。 |
 
 ---
 
@@ -663,7 +664,7 @@ bond_rules:
 
 ## 材料实验室
 
-在「预设」打开 **材料实验室**，或按 **⌘ L / Ctrl L**。在实空间点选两个位点测距离，三个测夹角。切换物种观察倒空间峰，再用相同种子比较参数。内置 **28 个预设**，其中 **21–30** 为前沿材料。
+在「预设」打开 **材料实验室**，或按 **⌘ L / Ctrl L**。在实空间点选两个位点测距离，三个测夹角。切换物种观察倒空间峰，再用相同种子比较参数。内置 **29 个预设**，其中 **21–30** 为前沿材料。
 
 ![MoS₂ 空位样品的近邻与倒空间截面](lab/zh-22-vac-nebula.webp)
 

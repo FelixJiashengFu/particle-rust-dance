@@ -54,6 +54,19 @@ impl fmt::Display for Failures {
 /// Makes sure that every requested output can be written and that nothing of value is replaced.
 /// `continues` is true if the run goes on from a checkpoint and owns the files it finds.
 pub(super) fn check_outputs(args: &RunArgs, continues: bool) -> Result<()> {
+    if let Some(path) = &args.out_f64 {
+        ensure!(
+            args.backend
+                .cpu_engine()
+                .is_some_and(hive_core::CpuEngine::uses_f64),
+            "--out-f64 requires --backend cpu-f64 or cpu-yoshida4"
+        );
+        ensure!(
+            !path.try_exists()?,
+            "report exists at {}. Choose a new --out-f64 path",
+            path.display()
+        );
+    }
     if !continues && !args.restart.overwrite {
         refuse_replacing(args)?;
     }
@@ -61,6 +74,7 @@ pub(super) fn check_outputs(args: &RunArgs, continues: bool) -> Result<()> {
     files.extend(
         [
             ("--out-xyz", &args.out_xyz),
+            ("--out-f64", &args.out_f64),
             ("--render-png", &args.render_png),
             ("--checkpoint", &args.restart.checkpoint),
         ]

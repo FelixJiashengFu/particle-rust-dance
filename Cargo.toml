@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.24.0"
+version = "0.25.0"
 edition = "2021"
 license = "PolyForm-Noncommercial-1.0.0"
 authors = ["FelixJiashengFu"]
@@ -36,6 +36,7 @@ ryu = "1"
 # Without float_roundtrip, reading and writing a number can change its last digit.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 rayon = "1.12"
+libm = "0.2.16"
 rand = "0.8"
 rand_chacha = "0.3"
 rand_distr = "0.4"

@@ -234,38 +234,15 @@ fn run_out_json_and_sweep_order_history_stats_parity() {
         msd_fit_skip: 0.35,
     };
     cmd_run(RunArgs {
-        xyz_include_analytics: Default::default(),
-        analytics: Default::default(),
         source: crate::cli::ConfigSourceArgs {
             config: None,
             preset: Some("01_morse_liquids".to_string()),
         },
         steps: 64,
-        backend: BackendChoice::Cpu,
-        seed: 42,
-        start_from: None,
-        start_frame: Default::default(),
-        restart: Default::default(),
-        out_xyz: None,
-        out_csv: None,
         out_json: Some(run_json.clone()),
-        out_speeds: None,
-        out_rdf: None,
-        out_msd: None,
-        out_clusters: None,
-        out_sq: None,
-        out_density: None,
-        out_materials: None,
-        out_mixing: None,
-        out_dir: None,
-        include_curves: false,
-        render_png: None,
-        width: 320,
-        height: 240,
-        xyz_every: None,
         set: vec!["simulation.count=48".to_string()],
         analysis: analysis.clone(),
-        materials: Default::default(),
+        ..RunArgs::cpu_test()
     })
     .expect("cmd_run --out-json");
     cmd_sweep(SweepArgs {

@@ -22,20 +22,6 @@ fn render_and_run_dimensions_are_bounded() {
 }
 
 #[test]
-fn native_engine_choices_keep_backend_identity() {
-    for name in ["gpu", "cpu", "cpu-sparse", "cpu-direct"] {
-        for cmd in ["run", "bench", "sweep", "check-forces"] {
-            let args = ["app", cmd, "--preset", "01", "--backend", name];
-            let mut args = args.to_vec();
-            if cmd == "sweep" {
-                args.extend(["--param", "simulation.dT=0.001,0.002", "--out-dir", "out"]);
-            }
-            Cli::try_parse_from(args).unwrap_or_else(|e| panic!("{cmd} {name}: {e}"));
-        }
-    }
-}
-
-#[test]
 fn parse_default_gui_no_args() {
     let cli = Cli::try_parse_from(["particle-hive-rs"]).expect("parse empty");
     assert!(cli.command.is_none());

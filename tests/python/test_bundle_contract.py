@@ -77,6 +77,17 @@ class SweepBundleContractTests(unittest.TestCase):
 
         return _check
 
+    def test_native_cpus_preserve_their_identity_in_study_bundles(self) -> None:
+        folder = self.root / "native"
+        manifest = self._build_sweep(folder, with_report_html=True, write_html_file=True)
+        for backend in ("cpu-f64", "cpu-yoshida4", "cpu-sparse", "cpu-direct"):
+            manifest["backend"] = backend
+            validated, _ = validate_manifest_v2(manifest, check_file=self._check_file(folder))
+            self.assertEqual(validated["backend"], backend)
+        manifest["backend"] = "cpu-unknown"
+        with self.assertRaises(ValueError):
+            validate_manifest_v2(manifest, check_file=self._check_file(folder))
+
     def test_legacy_sweep_without_index_html_passes(self) -> None:
         legacy_dir = self.root / "legacy-sweep"
         manifest = self._build_sweep(legacy_dir, with_report_html=False, write_html_file=False)

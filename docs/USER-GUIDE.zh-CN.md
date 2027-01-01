@@ -1,4 +1,4 @@
-# Particle/Dance v0.24.0 完整使用指南
+# Particle/Dance v0.25.0 完整使用指南
 
 [科研流程、独立复算与 AI 工具](RESEARCH.md)
 
@@ -83,6 +83,31 @@ Windows 压缩包内的 `Studio-zh.cmd` 以中文打开工作室。`Try-Engines.
 「CPU · 自动选择」根据当前粒子分布在常规和稀疏网格间选择，必要时只用副本试算。菜单显示实际选用的网格。CPU 逐对计算适合核对小体系，在工作室中最多支持 4,096 个粒子。未指定截断的相互作用会计入远处粒子，因此切换可能改变受力。CPU 与外部引擎会根据耗时调低每帧实际步数。所有模式的画面都由 wgpu 绘制。
 
 Windows 可启动 `Try-GPU-Engines.cmd` 打开独立的 CUDA 对比示例，初始仍用 wgpu。「…」可选择本地 Python。WSL 版 LAMMPS 使用自己的环境。可先载入 216 粒子的 LJ 示例，此操作会替换当前模拟及其历史记录。外部引擎支持周期性、固定体积的速度 Verlet 模拟，要求关闭控温、控压等附加项。每对物种使用带力平移截断的 LJ 势或 WCA 势。[安装与限制](ENGINE-SWITCHING.md)
+
+### 选择 CPU 计算精度
+
+在预设中载入「32 · NVE 精度对照」，点击「引擎」旁的「…」，选择「CPU · 双精度」。不指定模型时，`gui --engine cpu-f64` 和 `gui --engine cpu-yoshida4` 会直接载入预设 32。位置、跨周期位移、速度、力和能量在各步之间均以 64 位精度保留。「CPU · 自动选择」仍只在两种常规精度的网格之间选择。显示帧和普通 XYZ 文件使用单精度。
+
+![内置引擎最后一行是 CPU 双精度和四阶 NVE。](assets/engines-zh.png)
+
+对于势能光滑的周期体系，可选择「CPU · 四阶 NVE」。设置 `integrator: velocityVerlet`、`thermostat: none`、`removeDrift: 0` 并关闭控压。一个对外报告的步由三次 Verlet 子步组成，中间一次反向推进，共计算三次力。硬截断、力或速度限幅、交互编辑都会影响精度。建议把步长减半，在相同物理时长下检查误差。
+
+两种模式均支持径向势、Sutton–Chen 金属势和静电。无截断势会遍历所有粒子对，耗时随粒子数的平方增长，工作室将这种情况限制在 4,096 个粒子以内。更大体系请使用有限截断，令 `minGridSize` 不小于最大截断，并尝试正的 `neighborSkin`。角势、键级、反应、磁场、涡旋及 Nosé–Hoover 控温请使用原有引擎。
+
+在解压目录中运行以下 216 粒子示例，按平台替换程序路径。请使用尚不存在的输出文件名。
+
+```sh
+./particle-dance run tools/examples/cpu-f64.yml \
+  --backend cpu-f64 --steps 1000 \
+  --checkpoint fluid.ckpt --out-f64 frame.json
+./particle-dance check-forces tools/examples/cpu-f64.yml \
+  --backend cpu-yoshida4 --steps 1000 --monitor-every 4 \
+  --reject-caps --strict --out-json check.json
+```
+
+第一条命令保存双精度末态和续算检查点。续算时保持后端不变，添加 `--resume`，增大 `--steps` 并另选 JSON 路径。精确续算请使用检查点。第二条命令监测 251 帧，通过独立能量差分检查末帧的力、维里和压力张量。初始晶格可能因对称性导致所有粒子受力接近零，无法判定时请检查运动后的帧。
+
+配置参数和共用初态以单精度读入。两种双精度模式之间直接切换会保留原生数值，经过其他引擎交接时则使用单精度帧。使用 Ewald 求和时，除步长外还应检查 `electrostatics.tolerance` 收紧后的结果。[CPU 实测与适用范围](CPU-PRECISION.md)
 
 ### 播放、编辑与重置
 
@@ -756,7 +781,7 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 | `--lab` | 打开材料实验室，无模型时默认载入 21 石墨烯。 |
 | `--lang en\|zh\|uk\|fr\|de` | 为本次会话选择英文、中文、乌克兰语、法语或德语。默认英文。 |
 | `--fresh` | 忽略已保存的界面偏好，并且不覆盖它们。 |
-| `--engine ID` | 指定本次工作室的引擎。可选 `native`（默认 wgpu）、`cuda`、`cpu`、`cpu-sparse`、`cpu-direct`、`openmm`、`lammps`。 |
+| `--engine ID` | 指定本次工作室的引擎。可选 `native`（默认 wgpu）、`cuda`、`cpu-auto`、`cpu`、`cpu-sparse`、`cpu-direct`、`cpu-f64`、`cpu-yoshida4`、`openmm`、`lammps`。 |
 | `--theme ID` | 启动主题。用 `themes` 列出。GUI 遇到未知主题会记录警告。 |
 | `--layout NAME` | `classic`、`mirrored`、`bottom-drawer`、`stacked-right`、`floating`、`focus`。 |
 | `--exit-after-frames N` | 绘制 N 帧后退出。每帧推进的积分步数可能不同。 |
@@ -781,7 +806,7 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 
 | 选项 | 含义 |
 | --- | --- |
-| `--backend gpu\|cpu\|cpu-sparse\|cpu-direct` | 数值模拟后端。 |
+| `--backend gpu\|cpu\|cpu-sparse\|cpu-direct\|cpu-f64\|cpu-yoshida4` | 数值模拟后端。 |
 | `--steps N`、`--seed N` | 积分步数与确定性随机种子。 |
 | `--start-from PATH` | 从保存的 Extended XYZ 帧开始。粒子、盒子、速度、展开坐标和步数取自文件。显式零速度表示静止，只有缺少速度列时才按温度抽样。由帧决定的量不能用 `--set` 修改。 |
 | `--start-frame INDEX\|last` | 选择该文件中的帧，默认为 `last`。 |
@@ -790,6 +815,7 @@ PNG 录制先选择目录，再开始播放，默认每两个绘制帧捕获一�
 | `--resume` | 从检查点继续，还没有检查点时从头开始。 |
 | `--overwrite` | 覆盖已有的轨迹或检查点。 |
 | `--set PATH=VALUE` | 数值参数覆盖，可重复。 |
+| `--out-f64 PATH` | 将原生双精度逐粒子数据、总量和压力张量写入新的 JSON 文件，限两种双精度 CPU 后端。 |
 | `--out-xyz PATH` | 最终 Extended XYZ 快照。配合 `--xyz-every K` 导出轨迹。 |
 | `--xyz-every K` | K 为正时保存初始帧、每 K 步及最后一帧。省略时只保存最后一帧。 |
 | `--xyz-include-analytics` | 定期导出 XYZ 时附上逐粒子有序度和聚类字段，会增加计算量和磁盘占用。 |
@@ -846,7 +872,7 @@ XYZ 会保留坐标、速度、受力、时间及物种参数的存储精度。�
 | `--temperature T` | 温度。省略时取配置中的 `targetVelocity`/d。 |
 | `--seeds S1,S2,...` | `1,2,3,4,5,6,7,8`，每个种子独立运行一次。 |
 | `--equilibrate N`、`--steps N` | `20000` 与 `100000`，即每次运行的平衡步数和采样步数。`viscosity` 在采样前另加平衡步数的一半，用于测定平均能量。 |
-| `--backend gpu\|cpu\|cpu-sparse\|cpu-direct`、`--set PATH=VALUE` | 与 `run` 相同。 |
+| `--backend gpu\|cpu\|cpu-sparse\|cpu-direct\|cpu-f64\|cpu-yoshida4`、`--set PATH=VALUE` | 与 `run` 相同。 |
 | `--pressure P` | 仅用于 `state`。设定压强，配置中没有 `targetPressure` 时必填。 |
 | `--density RHO` | 仅用于 `viscosity`。把盒子缩放到该数密度，恒压配置必填。 |
 | `--sample-every N` | 采样间隔步数，`state` 为 `20`，`viscosity` 为 `5`。 |
@@ -919,7 +945,7 @@ XYZ 会保留坐标、速度、受力、时间及物种参数的存储精度。�
 | `--seeds S1,S2,...` | 显式指定互不重复的种子。 |
 | `--seed-count N --seed-start S` | 从 S 起连续 N 个种子，默认起点 `1`。与 `--seeds` 冲突。 |
 | `--sizes N1,N2,...` | 恒定密度下的粒子数，盒子随粒子数放大。 |
-| `--steps N --backend gpu\|cpu\|cpu-sparse\|cpu-direct` | 每次运行的长度与后端。 |
+| `--steps N --backend gpu\|cpu\|cpu-sparse\|cpu-direct\|cpu-f64\|cpu-yoshida4` | 每次运行的长度与后端。 |
 | `--time T` | 用模拟时间代替步数，便于比较不同的时间步。与 `--steps` 冲突。 |
 | `--out-dir DIR` | 各运行 JSON、`sweep_summary.json`、`sweep_table.csv` 的目录。计算期间使用 `DIR.partial`。 |
 | `--resume` | 继续中断的扫描，没有可继续的内容时从头开始。继续时可以增加种子。 |
@@ -1007,7 +1033,7 @@ XYZ 会保留坐标、速度、受力、时间及物种参数的存储精度。�
 
 ### `bench` 吞吐性能测试
 
-`--backend gpu|cpu|cpu-sparse|cpu-direct` 默认为 GPU。`--counts N1,N2,...` 默认为 `1000,10000,50000,100000`。`--steps` 默认 `300`。`--seed` 默认 `42`。`--preset ID` 默认 `10_benchmark_100k`。盒子尺寸随粒子数缩放以大致保持密度，但受最小盒子尺寸约束。计时前先预热，输出总毫秒数、每步毫秒数和每秒百万粒子步。GPU 计时会等待计算完成。小系统也会计入任务派发开销。
+`--backend gpu|cpu|cpu-sparse|cpu-direct|cpu-f64|cpu-yoshida4` 默认为 GPU。两种双精度模式的 `bench` 默认使用 `--preset 32_nve_precision --counts 512`，其他后端默认使用 `--preset 10_benchmark_100k --counts 1000,10000,50000,100000`。`--steps` 默认 `300`，`--seed` 默认 `42`。盒子尺寸随粒子数缩放以大致保持密度，但受最小盒子尺寸约束。计时前先预热，输出总毫秒数、每步毫秒数和每秒百万粒子步。GPU 计时会等待计算完成。小系统也会计入任务派发开销。
 
 ```sh
 ./particle-dance bench --backend cpu --counts 64,128 --steps 10
@@ -1021,7 +1047,7 @@ XYZ 会保留坐标、速度、受力、时间及物种参数的存储精度。�
 
 在解压目录双击 `docs/RTX2080-Comparison.zh-CN.html`，可离线按粒子数和交帧频率查看对比图、能量曲线与每次运行的原始读数。图表展示发布前实测，复测当前电脑请用下列命令。
 
-固定使用工作室的三维周期性 LJ 示例。每次调用测试一种引擎，选择 `native`、`cuda`、`cpu`、`cpu-sparse`、`cpu-direct`、`openmm` 或 `lammps`。默认值为 `native`，也接受 `wgpu` 别名。外部引擎需用 `--python` 或 `PARTICLE_DANCE_PYTHON` 指定可信解释器的绝对路径。所有选项都要创建 wgpu 设备。
+固定使用工作室的三维周期性 LJ 示例。每次调用测试一种引擎，选择 `native`、`cuda`、`cpu-auto`、`cpu`、`cpu-sparse`、`cpu-direct`、`cpu-f64`、`cpu-yoshida4`、`openmm` 或 `lammps`。默认值为 `native`，也接受 `wgpu` 别名。外部引擎需用 `--python` 或 `PARTICLE_DANCE_PYTHON` 指定可信解释器的绝对路径。所有选项都要创建 wgpu 设备。
 
 ```sh
 ./particle-dance engine-bench --engine native --side 10 \
@@ -1129,7 +1155,7 @@ XYZ 会保留坐标、速度、受力、时间及物种参数的存储精度。�
 - 默认 `--p-adjust holm` 控制族错误率。`--p-adjust bh` 采用 Benjamini–Hochberg 方法控制错误发现率。两种检验均报告校正结果。
 - 指定 `--fail-on-caveats` 后，程序先写出所选报告。若有不稳定的运行、温度偏离设定值、显著或未检验的漂移、未收敛的物理量、非正则涨落、指标被省略、警告记录缺失或分析设置不一致，再返回失败状态。
 
-## 28 个内置预设
+## 29 个内置预设
 
 | ID | 用途 |
 | --- | --- |
@@ -1161,6 +1187,7 @@ XYZ 会保留坐标、速度、受力、时间及物种参数的存储精度。�
 | [`29_fluorite`](../presets/29_fluorite.yml) | 切换中心物种，比较 Ca 的八配位和 F 的四配位。 |
 | [`30_nial_b2`](../presets/30_nial_b2.yml) | 比较镍子晶格和全部位点的倒空间截面。 |
 | [`31_constant_pressure_fluid`](../presets/31_constant_pressure_fluid.yml) | 拖动压强或温度，观察 Lennard-Jones 流体自动达到新的密度。 |
+| [`32_nve_precision`](../presets/32_nve_precision.yml) | 对照双精度 Verlet 和四阶 NVE 的能量及动量漂移。 |
 
 在「预设 → 前沿材料」中选择 21–30，再打开「参数」调节滑块。也可以运行 `particle-dance gui --lang zh --preset 21`。这些模型通过 `simulation.initialCell` 定义晶格。[实测图、晶胞写法和调参实验](advanced-materials/README.md)
 

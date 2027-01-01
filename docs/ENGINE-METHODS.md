@@ -1,8 +1,8 @@
 # 引擎新方法 / Newer engine methods
 
-本页说明四组可选设置：邻居表、静电、`velocityRescale` 控温与 `fire` 最小化、金属的 `suttonChen` 势。不写这些设置时，模拟结果与 v0.19.0 逐位相同。CPU 与 GPU 引擎都支持全部设置。算法来自公开论文，代码为独立实现。
+下文的整数累加、相对位移上界与兼容性说明适用于原有常规精度 CPU 和 wgpu 后端。v0.25.0 的两种双精度 CPU 模式按粒子索引固定求和顺序，采用带补偿的双精度累加，并在每次子步求力前检查半缓冲距离。[双精度与四阶 NVE](CPU-PRECISION.md)
 
-This page describes four groups of optional settings: neighbor lists, electrostatics, the `velocityRescale` thermostat with the `fire` minimizer, and the `suttonChen` potential for metals. Files without them give the same bits as v0.19.0. Both engines support all of them. The algorithms come from published papers and the code is an independent implementation.
+The integer sums, motion bounds and feature support below describe the standard CPU and wgpu backends. The two double-precision CPU modes in v0.25.0 sum ordered particle rows with compensated double arithmetic and check the half-skin bound before every force stage. [Double precision and fourth-order NVE](CPU-PRECISION.md#english)
 
 | 设置 / Setting | 用途 / Purpose | 示例 / Example |
 | --- | --- | --- |

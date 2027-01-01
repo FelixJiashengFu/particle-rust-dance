@@ -22,6 +22,7 @@ mod far_field;
 mod listed;
 mod lj;
 mod metal;
+mod morse;
 mod pair;
 mod scatter;
 mod stress;
@@ -39,6 +40,7 @@ use super::{clamp_vec3_finite, CpuSimulation};
 pub(super) struct CpuPairCache {
     entries: Vec<CachedPairInvariants>,
     has_tersoff: Vec<bool>,
+    plain_morse: bool,
 }
 
 impl CpuPairCache {
@@ -60,6 +62,7 @@ impl CpuPairCache {
         Self {
             entries,
             has_tersoff,
+            plain_morse: morse::eligible(pair_table),
         }
     }
 }
@@ -215,9 +218,15 @@ fn eval_particle_forces<const HALF: bool, const SW: bool>(
         acc.pe += metal::energy(p_i, bufs.pair_table, params.n_species);
     }
 
-    if HALF && !SW && type_i == 0 && lj::eligible(bufs) {
-        lj::accumulate(i, pos_i, bufs, params, &mut acc);
-        return (pos_i, acc.net_force, acc.pe, acc.virial);
+    if HALF && !SW && type_i < params.n_species {
+        if lj::eligible(bufs) {
+            lj::accumulate(i, pos_i, bufs, params, &mut acc);
+            return (pos_i, acc.net_force, acc.pe, acc.virial);
+        }
+        if bufs.pair_cache.plain_morse {
+            morse::accumulate(i, pos_i, bufs, params, &mut acc);
+            return (pos_i, acc.net_force, acc.pe, acc.virial);
+        }
     }
     let order = if HALF && !SW {
         VisitOrder::Half(i)
@@ -242,16 +251,7 @@ fn eval_particle_forces<const HALF: bool, const SW: bool>(
                 return ControlFlow::Continue(());
             }
             let pos_j = Vec3::new(p_j.pos_radius[0], p_j.pos_radius[1], p_j.pos_radius[2]);
-            let (bx, ib) = (params.box_arr, params.inv_box);
-            let dr = min_image_vec(
-                pos_i,
-                pos_j,
-                bx,
-                ib,
-                params.is_3d,
-                params.is_pbc,
-                params.compensated,
-            );
+            let dr = params.separation(pos_i, pos_j);
             let r2 = dr.length_squared();
             if r2 < 1e-10 || r2 > cache.max_r_cut_sq {
                 return ControlFlow::Continue(());

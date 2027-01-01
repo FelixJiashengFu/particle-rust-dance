@@ -3,6 +3,7 @@
 use super::*;
 use crate::gpu_flags::PAIR_MORSE;
 use crate::potentials::{EXP_CLAMP_MIN, EXP_REPULSIVE_MAX};
+use glam::Mat4;
 
 /// In a dense Morse system the repulsive forces can be thousands of times
 /// larger than their resultant. In compensated mode, round only after
@@ -127,5 +128,83 @@ pub(super) fn eval_pair_interaction<const HALF: bool, const SW: bool>(
     if collect {
         let out = acc.scratch.as_deref_mut().expect("angular workspace");
         record_sw_neighbor(&mut out.neighbors, j, type_j, dr, r, entry);
+    }
+}
+
+#[inline(always)]
+pub(super) fn delta(x: f32, other: Vec4, params: ForceEvalParams, axis: usize) -> Vec4 {
+    let raw = Vec4::splat(x) - other;
+    if !params.is_pbc {
+        return raw;
+    }
+    let q = raw * params.inv_box[axis];
+    let edge = Vec4::splat(params.box_arr[axis]);
+    let shift = q.round() * edge;
+    if params.compensated {
+        (Vec4::splat(x) - shift.max(Vec4::ZERO)) - (other + shift.min(Vec4::ZERO))
+    } else {
+        raw - shift
+    }
+}
+
+/// Separations of one particle from a contiguous cell of neighbors.
+pub(super) struct Cell {
+    pos: Vec3,
+    params: ForceEvalParams,
+    image: Option<Vec3>,
+}
+
+impl Cell {
+    #[inline(always)]
+    pub(super) fn new(
+        grid: &SpatialGrid,
+        params: ForceEvalParams,
+        i: usize,
+        j: usize,
+        pos: Vec3,
+    ) -> Self {
+        let image = grid.image(i, j).filter(|_| !params.compensated);
+        Self { pos, params, image }
+    }
+
+    #[inline(always)]
+    pub(super) fn image(&self) -> Option<Vec3> {
+        self.image
+    }
+
+    #[inline(always)]
+    pub(super) fn scalar(&self, q: &ParticleGpu) -> Vec3 {
+        let other = Vec3::from_slice(&q.pos_radius);
+        let mut dr = match self.image {
+            Some(shift) => (self.pos - other) - shift,
+            None => return self.params.separation(self.pos, other),
+        };
+        if !self.params.is_3d {
+            dr.z = 0.0;
+        }
+        dr
+    }
+
+    #[inline(always)]
+    pub(super) fn four(&self, group: &[ParticleGpu; 4]) -> [Vec4; 3] {
+        let columns = Mat4::from_cols(
+            Vec4::from_array(group[0].pos_radius),
+            Vec4::from_array(group[1].pos_radius),
+            Vec4::from_array(group[2].pos_radius),
+            Vec4::from_array(group[3].pos_radius),
+        )
+        .transpose();
+        let component = |k: usize, other: Vec4| match self.image {
+            Some(shift) => (Vec4::splat(self.pos[k]) - other) - Vec4::splat(shift[k]),
+            None => delta(self.pos[k], other, self.params, k),
+        };
+        let dx = component(0, columns.x_axis);
+        let dy = component(1, columns.y_axis);
+        let dz = if self.params.is_3d {
+            component(2, columns.z_axis)
+        } else {
+            Vec4::ZERO
+        };
+        [dx, dy, dz]
     }
 }

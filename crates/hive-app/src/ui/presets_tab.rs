@@ -108,6 +108,9 @@ fn build_search_text(preset: &PresetInfo, force_summary: &str) -> String {
         let (title, summary) = preset_text(lang, preset.id, preset.name, preset.summary);
         text.push_str(&format!(" {title} {summary}"));
     }
+    if preset.id == "32_nve_precision" {
+        text.push_str(" cpu-f64 cpu-yoshida4 double precision 四阶 双精度 守恒");
+    }
     if preset.id == "31_constant_pressure_fluid" {
         text.push_str(" NPT barostat equation of state density 恒压 控压 物态方程 баростат");
     }

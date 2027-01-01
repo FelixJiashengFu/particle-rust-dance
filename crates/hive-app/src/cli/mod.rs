@@ -173,11 +173,13 @@ pub struct CheckForcesArgs {
 
 #[derive(Debug, Clone, Args)]
 pub struct BenchArgs {
-    /// Comma-separated particle counts to benchmark
+    /// Particle counts. The double-precision CPU modes default to 512.
     #[arg(
         long,
         value_delimiter = ',',
         default_values_t = [1000_u32, 10000, 50000, 100000],
+        default_value_if("backend", "cpu-f64", "512"),
+        default_value_if("backend", "cpu-yoshida4", "512"),
         value_parser = clap::value_parser!(u32).range(1..=hive_core::MAX_PARTICLE_COUNT as i64)
     )]
     pub counts: Vec<u32>,
@@ -194,7 +196,7 @@ pub struct BenchArgs {
     #[arg(long, default_value_t = 42)]
     pub seed: u64,
 
-    /// Built-in preset ID to use as the benchmark system (defaults to 10_benchmark_100k)
+    /// Built-in preset (32_nve_precision with a double CPU mode, otherwise 10_benchmark_100k)
     #[arg(long)]
     pub preset: Option<String>,
 

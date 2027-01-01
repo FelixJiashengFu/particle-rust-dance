@@ -10,6 +10,7 @@ mod neighbor_list;
 mod observe;
 mod ordered_sum;
 mod parallel;
+mod precision;
 mod reactions;
 mod recording;
 mod spatial_grid;
@@ -33,10 +34,11 @@ use self::neighbor_list::NeighborList;
 use self::spatial_grid::SpatialGrid;
 
 pub use self::brush::{BrushMode, BrushState};
+pub use self::precision::PrecisionTotals;
 pub use self::recording::StatsSample;
 pub(crate) use self::spatial_grid::pos_to_cell_id;
 
-/// How a CPU run finds particle pairs. All three share the force laws and integrators.
+/// Pair search and arithmetic used by a CPU run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CpuEngine {
     /// Dense cell tables, the historical CPU implementation.
@@ -46,6 +48,11 @@ pub enum CpuEngine {
     Sparse,
     /// Visit every pair, including distant pairs of potentials without a cutoff.
     Direct,
+    /// Double-precision integration with a fixed-volume cell search, or
+    /// all pairs for unbounded radial potentials.
+    F64,
+    /// Three symmetric Verlet substeps per outer step for smooth, periodic NVE runs.
+    Yoshida4,
 }
 
 /// Rayon-parallel CPU molecular dynamics reference simulator.
@@ -57,6 +64,7 @@ pub struct CpuSimulation {
     particles: Vec<ParticleGpu>,
     aux: Vec<AuxParticleGpu>,
     grid: SpatialGrid,
+    precise: Option<Box<precision::Precision>>,
     force_scratch: Vec<[f32; 4]>,
     chunk_scratch: Vec<ForceChunkScratch>,
     /// Present while `simulation.neighborSkin` is positive.
@@ -164,6 +172,19 @@ impl CpuSimulation {
         let far_field = FarField::for_config(config, None, &mut pair_table)?;
         let sw_triplets = config.try_to_gpu_sw_triplets()?;
         let neighbors = NeighborList::for_config(config, &pair_table)?;
+        let species_gpu = config.to_gpu_species();
+        let precise = if engine.uses_f64() {
+            engine.validate_precision(config)?;
+            Some(Box::new(precision::Precision::new(
+                config,
+                &pair_table,
+                &particles,
+                &aux,
+                &species_gpu,
+            )?))
+        } else {
+            None
+        };
         let mut sim = Self {
             base_config: config.clone(),
             effective_config: config.clone(),
@@ -176,7 +197,8 @@ impl CpuSimulation {
             chunk_scratch: Vec::new(),
             neighbors,
             exact_scratch: Vec::new(),
-            species_gpu: config.to_gpu_species(),
+            species_gpu,
+            precise,
             pair_cache: CpuPairCache::from_pair_table(&pair_table, config.particles.len()),
             pair_table,
             far_field,
@@ -238,6 +260,11 @@ impl CpuSimulation {
                 OverrideUpdateError::InvalidConfig(err)
             })?
             .into_inner();
+        if self.precise.is_some() {
+            self.engine()
+                .validate_precision(&effective)
+                .map_err(|err| OverrideUpdateError::InteractionTable(err.to_string()))?;
+        }
         let refresh_forces = self.effective_config.force_parameters_differ(&effective);
         let mut pair_table = effective
             .try_to_gpu_pair_table()
@@ -272,18 +299,24 @@ impl CpuSimulation {
         self.reactions_gpu = self.effective_config.to_gpu_reactions();
         let changed = |sp: &SpeciesGpu| sp.convert_meta[2] != 0 || sp.convert_meta[3] != 0;
         if self.species_gpu.iter().any(changed) {
-            for p in &mut self.particles {
+            for (i, p) in self.particles.iter_mut().enumerate() {
                 if let Some(sp) = self.species_gpu.get(p.type_id() as usize) {
                     if sp.convert_meta[2] != 0 {
                         p.pos_radius[3] = sp.phys[0];
                     }
                     if sp.convert_meta[3] != 0 {
                         p.vel_inv_mass[3] = sp.phys[2];
+                        if let Some(engine) = &mut self.precise {
+                            engine.state.particles[i].mass = precision::mass(p, sp);
+                        }
                     }
                 }
             }
         }
         if refresh_forces {
+            if let Some(engine) = &mut self.precise {
+                engine.reconfigure(&self.effective_config, &self.pair_table);
+            }
             self.initialize_forces();
         }
         Ok(())
@@ -313,6 +346,14 @@ impl CpuSimulation {
                 ValidatedConfig::try_new(config.clone())?.into_inner()
             }
         };
+        if self.precise.is_some() {
+            let mut next = Self::try_new_with_engine(&effective, seed, self.engine())?;
+            next.base_config = config.clone();
+            next.overrides = overrides;
+            next.brush = self.brush;
+            *self = next;
+            return Ok(());
+        }
         let init = try_init_particles(&effective, seed)?;
         let mut pairs = effective.try_to_gpu_pair_table()?;
         let far_field = FarField::for_config(&effective, None, &mut pairs)?;
@@ -353,6 +394,10 @@ impl CpuSimulation {
 
     /// Rebuilds the grid and cached forces before integrating from the current positions.
     fn initialize_forces(&mut self) {
+        if self.precise.is_some() {
+            self.initialize_precise();
+            return;
+        }
         self.rebuild_grid();
         if self.particles.is_empty() {
             self.force_scratch.clear();
@@ -383,11 +428,17 @@ impl CpuSimulation {
                 self.step = self.step.saturating_add(1);
                 self.sim_time += self.effective_config.simulation.dt as f64;
                 sample(self);
+            } else if self.precise.is_some() {
+                self.precise_step();
+                sample(self);
             } else {
                 self.single_step();
                 sample(self);
                 self.apply_barostat();
             }
+        }
+        if let Some(engine) = &self.precise {
+            engine.project(&mut self.particles, &mut self.aux);
         }
     }
 

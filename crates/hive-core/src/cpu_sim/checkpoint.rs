@@ -47,6 +47,11 @@ impl CpuSimulation {
         sim.nose_hoover_xi = state.nose_hoover_xi;
         sim.volume_moves.counts = state.volume_moves;
         sim.dynamics = state.dynamics;
+        if let (Some(engine), Some(data)) = (&mut sim.precise, state.precise) {
+            engine.state = data;
+            engine.reconfigure(&sim.effective_config, &sim.pair_table);
+            sim.initialize_precise();
+        }
         Ok(sim)
     }
 
@@ -55,8 +60,17 @@ impl CpuSimulation {
     /// With a neighbor list the particles come in the order of their persistent numbers, because
     /// their order in memory depends on when the list was last built.
     pub fn engine_state(&self) -> EngineState {
+        let mut state = self.display_state();
+        state.precise = self.precision_state().cloned();
+        state
+    }
+
+    /// A portable view for Studio. A cpu-f64 run keeps its working records
+    /// on the CPU, without copying the full checkpoint for each refresh.
+    pub fn display_state(&self) -> EngineState {
         let (particles, aux) = self.ordered_records();
         EngineState {
+            precise: None,
             step: self.step,
             sim_time: self.sim_time,
             box_size: self.effective_config.simulation.size,
@@ -82,7 +96,7 @@ impl CpuSimulation {
     }
 
     fn ordered_records(&self) -> (Vec<ParticleGpu>, Vec<AuxParticleGpu>) {
-        if self.neighbors.is_none() {
+        if self.neighbors.is_none() || self.precise.is_some() {
             return (self.particles.clone(), self.aux.clone());
         }
         let n = self.particles.len();
@@ -107,6 +121,22 @@ impl CpuSimulation {
             self.particles.len(),
             self.effective_config.simulation.compensated_drift,
         )?;
+        anyhow::ensure!(
+            self.precise.is_some() == state.precise.is_some(),
+            "The checkpoint and the requested CPU precision differ"
+        );
+        if let Some(data) = &state.precise {
+            anyhow::ensure!(
+                state.box_size == self.effective_config.simulation.size,
+                "The cpu-f64 checkpoint has a different box"
+            );
+            anyhow::ensure!(
+                data.particles
+                    .iter()
+                    .all(|p| (p.kind as usize) < self.species_gpu.len()),
+                "The cpu-f64 checkpoint has an unknown species"
+            );
+        }
         self.step = state.step;
         self.sim_time = state.sim_time;
         self.effective_config.simulation.size = state.box_size;
@@ -116,6 +146,13 @@ impl CpuSimulation {
         self.dynamics = state.dynamics;
         self.particles.clone_from(&state.particles);
         self.aux.clone_from(&state.aux);
+        if let (Some(engine), Some(data)) = (&mut self.precise, &state.precise) {
+            engine.state.clone_from(data);
+            engine.reconfigure(&self.effective_config, &self.pair_table);
+            engine.restore_search(self.species_gpu.len());
+            engine.project(&mut self.particles, &mut self.aux);
+            return Ok(());
+        }
         // Without a neighbor list the particles are sorted by cell already, and this keeps their
         // order and their forces.
         self.rebuild_grid();
@@ -131,7 +168,9 @@ impl CpuSimulation {
             "The frame has a different box"
         );
         self.restore_engine_state(state)?;
-        if !self.particles.is_empty() {
+        if self.precise.is_some() {
+            self.initialize_precise();
+        } else if !self.particles.is_empty() {
             self.compute_local_counts();
             self.last_virial = self.compute_all_forces();
         }

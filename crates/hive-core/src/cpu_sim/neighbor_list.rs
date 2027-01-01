@@ -227,7 +227,11 @@ impl NeighborList {
 impl CpuSimulation {
     /// How often the neighbor list was built, or `None` without one.
     pub fn neighbor_list_builds(&self) -> Option<u64> {
-        self.neighbors.as_ref().map(NeighborList::builds)
+        self.neighbors.as_ref().map(|list| {
+            self.precise
+                .as_ref()
+                .map_or_else(|| list.builds(), |e| e.builds())
+        })
     }
 
     /// Sorts the particles into the cells of their current positions.
@@ -314,13 +318,16 @@ impl Search<'_> {
             self.periodic,
             VisitOrder::Half(i),
             |range| {
+                let image = self.grid.image(i, range.start);
                 let (groups, rest) = self.sites[range.clone()].as_chunks::<4>();
                 for (g, group) in groups.iter().enumerate() {
                     let [x, y, z, w] = transpose(group);
                     let mut r2 = Vec4::ZERO;
                     for (axis, other) in [x, y, z].into_iter().enumerate() {
                         let mut d = Vec4::splat(here[axis]) - other;
-                        if self.periodic {
+                        if let Some(shift) = image {
+                            d -= Vec4::splat(shift[axis]);
+                        } else if self.periodic {
                             d -= (d * inverse[axis]).round() * edges[axis];
                         }
                         r2 += d * d;
@@ -338,7 +345,9 @@ impl Search<'_> {
                 }
                 for (k, &other) in rest.iter().enumerate() {
                     let mut d = here.truncate() - other.truncate();
-                    if self.periodic {
+                    if let Some(shift) = image {
+                        d -= shift;
+                    } else if self.periodic {
                         for axis in 0..3 {
                             d[axis] -= (d[axis] * inverse[axis].x).round() * self.edges[axis];
                         }

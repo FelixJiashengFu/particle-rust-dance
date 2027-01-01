@@ -1,15 +1,17 @@
 # Particle/Dance
 
-**English** · [简体中文](README.zh-CN.md) · [Download v0.24.0](https://github.com/FelixJiashengFu/particle-rust-dance/releases/tag/v0.24.0) · [Bilingual PDF manual](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-User-Guide.pdf) · [User guide](docs/USER-GUIDE.en.md) · [Technical reference](docs/REFERENCE.en.md)
+**English** · [简体中文](README.zh-CN.md) · [Download v0.25.0](https://github.com/FelixJiashengFu/particle-rust-dance/releases/tag/v0.25.0) · [Bilingual PDF manual](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.25.0/Particle-Dance-User-Guide.pdf) · [User guide](docs/USER-GUIDE.en.md) · [Technical reference](docs/REFERENCE.en.md)
 
 <a href="https://github.com/FelixJiashengFu/particle-rust-dance#start-of-content" title="Open the repository and select Star at the top right"><img src=".github/star.svg" width="192" height="36" alt="Star on GitHub · particle-rust-dance"></a>
 
 Particle/Dance is a desktop application for **molecular dynamics and electrochemistry**. Simulate particles on the GPU, inspect a trajectory, or open **Energy Lab** to analyze electrolysis measurements, adsorption energies and battery cycling records. Studio and its command-line tools run locally.
 
-**v0.24.0 · Built-in CUDA and live switching.** Studio starts on **wgpu**. Press **F8** while running or paused to switch to Particle/Dance CUDA and back without resetting the particles, clock or timeline. The built-in solver uses the NVIDIA driver directly. CPU Auto chooses between dense and sparse grids. OpenMM CUDA and LAMMPS Kokkos CUDA are optional. [Setup and limits](docs/CUDA.md#english) · [RTX 2080 study in Chinese](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-RTX2080-Comparison-zh-CN.pdf) · [Data and offline explorer](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-RTX2080-Data.zip) · [Release notes](docs/release-notes/v0.24.0.md)
+**v0.25.0 · Faster CPU simulations and double precision.** Load [preset 32](presets/32_nve_precision.yml) and choose **CPU · Double precision** for native 64-bit dynamics, or **CPU · NVE order 4** to reduce integration error in smooth periodic NVE models. Standard CPU grids accelerate Morse fluids and periodic LJ searches. Studio still starts on wgpu. [Measurements and scope](docs/CPU-PRECISION.md#english) · [216-atom example](tools/examples/cpu-f64.yml) · [Release notes](docs/release-notes/v0.25.0.md)
 
 <details>
 <summary>Earlier releases and the v0.23.0 CPU results for OpenMM and LAMMPS</summary>
+
+**v0.24.0 · Built-in CUDA and live switching.** Studio starts on **wgpu**. Press **F8** while running or paused to switch to Particle/Dance CUDA and back without resetting the particles, clock or timeline. The built-in solver uses the NVIDIA driver directly. CPU Auto chooses between dense and sparse grids. OpenMM CUDA and LAMMPS Kokkos CUDA are optional. [Setup and limits](docs/CUDA.md#english) · [RTX 2080 study in Chinese](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-RTX2080-Comparison-zh-CN.pdf) · [Data and offline explorer](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-RTX2080-Data.zip) · [Release notes](docs/release-notes/v0.24.0.md)
 
 **v0.23.0 · Compare six engines on the same workload.** Studio still starts on **Particle/Dance · GPU**. The new `engine-bench` command times identical seeded lattices through the Studio solvers. Compare throughput, frame latency, energy drift and sampled memory in the accompanying report. [Chinese report](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-Engine-Comparison-zh-CN.pdf) · [Measurements and reproduction scripts](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.23.0/Particle-Dance-v0.23.0-Engine-Data.zip) · [Release notes](docs/release-notes/v0.23.0.md)
 
@@ -23,7 +25,7 @@ Particle/Dance is a desktop application for **molecular dynamics and electrochem
 
 ![Four GPU simulations showing ionic order, a silicon network, colloidal domains and argon-like clusters](docs/phase-gallery/images/cover-en.webp)
 
-**Reproducing earlier studies.** All 28 built-in presets remain available. Resume unfinished runs and sweeps with the version that created them. [Large studies](docs/STUDIES.md)
+**Reproducing earlier studies.** The original 28 presets remain available alongside the new NVE example. Resume unfinished runs and sweeps with the version that created them. [Large studies](docs/STUDIES.md)
 
 **Constant pressure and fluid properties.** Load preset **31 · Constant-Pressure Fluid** and drag the pressure or the temperature while the box finds its new density. `particle-dance fluid state` measures density, compressibility, thermal expansion and heat capacity. `particle-dance fluid viscosity` measures shear viscosity and self-diffusion. Both write a bilingual offline report with standard errors.
 
@@ -78,12 +80,12 @@ A short-time slope depends on sampling, model charges and the fit window. It can
 
 | System | Archive | Launch |
 | --- | --- | --- |
-| Windows x86-64 | [ZIP](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-windows-x86_64.zip) | `particle-dance.exe` |
-| macOS Apple Silicon | [TAR.GZ](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-macos-aarch64.tar.gz) | `Particle-Dance.app` |
-| macOS Intel | [TAR.GZ](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-macos-x86_64.tar.gz) | `Particle-Dance.app` |
-| Linux x86-64 · glibc 2.39+ | [TAR.GZ](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/Particle-Dance-v0.24.0-linux-x86_64.tar.gz) | `./particle-dance` |
+| Windows x86-64 | [ZIP](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.25.0/Particle-Dance-v0.25.0-windows-x86_64.zip) | `particle-dance.exe` |
+| macOS Apple Silicon | [TAR.GZ](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.25.0/Particle-Dance-v0.25.0-macos-aarch64.tar.gz) | `Particle-Dance.app` |
+| macOS Intel | [TAR.GZ](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.25.0/Particle-Dance-v0.25.0-macos-x86_64.tar.gz) | `Particle-Dance.app` |
+| Linux x86-64 · glibc 2.39+ | [TAR.GZ](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.25.0/Particle-Dance-v0.25.0-linux-x86_64.tar.gz) | `./particle-dance` |
 
-Check the [SHA-256 sums](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.24.0/SHA256SUMS.txt) before running. Windows binaries are unsigned. macOS apps are ad hoc signed and unnotarized. Studio needs a compatible graphics driver. Minimal Ubuntu desktops may also need `libxkbcommon-x11-0`.
+Check the [SHA-256 sums](https://github.com/FelixJiashengFu/particle-rust-dance/releases/download/v0.25.0/SHA256SUMS.txt) before running. Windows binaries are unsigned. macOS apps are ad hoc signed and unnotarized. Studio needs a compatible graphics driver. Minimal Ubuntu desktops may also need `libxkbcommon-x11-0`.
 
 ## Reproducible runs
 
@@ -97,11 +99,20 @@ From the extracted directory, replace `./particle-dance` with `.\particle-dance.
 ./particle-dance energy transport tools/examples/energy/transport.csv --start 1 --stop 4 --out out/ions
 ```
 
-Building from source? Run `cargo build --release --locked -p hive-app` and use `target/release/particle-hive-rs`. [Build dependencies](docs/REFERENCE.en.md#build) · [Python tools and report verification](docs/ENERGY.md) · [Release notes](docs/release-notes/v0.24.0.md)
+Building from source? Run `cargo build --release --locked -p hive-app` and use `target/release/particle-hive-rs`. [Build dependencies](docs/REFERENCE.en.md#build) · [Python tools and report verification](docs/ENERGY.md) · [Release notes](docs/release-notes/v0.25.0.md)
+
+## Check CPU precision
+
+Run both solvers from the same initial state and time step. Use fresh output names. The first command exports native doubles. The second checks the forces, pressure and energy drift.
+
+```sh
+./particle-dance run tools/examples/cpu-f64.yml --backend cpu-f64 --steps 1000 --out-f64 frame.json
+./particle-dance check-forces tools/examples/cpu-f64.yml --backend cpu-yoshida4 --steps 1000 --monitor-every 4 --reject-caps --strict --out-json check.json
+```
 
 ## Explore the simulator
 
-- **Studio** — [28 presets](docs/REFERENCE.en.md#presets), [physics gallery](docs/phase-gallery/README.md), [interactive controls](docs/REFERENCE.en.md#commands) and [YAML examples](docs/REFERENCE.en.md#yaml).
+- **Studio** — [29 presets](docs/REFERENCE.en.md#presets), [physics gallery](docs/phase-gallery/README.md), [interactive controls](docs/REFERENCE.en.md#commands) and [YAML examples](docs/REFERENCE.en.md#yaml).
 - **Model validation** — [force equations](docs/REFERENCE.en.md#equations), [sampling diagnostics](docs/SAMPLING.md), [scattering](docs/SCATTERING.md), [paired seeds and OpenMM checks](docs/RESEARCH.md).
 - **Large studies** — [resume, several computers, more seeds later, a target precision](docs/STUDIES.md).
 - **Fluids** — [constant pressure, compressibility, viscosity and diffusion](docs/FLUIDS.md).

@@ -52,19 +52,25 @@ pub(crate) enum EngineChoice {
     Sparse,
     #[value(name = "cpu-direct")]
     Direct,
+    #[value(name = "cpu-f64")]
+    Precision,
+    #[value(name = "cpu-yoshida4")]
+    Yoshida,
     #[value(name = "openmm")]
     Openmm,
     Lammps,
 }
 
 impl EngineChoice {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Native,
         Self::Cuda,
         Self::Auto,
         Self::Cpu,
         Self::Sparse,
         Self::Direct,
+        Self::Precision,
+        Self::Yoshida,
         Self::Openmm,
         Self::Lammps,
     ];
@@ -88,6 +94,8 @@ impl EngineChoice {
             Self::Cpu => Some(CpuEngine::Grid),
             Self::Sparse => Some(CpuEngine::Sparse),
             Self::Direct => Some(CpuEngine::Direct),
+            Self::Precision => Some(CpuEngine::F64),
+            Self::Yoshida => Some(CpuEngine::Yoshida4),
             _ => None,
         }
     }
@@ -95,6 +103,24 @@ impl EngineChoice {
     pub fn check(self, cfg: &SimulationConfig, count: u32) -> Result<(), Unsupported> {
         if self == EngineChoice::Cuda && !cuda::supported(cfg, count) {
             return Err(Unsupported(Msg::EngineCudaLimit));
+        }
+        if let Some(engine) = self.cpu().filter(|e| e.uses_f64()) {
+            CpuEngine::F64
+                .validate_precision(cfg)
+                .map_err(|_| Unsupported(Msg::EnginePrecisionLimit))?;
+            engine
+                .validate_precision(cfg)
+                .map_err(|_| Unsupported(Msg::EngineYoshidaHint))?;
+            if count > DIRECT_LIMIT && !cfg.pairwise.is_empty() {
+                let table = cfg
+                    .try_to_gpu_pair_table()
+                    .map_err(|_| Unsupported(Msg::EnginePrecisionLimit))?;
+                if hive_core::barostat::interaction_range(&table)
+                    == hive_core::potentials::PairCutoff::Unbounded
+                {
+                    return Err(Unsupported(Msg::EnginePrecisionRange));
+                }
+            }
         }
         if self == Self::Direct && count > DIRECT_LIMIT {
             return Err(Unsupported(Msg::EngineDirectHint));
@@ -178,6 +204,8 @@ impl Live {
                 CpuEngine::Sparse => AUTO_SPARSE,
                 _ => AUTO_GRID,
             },
+            Solver::Cpu(EngineChoice::Precision, _) => "Particle/Dance · Rayon f64",
+            Solver::Cpu(EngineChoice::Yoshida, _) => "Particle/Dance · Yoshida 4 (f64)",
             Solver::Cpu(_, _) => "Particle/Dance · Rayon",
             Solver::External(ext) => &ext.provider,
         }
@@ -245,6 +273,13 @@ impl Live {
         }
         let gpu = &mut self.gpu;
         choice.check(gpu.config(), gpu.particle_count())?;
+        if let (Some(engine), Solver::Cpu(active, Some(cpu))) = (choice.cpu(), &mut self.solver) {
+            if engine.uses_f64() && cpu.engine().uses_f64() {
+                cpu.switch_precision_engine(engine)?;
+                *active = choice;
+                return Ok(());
+            }
+        }
         let next = match choice {
             EngineChoice::Native => {
                 gpu.resume_gpu();
@@ -261,7 +296,7 @@ impl Live {
             }
             _ => {
                 let cpu = transfer(gpu, choice, self.brush)?;
-                gpu.present_engine_state(&cpu.engine_state())?;
+                gpu.present_engine_state(&cpu.display_state())?;
                 Solver::Cpu(choice, Some(cpu))
             }
         };
@@ -291,7 +326,7 @@ impl Live {
                     None => cached.insert(transfer(gpu, *choice, self.brush)?),
                 };
                 cpu.step(passes);
-                gpu.present_engine_state(&cpu.engine_state())?;
+                gpu.present_engine_state(&cpu.display_state())?;
             }
             Solver::External(ext) => ext.advance(gpu, passes)?,
         }
@@ -342,7 +377,9 @@ impl Live {
                 return;
             }
             Solver::Cpu(choice, cache)
-                if *choice != EngineChoice::Direct || self.gpu.particle_count() <= DIRECT_LIMIT =>
+                if choice
+                    .check(self.gpu.config(), self.gpu.particle_count())
+                    .is_ok() =>
             {
                 *cache = None;
                 return;
@@ -357,6 +394,38 @@ impl Live {
         overrides: &RuntimeOverrides,
     ) -> Result<(), OverrideUpdateError> {
         if self.gpu.overrides() == overrides {
+            return Ok(());
+        }
+        if let Solver::Cpu(choice @ (EngineChoice::Precision | EngineChoice::Yoshida), cache) =
+            &mut self.solver
+        {
+            let old = self.gpu.overrides().clone();
+            let next = hive_core::barostat::updated_live_config(
+                self.gpu.base_config(),
+                &old,
+                overrides,
+                self.gpu.config().simulation.size,
+            );
+            choice
+                .check(&next, self.gpu.particle_count())
+                .map_err(|err| OverrideUpdateError::InteractionTable(err.to_string()))?;
+            self.gpu.update_overrides(overrides)?;
+            if let Some(cpu) = cache {
+                let refresh = cpu.config().force_parameters_differ(&next);
+                if let Err(err) = cpu.update_overrides(overrides) {
+                    self.gpu.update_overrides(&old)?;
+                    return Err(err);
+                }
+                if refresh {
+                    self.gpu
+                        .present_engine_state(&cpu.display_state())
+                        .map_err(|err| {
+                            OverrideUpdateError::GpuLimitExceeded(format!(
+                                "Failed to present CPU frame: {err:#}"
+                            ))
+                        })?;
+                }
+            }
             return Ok(());
         }
         let mut old = self.gpu.config().clone();

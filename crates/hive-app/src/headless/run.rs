@@ -149,6 +149,17 @@ fn open_session(
     })
 }
 
+fn export_options(cfg: &SimulationConfig, args: &RunArgs) -> Result<AnalyticsExportConfig> {
+    let materials_opts = resolve_materials_options(cfg, &args.materials)?;
+    let analytics_params =
+        resolve_analytics_params(cfg, &args.analysis, &args.analytics, materials_opts)?;
+
+    let mut export_cfg = AnalyticsExportConfig::for_config(cfg);
+    export_cfg.params = analytics_params;
+    export_cfg.include_curves = args.include_curves;
+    Ok(export_cfg)
+}
+
 /// Executes the `run` headless simulation subcommand.
 pub fn cmd_run(args: RunArgs) -> Result<()> {
     let loaded = args.source.require_and_load("run", "01_morse_liquids")?;
@@ -158,13 +169,7 @@ pub fn cmd_run(args: RunArgs) -> Result<()> {
     ensure_valid_config(&cfg)?;
     print_warnings(config_warnings(&cfg));
 
-    let materials_opts = resolve_materials_options(&cfg, &args.materials)?;
-    let analytics_params =
-        resolve_analytics_params(&cfg, &args.analysis, &args.analytics, materials_opts)?;
-
-    let mut export_cfg = AnalyticsExportConfig::for_config(&cfg);
-    export_cfg.params = analytics_params;
-    export_cfg.include_curves = args.include_curves;
+    let export_cfg = export_options(&cfg, &args)?;
     let need_bundle = args.out_json.is_some() || args.out_dir.is_some();
 
     let need_thermo = args.out_csv.is_some() || need_bundle;
@@ -235,6 +240,13 @@ pub fn cmd_run(args: RunArgs) -> Result<()> {
         &mut run,
         &computed,
     );
+    if let Some(path) = &args.out_f64 {
+        failures.finish(
+            "native f64 state",
+            path,
+            write_precision(path, &sim, args.seed),
+        );
+    }
     if let Some(png_path) = &args.render_png {
         let result = render_final_frame(&args, &cfg, &mut sim, &run.final_snap, png_path);
         failures.finish("PNG render", png_path, result);
@@ -255,6 +267,46 @@ pub fn cmd_run(args: RunArgs) -> Result<()> {
         export_cfg.params.stats_discard,
     ));
     report_missing_results(failures, args.restart.checkpoint.is_some())
+}
+
+fn write_precision(path: &Path, sim: &SimBackend<'_>, seed: u64) -> Result<()> {
+    #[derive(serde::Serialize)]
+    struct Frame<'a> {
+        schema: &'static str,
+        version: &'static str,
+        backend: &'static str,
+        seed: u64,
+        step: u64,
+        time: f64,
+        box_size: [f64; 3],
+        dimensions: usize,
+        species: Vec<&'a str>,
+        totals: hive_core::PrecisionTotals,
+        pressure_tensor: hive_core::PressureTensor,
+        exchanged_energy: Option<f64>,
+        particles: &'a [hive_core::ParticleF64],
+    }
+    let Some(cpu) = sim.precise_cpu() else {
+        anyhow::bail!("--out-f64 requires --backend cpu-f64 or cpu-yoshida4")
+    };
+    let cfg = cpu.config();
+    let d3 = cfg.simulation.three_dimensions;
+    let frame = Frame {
+        schema: "particle-dance.cpu-f64.v1",
+        version: env!("CARGO_PKG_VERSION"),
+        backend: sim.backend_label(),
+        seed,
+        step: cpu.step_count(),
+        time: cpu.sim_time(),
+        box_size: cfg.simulation.size.as_array(d3).map(f64::from),
+        dimensions: if d3 { 3 } else { 2 },
+        species: cfg.particles.iter().map(|s| s.name.as_str()).collect(),
+        totals: cpu.precision_totals().expect("cpu-f64 totals"),
+        pressure_tensor: cpu.pressure_tensor(),
+        exchanged_energy: sim.exchanged_energy()?,
+        particles: &cpu.precision_state().expect("cpu-f64 records").particles,
+    };
+    super::json_report::publish(path, &frame)
 }
 
 fn report_missing_results(failures: Failures, resumable: bool) -> Result<()> {

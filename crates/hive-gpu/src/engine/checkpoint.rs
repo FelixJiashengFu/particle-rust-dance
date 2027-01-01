@@ -30,6 +30,7 @@ impl GpuSimulation {
             "checkpoint_thermostat",
         )?;
         Ok(EngineState {
+            precise: None,
             step: self.step_count,
             sim_time: self.sim_time,
             box_size: self.effective_config.simulation.size,
@@ -46,6 +47,10 @@ impl GpuSimulation {
 
     /// Continues from a state of a simulation with the same configuration, overrides and seed.
     pub fn restore_engine_state(&mut self, state: &EngineState) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            state.precise.is_none(),
+            "Resume a double-precision checkpoint with its original CPU backend"
+        );
         self.write_engine_state(state, true)
     }
 

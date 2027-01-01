@@ -1,32 +1,40 @@
 use super::model::{Model, Perturb, Site};
 use super::{Bulk, Comparison, Settings, AXES};
-use crate::{GpuStatsOut, PressureTensor};
+use crate::PressureTensor;
 use anyhow::Result;
 use glam::DVec3;
 
-// U(-h), U(-h/2), U(0), U(h/2), U(h).
+// Sum local energy changes instead of subtracting two extensive totals.
+// Keep the absolute energy scale for the cancellation diagnostic.
 #[derive(Clone, Copy, Default)]
-struct Samples([f64; 5]);
+struct Samples {
+    center: f64,
+    offsets: [f64; 4],
+    scale: f64,
+}
 
 impl Samples {
     fn add(&mut self, h: f64, energy: impl Fn(f64) -> f64) {
-        for (u, d) in self.0.iter_mut().zip([-h, -0.5 * h, 0.0, 0.5 * h, h]) {
-            *u += energy(d);
+        let center = energy(0.0);
+        self.center += center;
+        let mut scale = center.abs();
+        for (sum, d) in self.offsets.iter_mut().zip([-h, -0.5 * h, 0.5 * h, h]) {
+            let u = energy(d);
+            *sum += u - center;
+            scale = scale.max(u.abs());
         }
+        self.scale += scale;
     }
 
     /// Negative derivative with a diagnostic for a cusp, a hard cutoff or
     /// numerical cancellation. This is an estimate, not a rigorous error bound.
     fn derivative(self, h: f64) -> (f64, f64) {
-        let [left, l, center, r, right] = self.0;
+        let [left, l, r, right] = self.offsets;
         let full = (left - right) / (2.0 * h);
         let half = (l - r) / h;
         let correction = (half - full) / 3.0;
-        let side_gap =
-            ((4.0 * ((l - center) + (r - center))) - ((left - center) + (right - center))).abs()
-                / h;
-        let roundoff =
-            self.0.into_iter().map(f64::abs).fold(0.0, f64::max) * 32.0 * f64::EPSILON / h;
+        let side_gap = (4.0 * (l + r) - (left + right)).abs() / h;
+        let roundoff = self.scale * 32.0 * f64::EPSILON / h;
         (half + correction, correction.abs() + side_gap + roundoff)
     }
 }
@@ -53,7 +61,7 @@ pub(super) fn atom(model: &Model<'_>, id: usize, settings: &Settings) -> Result<
             sample.add(h, |d| coulomb.moved(id, DVec3::AXES[axis] * d));
         }
         let (reference, uncertainty) = sample.derivative(h);
-        let value = f64::from(model.frame.forces[id][axis]);
+        let value = model.force(id)[axis];
         result.push(settings.compare(AXES[axis], value, reference, uncertainty)?);
     }
     Ok(result)
@@ -77,7 +85,7 @@ pub(super) fn bulk(
     model: &Model<'_>,
     settings: &Settings,
     virial_settings: &Settings,
-    stats: &GpuStatsOut,
+    (potential, engine_virial): (f64, f64),
     tensor: PressureTensor,
 ) -> Result<Bulk> {
     let mut samples = [Samples::default(); 6];
@@ -86,8 +94,14 @@ pub(super) fn bulk(
     for &i in &model.order {
         let site = model.site(i, false, 0.0)?;
         external += model.external(i, DVec3::ZERO);
-        let m = f64::from(model.species[model.frame.types[i] as usize].phys[1]);
-        let v = model.frame.velocities[i].map(f64::from);
+        let (m, v) = if let Some(records) = model.native {
+            (records[i].mass, records[i].velocity.to_array())
+        } else {
+            (
+                f64::from(model.species[model.frame.types[i] as usize].phys[1]),
+                model.frame.velocities[i].map(f64::from),
+            )
+        };
         for (k, (a, b, _)) in COMPONENTS.into_iter().enumerate() {
             if b < model.axes {
                 samples[k].add(STRAIN, |strain| {
@@ -104,7 +118,7 @@ pub(super) fn bulk(
             }
         }
     }
-    let energy = samples[0].0[2] + external;
+    let energy = samples[0].center + external;
     let extra = virial_settings.absolute - settings.absolute;
     let pressure_settings = settings.allowing(extra / model.volume);
     let mut pressure = Vec::new();
@@ -127,8 +141,8 @@ pub(super) fn bulk(
     }
     Ok(Bulk {
         strain: STRAIN,
-        energy: virial_settings.compare("potential", f64::from(stats.sum_pe), energy, 0.0)?,
-        virial: virial_settings.compare("virial", f64::from(stats.sum_virial), virial, error)?,
+        energy: virial_settings.compare("potential", potential, energy, 0.0)?,
+        virial: virial_settings.compare("virial", engine_virial, virial, error)?,
         pressure,
     })
 }

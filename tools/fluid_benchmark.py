@@ -363,7 +363,7 @@ def main(argv=None):
     )
     cli.add_argument("--binary", type=Path, default=os.environ.get("HIVE_BIN"), help="native executable")
     cli.add_argument("--out", type=Path, required=True, help="new directory")
-    cli.add_argument("--backend", choices=("gpu", "cpu"), default="gpu")
+    cli.add_argument("--backend", choices=("gpu", "cpu", "cpu-f64"), default="gpu")
     cli.add_argument("--seeds", type=int, default=4, help="independent runs per state")
     cli.add_argument("--particles", type=int, default=2744, help="cube number, for eos")
     cli.add_argument("--equilibrate", type=int, default=10_000)

@@ -81,6 +81,9 @@ impl CpuSimulation {
     /// Its trace gives the scalar pressure: pair and three-body forces count, walls and external
     /// fields do not. In 2D the `z` components are zero.
     pub fn pressure_tensor(&self) -> PressureTensor {
+        if let Some(engine) = &self.precise {
+            return engine.tensor(&self.effective_config, self.far_field.as_ref());
+        }
         let cfg = &self.effective_config;
         let s = &cfg.simulation;
         let params = self.force_params();
