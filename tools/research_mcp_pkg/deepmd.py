@@ -30,14 +30,7 @@ _OBS_HEADER = (
     "internal_K",
     "mean_cc_A",
 )
-_SUMMARY_COLS = (
-    "potential_eV",
-    "kinetic_eV",
-    "total_eV",
-    "delta_total_meV",
-    "internal_K",
-    "mean_cc_A",
-)
+_OBS_HEADER_WITH_CHAIR = (*_OBS_HEADER, "chair")
 
 
 def _project_deepmd_metadata(raw: dict[str, Any]) -> dict[str, Any]:
@@ -71,11 +64,11 @@ def _project_deepmd_metadata(raw: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _parse_obs_row(record: list[str]) -> dict[str, int | float]:
-    _require(len(record) == len(_OBS_HEADER) and all(len(v) <= 64 for v in record))
+def _parse_obs_row(record: list[str], header: tuple[str, ...]) -> dict[str, int | float]:
+    _require(len(record) == len(header) and all(len(v) <= 64 for v in record))
     _require(record[0].isascii() and record[0].isdigit())
     row: dict[str, int | float] = {"step": int(record[0])}
-    for key, val_str in zip(_OBS_HEADER[1:], record[1:], strict=True):
+    for key, val_str in zip(header[1:], record[1:], strict=True):
         val = float(val_str)
         _require(_numeric(val))
         row[key] = val
@@ -83,22 +76,24 @@ def _parse_obs_row(record: list[str]) -> dict[str, int | float]:
 
 
 def _summarize_observables(directory: int, expected_frames: int) -> dict[str, Any]:
-    series: dict[str, list[float]] = {col: [] for col in _SUMMARY_COLS}
     first_row: dict[str, int | float] | None = None
     last_row: dict[str, int | float] | None = None
     count = 0
     with _read(directory, "observables.csv", MAX_CSV) as src:
         reader = csv.reader(src, strict=True)
         header = tuple(next(reader, ()))
-        _require(header == _OBS_HEADER)
+        # Earlier cyclohexane-se-a/1 exports predate the chair coordinate.
+        _require(header in (_OBS_HEADER, _OBS_HEADER_WITH_CHAIR))
+        series: dict[str, list[float]] = {col: [] for col in header[2:]}
         for record in reader:
-            row = _parse_obs_row(record)
+            _require(count < expected_frames)
+            row = _parse_obs_row(record, header)
             if first_row is None:
                 first_row = row
             last_row = row
             count += 1
-            for col in _SUMMARY_COLS:
-                series[col].append(float(row[col]))
+            for col, values in series.items():
+                values.append(float(row[col]))
     _require(count == expected_frames and first_row is not None and last_row is not None)
     stats = {
         col: {

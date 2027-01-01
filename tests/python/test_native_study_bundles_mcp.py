@@ -32,8 +32,26 @@ from research_mcp import (
     umbrella_summary_data,
     zao_conformer_summary_data,
 )
+from research_mcp_pkg.deepmd import _summarize_observables
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+@unittest.skipUnless(os.name == "posix", "requires POSIX directory descriptors")
+class DeepmdObservablesTests(unittest.TestCase):
+    def test_legacy_and_chair_columns_are_strictly_distinguished(self) -> None:
+        header = "step,time_fs,potential_eV,kinetic_eV,total_eV,delta_total_meV,internal_K,mean_cc_A"
+        row = "0,0,-1.4,0.2,-1.2,0,300,1.53"
+        with TemporaryDirectory() as tmp, _directory(Path(tmp)) as fd:
+            path = Path(tmp) / "observables.csv"
+            path.write_text(f"{header}\n{row}\n", encoding="utf-8")
+            old = _summarize_observables(fd, 1)
+            self.assertNotIn("chair", old["stats"])
+            self.assertEqual(old["stats"]["mean_cc_A"]["mean"], 1.53)
+            for col, extra in ((",chair", ""), (",chair", ",NaN"), (",other", ",0.5"), ("", ",0.5")):
+                path.write_text(f"{header}{col}\n{row}{extra}\n", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    _summarize_observables(fd, 1)
 
 
 def _resolve_hive_bin() -> Path | None:
@@ -340,6 +358,10 @@ class NativeStudyBundlesMCPTests(unittest.TestCase):
             self.assertIn("chair", dm["metadata"]["domain"].lower())
             self.assertEqual(len(dm["metadata"]["model_sha256"]), 64)
             self.assertEqual(dm["observables"]["frames"], 3)
+            chair = dm["observables"]["stats"]["chair"]
+            self.assertLessEqual(chair["min"], dm["observables"]["initial"]["chair"])
+            self.assertLessEqual(dm["observables"]["final"]["chair"], chair["max"])
+            self.assertGreater(chair["mean"], 0.0)
 
             # Umbrella
             um = umbrella_summary_data(root_fd, "umbrella-wham")
