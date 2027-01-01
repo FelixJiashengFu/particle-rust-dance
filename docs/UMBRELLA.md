@@ -12,9 +12,9 @@ Open **Workbench → Presets → Free Energy** or press **Ctrl+Shift+U** (**⇧�
 
 在工作台的预设页打开 **自由能**。两个内置示例都不需要 Python。内置数据每个窗口分别有 2,000 和 1,200 个样本，下方的验证实验使用了更长的轨迹。表格中的弹簧常数以 kBT 为能量单位。输入数据没有配套 JSON 时，坐标默认标为约化单位，可切换。选择区间查看自由能差，检查每箱样本和窗口重叠后再导出。界面里的 95% 区间是逐箱区间，改变比较基准不会重新估计区间。
 
-On `main`, select **Window histograms** to inspect sampling and **Pin baseline** to keep a curve across reruns. You can discard the first rows or a percentage in every window and exclude individual windows. Rerun WHAM before exporting. Studio includes the effective `windows.csv` and omits the original sidecar when the data has been subsetted. Both Studio and the CLI write a [Research MCP](RESEARCH-MCP.md) study bundle.
+On `main`, select **Window histograms** to inspect sampling and **Pin baseline** to keep a curve across reruns. You can discard the first rows or a percentage in every window and exclude individual windows. A pinned baseline remains available across reruns. Its overlay and differences are hidden when the CV units differ or are missing. Rerun WHAM before exporting. Studio includes the effective `windows.csv` and omits the original sidecar when the data has been subsetted. Both Studio and the CLI write a [Research MCP](RESEARCH-MCP.md) study bundle.
 
-在 `main` 构建中，可查看各窗口直方图、固定基线、按行数或比例丢弃各窗口的初始样本，也可排除单个窗口。重新计算后再导出。Studio 保存的是实际拟合所用的 `windows.csv`，如有裁剪就不再附带原始数据的元文件。Studio 和命令行导出的结果包都可用 `umbrella_summary` 查询。
+在 `main` 构建中，可查看各窗口直方图、固定基线、按行数或比例丢弃各窗口的初始样本，也可排除单个窗口。坐标单位不同或缺失时，基线仍保留，但不叠加曲线或计算差值。重新计算后再导出。Studio 保存的是实际拟合所用的 `windows.csv`，如有裁剪就不再附带原始数据的元文件。Studio 和命令行导出的结果包都可用 `umbrella_summary` 查询。
 
 ### Optional tools · 可选科研工具
 

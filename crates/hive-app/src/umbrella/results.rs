@@ -29,6 +29,16 @@ pub(super) struct ResultsInput<'a> {
     pub excluded: &'a BTreeSet<String>,
 }
 
+impl<'a> ResultsInput<'a> {
+    fn comparable_baseline(&self) -> Option<&'a Baseline> {
+        let unit = self.profile["unit"]
+            .as_str()
+            .filter(|unit| !unit.is_empty())?;
+        self.baseline
+            .filter(|base| base.unit.as_deref() == Some(unit))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ResultsAction {
     pub pin_baseline: bool,
@@ -272,7 +282,7 @@ impl Results {
             ui.set_width(ui.available_width());
             self.controls(ui, lang, &bins, input, &mut action);
             chart::show(ui, lang, self, input, &bins, unit);
-            self.inspect(ui, lang, &bins, input.baseline, unit);
+            self.inspect(ui, lang, &bins, input.comparable_baseline(), unit);
             checks::bootstrap(ui, lang, input.profile, &bins);
         });
         checks::warnings(ui, lang, input.profile);
@@ -334,10 +344,17 @@ impl Results {
                     RichText::new(name).color(theme::plot_series(2)),
                 );
             }
-            if let Some(base) = input.baseline {
+            if let Some(base) = input.comparable_baseline() {
                 ui.checkbox(
                     &mut self.show_baseline,
                     RichText::new(&base.label).color(theme::plot_series(3)),
+                );
+            } else if let Some(base) = input.baseline {
+                let pinned = base.unit.as_deref().unwrap_or("?");
+                let current = input.profile["unit"].as_str().unwrap_or("?");
+                ui.colored_label(
+                    theme::amber(),
+                    format!("{} [{pinned}] ≠ CV [{current}]", base.label),
                 );
             }
             self.action_buttons(ui, l, input.baseline.is_some(), action);

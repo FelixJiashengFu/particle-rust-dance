@@ -315,3 +315,33 @@ fn wham_chart_exposes_canvas_role_focus_ring_and_live_status() {
         "expected polite Role::Status live readout for WHAM chart"
     );
 }
+
+#[test]
+fn overlays_and_deltas_require_matching_known_coordinate_units() {
+    let profile = profile();
+    let base = Baseline::from_profile("reference".into(), &profile);
+    for unit in [
+        json!("angstrom"),
+        json!("reduced"),
+        json!("1"),
+        Value::Null,
+        json!("nm"),
+    ] {
+        let mut current = profile.clone();
+        current["unit"] = unit.clone();
+        let input = ResultsInput {
+            profile: &current,
+            histograms: &[],
+            mbar: None,
+            analytic: None,
+            baseline: Some(&base),
+            all_windows: &[],
+            excluded: &BTreeSet::new(),
+        };
+        assert_eq!(input.comparable_baseline().is_some(), unit == "nm");
+        assert!(
+            input.baseline.is_some(),
+            "keep the pin when switching units"
+        );
+    }
+}

@@ -375,7 +375,9 @@ fn build_plot(
     let (low, high) = results
         .zoom_y
         .filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && hi - lo > 1e-9)
-        .unwrap_or_else(|| results.limits_in_range(bins, Some((x_min, x_max)), input.baseline));
+        .unwrap_or_else(|| {
+            results.limits_in_range(bins, Some((x_min, x_max)), input.comparable_baseline())
+        });
     let panel = Rect::from_min_max(r.min + vec2(60., 13.), r.max - vec2(10., 96.));
     let count_base = r.bottom() - 38.;
     let support_rect = Rect::from_min_max(
@@ -416,14 +418,6 @@ fn build_plot(
     (plot, vis, show_win_hists)
 }
 
-fn chart_label(lang: UiLang, probability: bool) -> &'static str {
-    if probability {
-        lang.tr(Msg::UmbrellaWhamProbabilityProfile)
-    } else {
-        lang.tr(Msg::UmbrellaWhamFreeEnergyProfile)
-    }
-}
-
 pub(super) fn show(
     ui: &mut Ui,
     lang: UiLang,
@@ -438,7 +432,11 @@ pub(super) fn show(
     glass::a11y_label(
         &response,
         Role::Canvas,
-        chart_label(lang, results.probability),
+        lang.tr(if results.probability {
+            Msg::UmbrellaWhamProbabilityProfile
+        } else {
+            Msg::UmbrellaWhamFreeEnergyProfile
+        }),
     );
     if !ui.is_rect_visible(r) {
         return;
@@ -473,7 +471,7 @@ pub(super) fn show(
         plot.support_aggregate(bins, vis);
     }
     if results.show_baseline {
-        if let Some(base) = input.baseline {
+        if let Some(base) = input.comparable_baseline() {
             plot.baseline_curve(base, results.probability);
         }
     }

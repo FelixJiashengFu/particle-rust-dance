@@ -11,6 +11,7 @@ pub(crate) struct BaselineBin {
 #[derive(Clone, Debug)]
 pub(crate) struct Baseline {
     pub label: String,
+    pub unit: Option<String>,
     pub bins: Vec<BaselineBin>,
 }
 
@@ -41,7 +42,8 @@ impl Baseline {
                 }
             })
             .collect();
-        Self { label, bins }
+        let unit = profile["unit"].as_str().map(str::to_owned);
+        Self { label, bins, unit }
     }
 
     pub(crate) fn value_at(&self, cv: f64, probability: bool) -> Option<f64> {
