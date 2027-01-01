@@ -139,7 +139,7 @@ pub(super) fn run_summary_or_bundle_export(
             Err(ExportError::SelectionLimitExceeded),
         );
     }
-    let virial = stats.map_or(ctx.fallback_virial, |s| s.sum_virial);
+    let virial = stats.map_or(ctx.fallback_virial, |(_, s)| s.sum_virial);
     let bundle = build_bundle_owned(&ctx, &snap, virial);
     let empty_selection_warning = bundle
         .provenance
