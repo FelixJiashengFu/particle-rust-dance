@@ -1,5 +1,6 @@
 //! Mixing-history hydration for Extended XYZ trajectories.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -71,59 +72,69 @@ where
         }
     };
 
-    if let Some(cap) = effective_cap {
-        let mut eligible: Vec<&ParticleSnapshot> = Vec::new();
-        let mut prev_time: Option<f64> = None;
-        for frame in frames {
-            if frame.len() > max_heavy
-                || frame.species_names.len() < 2
-                || !frame.sim_time.is_finite()
-            {
-                continue;
-            }
-            if prev_time.is_none_or(|prev| frame.sim_time > prev + 1e-12) {
-                prev_time = Some(frame.sim_time);
-                eligible.push(frame.as_ref());
-            }
-        }
-        let tail_start = eligible.len().saturating_sub(cap);
-        let mut tail_results = Vec::with_capacity(cap.min(eligible.len()));
-        for &frame in &eligible[tail_start..] {
-            if let Ok(mix) = eval(frame, cutoff) {
-                tail_results.push(mix);
-            }
-        }
-        if tail_results.len() < cap && tail_start > 0 {
-            let needed = cap - tail_results.len();
-            let mut prefix_results = Vec::with_capacity(needed);
-            for &frame in eligible[..tail_start].iter().rev() {
-                if let Ok(mix) = eval(frame, cutoff) {
-                    prefix_results.push(mix);
-                    if prefix_results.len() == needed {
-                        break;
-                    }
-                }
-            }
-            prefix_results.reverse();
-            prefix_results.extend(tail_results);
-            return (prefix_results, Some(cutoff));
-        }
-        return (tail_results, Some(cutoff));
-    }
-
-    let mut history = Vec::new();
-    for frame in frames {
-        if frame.len() > max_heavy || frame.species_names.len() < 2 || !frame.sim_time.is_finite() {
+    let eligible = |frame: &ParticleSnapshot| {
+        frame.len() <= max_heavy && frame.species_names.len() >= 2 && frame.sim_time.is_finite()
+    };
+    let cap = effective_cap.unwrap_or(usize::MAX);
+    let start = if cap < frames.len() {
+        tail_start(frames, cap, eligible)
+    } else {
+        0
+    };
+    let (prefix, tail) = frames.split_at(start);
+    let mut history = VecDeque::<MixingFrame>::new();
+    for frame in tail {
+        if !eligible(frame)
+            || history
+                .back()
+                .is_some_and(|prev| frame.sim_time <= prev.time + 1e-12)
+        {
             continue;
         }
         if let Ok(mix) = eval(frame, cutoff) {
-            if history
-                .last()
-                .is_none_or(|p: &MixingFrame| mix.time > p.time + 1e-12)
-            {
-                history.push(mix);
+            if history.len() == cap {
+                history.pop_front();
+            }
+            history.push_back(mix);
+        }
+    }
+    // A nonempty prefix is only possible for strictly increasing times. Fill
+    // holes from failed evaluations without computing the rest of the history.
+    for frame in prefix.iter().rev() {
+        if history.len() == cap {
+            break;
+        }
+        if eligible(frame) {
+            if let Ok(mix) = eval(frame, cutoff) {
+                history.push_front(mix);
             }
         }
     }
-    (history, Some(cutoff))
+    (history.into(), Some(cutoff))
+}
+
+/// A malformed frame must not claim a timestamp. When times overlap or run
+/// backwards, determine eligibility in order using only successful evaluations.
+fn tail_start(
+    frames: &[Arc<ParticleSnapshot>],
+    cap: usize,
+    eligible: impl Fn(&ParticleSnapshot) -> bool,
+) -> usize {
+    let mut next_time = f64::INFINITY;
+    let mut remaining = cap;
+    let mut start = 0;
+    for (i, frame) in frames.iter().enumerate().rev() {
+        if !eligible(frame) {
+            continue;
+        }
+        if frame.sim_time + 1e-12 >= next_time {
+            return 0;
+        }
+        next_time = frame.sim_time;
+        if remaining == 1 {
+            start = i;
+        }
+        remaining = remaining.saturating_sub(1);
+    }
+    start
 }

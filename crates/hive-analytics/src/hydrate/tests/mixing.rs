@@ -307,3 +307,31 @@ fn mixing_policy_respects_max_heavy_particles_filter() {
     assert!(hydrated.mixing_history.is_empty());
     assert_eq!(hydrated.mixing_cutoff, Some(2.5));
 }
+
+#[test]
+fn failed_frames_do_not_hide_a_valid_replacement_at_the_same_time() {
+    for times in [[0., 1., 1., 2.], [0., 3., 1., 2.]] {
+        let mut frames: Vec<_> = times
+            .into_iter()
+            .enumerate()
+            .map(|(i, time)| {
+                make_frame(i as u64, time, BoundaryMode::Periodic, &["A", "B"], false).snapshot
+            })
+            .collect();
+        frames[1].positions[0][0] = f32::NAN;
+        let cfg = config_from_trajectory_frame(&frames[0], "nonmonotonic.xyz".into());
+        let snaps: Vec<_> = frames.into_iter().map(Arc::new).collect();
+        let load = |mixing_policy| {
+            let opts = TrajectoryHydrationOptions {
+                mixing_cutoff: Some(2.5),
+                mixing_policy,
+                ..Default::default()
+            };
+            hydrate_mixing_history_with(&snaps, &cfg, &opts, mixing_snapshot).0
+        };
+        let all = load(MixingHydrationPolicy::All);
+        let latest = load(MixingHydrationPolicy::Latest(2));
+        assert_eq!(all.iter().map(|f| f.step).collect::<Vec<_>>(), [0, 2, 3]);
+        assert_mixing_frames_eq(&latest, &all[1..]);
+    }
+}
