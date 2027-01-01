@@ -1,3 +1,5 @@
+mod readbacks;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -147,6 +149,7 @@ pub struct AnalyticsController {
     /// Latest targeted single-particle GPU readback for the selected particle.
     pub inspected_particle: Option<InspectedParticle>,
     pub last_stats: GpuStatsOut,
+    last_stats_step: u64,
     last_analytics_poll: Instant,
     last_inspect_poll: Instant,
     /// Bounded ring buffer of captured frames (live rewind) or a loaded trajectory.
@@ -188,6 +191,7 @@ impl AnalyticsController {
             cached_selection_counts: None,
             inspected_particle: None,
             last_stats: stats,
+            last_stats_step: initial_step,
             last_analytics_poll: Instant::now(),
             last_inspect_poll: Instant::now(),
             history,
@@ -258,6 +262,7 @@ impl AnalyticsController {
     /// Points the worker at `sim_epoch`, using the cached snapshot as the MSD origin.
     pub fn attach_epoch(&mut self, sim_epoch: u64) {
         self.last_committed_step = self.cached_snapshot.as_ref().map(|s| s.step);
+        self.last_stats_step = self.last_committed_step.unwrap_or_default();
         if let (Some(worker), Some(snap)) = (&self.worker, &self.cached_snapshot) {
             worker.reset_for_epoch(sim_epoch, self.msd_gen, Arc::clone(snap));
         }
@@ -277,6 +282,7 @@ impl AnalyticsController {
         self.distribution_debouncer.clear();
         populate_initial_analytics(&mut self.cache, state, &snap, stats);
         self.last_stats = stats;
+        self.last_stats_step = snap.step;
         if self
             .worker
             .as_ref()
@@ -629,62 +635,6 @@ impl AnalyticsController {
 
         if let Some(targets) = self.distribution_debouncer.poll_ready(Instant::now()) {
             self.dispatch_targeted(state, sim, targets);
-        }
-    }
-
-    pub(crate) fn ingest_async_readbacks(
-        &mut self,
-        state: &StudioState,
-        polled: crate::studio::sim_backend::AsyncReadbacks,
-    ) {
-        let current_buf_gen = polled.buffer_generation;
-        let current_epoch = polled.sim_epoch;
-        if self
-            .cache
-            .materials_pending
-            .is_some_and(|epoch| epoch != current_epoch)
-        {
-            self.cache.materials_pending = None;
-        }
-
-        if let Some(lp) = polled.particle {
-            if lp.buffer_generation == current_buf_gen
-                && Some(lp.orig_id) == state.tool.selected_orig_id
-            {
-                self.inspected_particle = Some(lp);
-            }
-        }
-
-        if let Some(raw) = polled.snapshot {
-            let stale_step = self
-                .last_committed_step
-                .is_some_and(|committed| raw.step <= committed);
-            if raw.buffer_generation == current_buf_gen && !stale_step {
-                self.last_stats = raw.stats;
-                if let Some(worker) = self.worker.as_ref().filter(|w| !w.is_disconnected()) {
-                    let job_options = AnalyticsJobOptions {
-                        order_cutoff: self.cache.rdf_order_cutoff(),
-                        ..Self::build_analytics_options(state)
-                    };
-                    let extra_targets = TargetedFlags {
-                        materials: (job_options.analytics_visible
-                            && !heavy_analytics_paused(raw.particles.len()))
-                        .then_some(state.analytics_sim.materials),
-                        ..Default::default()
-                    };
-                    worker.submit(AnalyticsJob::FullSnapshot {
-                        sim_epoch: current_epoch,
-                        step: raw.step,
-                        sim_time: raw.sim_time,
-                        stats: raw.stats,
-                        particles: raw.particles,
-                        aux: raw.aux,
-                        config: state.sim.config_in_box(raw.box_size),
-                        options: job_options,
-                        extra_targets,
-                    });
-                }
-            }
         }
     }
 

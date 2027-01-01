@@ -21,7 +21,7 @@
     "crates/hive-app/src/lab/view/cache.rs": 947,
     "crates/hive-app/src/lab/view/results.rs": 545,
     "crates/hive-app/src/lab/view/tests/workflow.rs": 627,
-    "crates/hive-app/src/studio/analytics_controller.rs": 2236,
+    "crates/hive-app/src/studio/analytics_controller.rs": 2186,
     "crates/hive-app/src/studio/input.rs": 2220,
     "crates/hive-app/src/studio/io_worker.rs": 958,
     "crates/hive-app/src/studio/panel_controller.rs": 1554,

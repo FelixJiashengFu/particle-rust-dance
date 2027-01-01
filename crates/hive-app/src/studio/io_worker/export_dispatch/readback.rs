@@ -117,18 +117,11 @@ fn hydrate_live_export_analytics(
     refreshed_bundle: Option<crate::studio::export_worker::RefreshedBundleCache>,
     analytics: &mut AnalyticsController,
 ) {
-    let committed_step = analytics.last_committed_step();
-    let live_watermark = committed_step
-        .into_iter()
-        .chain(analytics.cache.last_heavy_step)
-        .max();
-    if let Some((stats_step, stats)) = stats {
-        if committed_step.is_none_or(|committed| stats_step >= committed) {
-            analytics.last_stats = stats;
-        }
+    if let Some((step, stats)) = stats {
+        analytics.record_live_stats(step, stats);
     }
     if let Some(refreshed) = refreshed_bundle {
-        if live_watermark.is_none_or(|watermark| refreshed.snapshot.step >= watermark) {
+        if analytics.accepts_live_result(refreshed.snapshot.step) {
             let cache = &mut analytics.cache;
             cache.set_velocity_hist(Some(refreshed.velocity_hist));
             if let Some(rdf) = refreshed.rdf {

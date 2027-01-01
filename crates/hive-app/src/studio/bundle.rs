@@ -494,3 +494,5 @@ pub fn prepare_bundle_run(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::lifecycle_tests::prepare_analytics_only_bundle;

@@ -26,7 +26,7 @@ use crate::ui::analytics_tab::AnalyticsCache;
 use crate::ui::dock::{show_status_bar, StudioLayout};
 use crate::ui::i18n::UiLang;
 
-fn prepare_analytics_only_bundle() -> PreparedAnalyticsBundle {
+pub(in crate::studio) fn prepare_analytics_only_bundle() -> PreparedAnalyticsBundle {
     let tmp = TempDir::new().unwrap();
     build_sweep_bundle(tmp.path(), false, true, true);
     let res = prepare_bundle_run(
