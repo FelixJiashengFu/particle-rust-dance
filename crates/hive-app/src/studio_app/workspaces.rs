@@ -7,7 +7,7 @@ impl StudioApp {
         let ctx = ui.ctx().clone();
         let state = &mut self.session.state;
         let lang = state.chrome.lang;
-        let (back, busy) = if state.runtime.umbrella_open {
+        let (back, busy, conformer) = if state.runtime.umbrella_open {
             let panel = self
                 .umbrella
                 .get_or_insert_with(|| Box::new(crate::umbrella::Panel::new()));
@@ -17,10 +17,11 @@ impl StudioApp {
                 &mut state.runtime.umbrella_focus,
             );
             let busy = panel.busy();
-            if back && !busy {
+            let conformer = if !busy { panel.take_conformer() } else { None };
+            if (back || conformer.is_some()) && !busy {
                 state.runtime.close_umbrella(&ctx);
             }
-            (back && !busy, busy)
+            ((back || conformer.is_some()) && !busy, busy, conformer)
         } else if state.runtime.deepmd_open {
             let panel = self
                 .deepmd
@@ -30,7 +31,7 @@ impl StudioApp {
                 state.runtime.deepmd_open = false;
                 state.runtime.deepmd_focus.on_close(&ctx);
             }
-            (back, panel.busy())
+            (back, panel.busy(), None)
         } else if state.runtime.energy_open {
             let panel = self.energy.get_or_insert_with(|| {
                 crate::energy::Panel::new(crate::energy::Mode::Hydrogen, None, &ctx)
@@ -40,7 +41,7 @@ impl StudioApp {
                 state.runtime.energy_open = false;
                 state.runtime.energy_focus.on_close(&ctx);
             }
-            (back, panel.busy())
+            (back, panel.busy(), None)
         } else if state.runtime.zao_open {
             let panel = self
                 .zao
@@ -50,7 +51,7 @@ impl StudioApp {
             if back {
                 state.runtime.close_zao(&ctx);
             }
-            (back, panel.busy())
+            (back, panel.busy(), None)
         } else {
             return false;
         };
@@ -63,11 +64,19 @@ impl StudioApp {
                 studio_window_title(state.chrome.lang).into(),
             ));
         }
+        if let Some(path) = conformer {
+            self.session.io.enqueue_trajectory_load(
+                path,
+                &ctx,
+                &mut self.session.state,
+                &self.session.analytics,
+            );
+        }
         if !busy {
-            state.timing.bump_frame_count();
+            self.session.state.timing.bump_frame_count();
             self.automation.handle_automated_exit_and_screenshot(
                 &ctx,
-                state.timing.frame_count(),
+                self.session.state.timing.frame_count(),
                 |_, _| anyhow::bail!("Workspace screenshot unavailable"),
             );
         }

@@ -63,6 +63,7 @@ pub struct Panel {
     worker: Option<Worker>,
     error: Option<String>,
     saved: Option<PathBuf>,
+    pending_conformer: Option<PathBuf>,
     editing: bool,
     first: bool,
 }
@@ -96,9 +97,13 @@ impl Panel {
             worker: None,
             error: None,
             saved: None,
+            pending_conformer: None,
             editing: false,
             first: true,
         }
+    }
+    pub fn take_conformer(&mut self) -> Option<PathBuf> {
+        self.pending_conformer.take()
     }
     pub fn busy(&self) -> bool {
         self.worker.is_some()
@@ -225,6 +230,9 @@ impl Panel {
                 Event::SurfaceCheck(path) => {
                     self.tab = Tab::Landscape;
                     self.surface.attach(&path);
+                }
+                Event::OpenConformer(path) => {
+                    self.pending_conformer = Some(path);
                 }
                 Event::Csv(path) => self.load(ctx, Source::File(path)),
                 Event::Thinned(path) => {

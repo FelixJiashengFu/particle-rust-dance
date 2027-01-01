@@ -7,6 +7,19 @@ mod tests;
 mod view;
 pub(crate) use view::{Action, Page};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum FrameTarget {
+    #[default]
+    Pair,
+    RegionA,
+    RegionB,
+    Cell {
+        ix: usize,
+        iy: usize,
+        frame: u64,
+    },
+}
+
 use anyhow::{ensure, Context, Result};
 use hive_analytics::landscape::{
     analyze, compare_regions_interruptible, Axis, Bootstrap, Comparison, Region, Surface,
@@ -254,6 +267,37 @@ impl Study {
             selection,
             regions,
         })
+    }
+
+    pub(crate) fn cell_representative(&self, ix: usize, iy: usize) -> Option<u64> {
+        let x = self.surface.x;
+        let y = self.surface.y;
+        if ix >= x.bins || iy >= y.bins {
+            return None;
+        }
+        let samples = &self.data.observations[self.settings.first..=self.settings.last];
+        let mut best: Option<(usize, f64)> = None;
+        for (row, &sample) in samples.iter().enumerate() {
+            if sample.weight <= 0.0 {
+                continue;
+            }
+            let (Ok(i), Ok(j)) = (x.index(sample.x), y.index(sample.y)) else {
+                continue;
+            };
+            if i != ix || j != iy {
+                continue;
+            }
+            let (Ok(cx), Ok(cy)) = (x.coordinate(sample.x), y.coordinate(sample.y)) else {
+                continue;
+            };
+            let dx = (cx - x.center(ix)) / x.width();
+            let dy = (cy - y.center(iy)) / y.width();
+            let dist = dx * dx + dy * dy;
+            if best.is_none_or(|(_, d)| dist < d) {
+                best = Some((row, dist));
+            }
+        }
+        best.map(|(row, _)| self.data.frame(self.settings.first + row))
     }
 }
 

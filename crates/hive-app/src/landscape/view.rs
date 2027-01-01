@@ -2,10 +2,12 @@
 //! bound to its current settings. External checks never run on unapplied edits.
 mod controls;
 mod map;
+mod preview;
 mod summary;
 #[cfg(test)]
 mod tests;
-use super::{export, Series, Settings, Study};
+mod timeseries;
+use super::{export, FrameTarget, Series, Settings, Study};
 use crate::{
     ui::{
         file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
@@ -30,7 +32,7 @@ use tempfile::TempDir;
 pub(crate) enum Action {
     Import,
     Benchmark,
-    Frames,
+    Frames(FrameTarget),
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Picker {
@@ -82,6 +84,7 @@ pub(crate) struct Page {
     active: Option<Arc<Active>>,
     check: Option<Arc<Value>>,
     chart: map::Map,
+    series_plot: timeseries::TimeSeries,
     jobs: Option<Worker>,
     dialogs: AsyncDialogRunner<Picker>,
     saved: Option<PathBuf>,
@@ -218,6 +221,7 @@ impl Page {
                 self.active = None;
                 self.check = None;
                 self.chart = map::Map::default();
+                self.series_plot = timeseries::TimeSeries::default();
                 self.analyze(ctx);
             }
             Ok(Outcome::Ready(a)) => {
@@ -279,6 +283,7 @@ impl Page {
         };
         let study = &active.study;
         let same_axes = study.settings.x == draft.x && study.settings.y == draft.y;
+        let applied = study.settings == *draft;
         let ready = self.jobs.is_none() && !self.dialogs.has_active();
         if ui.available_width() >= 755. {
             ui.horizontal_top(|ui| {
@@ -289,18 +294,38 @@ impl Page {
                     |ui| {
                         ui.set_width(map_width);
                         self.chart.draw(ui, l, study, draft, same_axes && ready);
+                        ui.add_space(7.);
+                        self.series_plot.draw(ui, l, &study.data, draft);
                     },
                 );
                 ui.add_space(5.);
                 ui.vertical(|ui| {
                     ui.set_width(ui.available_width());
-                    summary::show(ui, l, study, self.check.as_deref());
+                    summary::show(
+                        ui,
+                        l,
+                        study,
+                        draft,
+                        applied,
+                        same_axes,
+                        self.check.as_deref(),
+                    );
                 });
             });
         } else {
             self.chart.draw(ui, l, study, draft, same_axes && ready);
             ui.add_space(7.);
-            summary::show(ui, l, study, self.check.as_deref());
+            self.series_plot.draw(ui, l, &study.data, draft);
+            ui.add_space(7.);
+            summary::show(
+                ui,
+                l,
+                study,
+                draft,
+                applied,
+                same_axes,
+                self.check.as_deref(),
+            );
         }
     }
 

@@ -45,7 +45,7 @@ impl Axis {
     }
 
     /// Internal edges belong to the right bin. At the periodic seam max maps to min.
-    fn index(self, value: f64) -> Result<usize> {
+    pub fn index(self, value: f64) -> Result<usize> {
         let coordinate = self.coordinate(value)?;
         // Correct the rounded quotient against the actual internal edges.
         let dx = self.width();
@@ -58,7 +58,7 @@ impl Axis {
         Ok(i)
     }
 
-    fn coordinate(self, value: f64) -> Result<f64> {
+    pub fn coordinate(self, value: f64) -> Result<f64> {
         ensure!(value.is_finite(), "non-finite coordinate");
         let coordinate = if (self.min..self.max).contains(&value) {
             value
@@ -128,6 +128,12 @@ pub struct Surface {
     /// Total variation of the two equal halves (odd middle row omitted).
     /// Undefined if either half has no positive weight.
     pub split_tv: Option<f64>,
+    /// First-half normalized cell probabilities (row-major). None if either half has no positive weight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub half1_probability: Option<Vec<f64>>,
+    /// Second-half normalized cell probabilities (row-major). None if either half has no positive weight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub half2_probability: Option<Vec<f64>>,
     pub occupied_cells: usize,
     /// Four-neighbor connected components of positive mass, respecting seams.
     pub components: usize,
@@ -262,14 +268,20 @@ pub fn analyze(samples: &[Observation], x: Axis, y: Axis) -> Result<Surface> {
         }
     }
     ensure!(total.positive > 0, "all sample weights are zero");
-    let split_tv = sums.iter().all(|s| s.scale > 0.0).then(|| {
-        let l1 = halves
+    let (split_tv, half1_probability, half2_probability) = if sums.iter().all(|s| s.scale > 0.0) {
+        let h1: Vec<f64> = halves
             .iter()
-            .map(|pair| (pair[0].fraction(sums[0]) - pair[1].fraction(sums[1])).abs())
-            .sum::<f64>();
-        (0.5 * l1).min(1.0)
-    });
-    drop(halves);
+            .map(|pair| pair[0].fraction(sums[0]))
+            .collect();
+        let h2: Vec<f64> = halves
+            .iter()
+            .map(|pair| pair[1].fraction(sums[1]))
+            .collect();
+        let l1: f64 = h1.iter().zip(&h2).map(|(a, b)| (a - b).abs()).sum();
+        (Some((0.5 * l1).min(1.0)), Some(h1), Some(h2))
+    } else {
+        (None, None, None)
+    };
     let grid = cells(&masses, total.sum);
     let low_ess_mass = grid
         .iter()
@@ -292,6 +304,8 @@ pub fn analyze(samples: &[Observation], x: Axis, y: Axis) -> Result<Surface> {
         max_weight_fraction: 1.0 / total.sum.value,
         low_ess_mass,
         split_tv,
+        half1_probability,
+        half2_probability,
     })
 }
 

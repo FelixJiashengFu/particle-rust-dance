@@ -150,3 +150,73 @@ class LandscapeFrameTests(unittest.TestCase):
             self.assertAlmostEqual(float(snapshot.xyz[0, 1, 0]), 1.9, places=5)
             np.testing.assert_allclose(snapshot.unitcell_lengths[0], 2.0, atol=1e-5)
             self.assertFalse(any("offsets" in p.name for p in self.root.iterdir()))
+
+    def test_single_region_and_single_cell_export_with_extended_xyz(self):
+        self.rotor()
+        out_a = self.root / "only_a"
+        rep_a = export_frames(self.pdb, self.xtc, self.profile, out_a, target="a")
+        self.assertEqual(set(rep_a["frames"]), {"a"})
+        self.assertTrue((out_a / "A.pdb").is_file())
+        self.assertTrue((out_a / "A.xyz").is_file())
+        self.assertFalse((out_a / "B.pdb").exists())
+        xyz_lines = (out_a / "A.xyz").read_text(encoding="ascii").splitlines()
+        self.assertEqual(xyz_lines[0], "5")
+        self.assertIn("Properties=species:S:1:pos:R:3", xyz_lines[1])
+
+        out_b = self.root / "only_b"
+        rep_b = export_frames(self.pdb, self.xtc, self.profile, out_b, target="b")
+        self.assertEqual(set(rep_b["frames"]), {"b"})
+        self.assertTrue((out_b / "B.xyz").is_file())
+
+        # Single-cell export verified against recomputed CV bin
+        from landscape_frames import _bin
+
+        axis = dict(min=-180, max=180, bins=36, periodic=True)
+        cx = _bin(rep_a["frames"]["a"]["x"], axis)
+        cy = _bin(rep_a["frames"]["a"]["y"], axis)
+        out_cell = self.root / "cell_export"
+        rep_cell = export_frames(
+            self.pdb,
+            self.xtc,
+            self.profile,
+            out_cell,
+            target="cell",
+            cell_x=cx,
+            cell_y=cy,
+            cell_frame=2,
+        )
+        self.assertEqual(set(rep_cell["frames"]), {"cell"})
+        self.assertEqual(rep_cell["frames"]["cell"]["frame"], 2)
+        self.assertTrue((out_cell / f"cell_{cx}_{cy}.xyz").is_file())
+        with self.assertRaisesRegex(ValueError, "outside recorded region"):
+            export_frames(
+                self.pdb,
+                self.xtc,
+                self.profile,
+                self.root / "wrong_cell",
+                target="cell",
+                cell_x=(cx + 10) % 36,
+                cell_y=cy,
+                cell_frame=2,
+            )
+
+
+class LandscapeXyzUnitTests(unittest.TestCase):
+    def test_xyz_writer_formats_species_and_lattice(self):
+        from landscape_frames import _xyz
+
+        lines = [
+            "ATOM      1  C1  ROT A   1      -0.577   1.428   0.000  1.00  0.00           C  ",
+            "ATOM      2  O1  ROT A   1       0.000   0.000   0.000  1.00  0.00           O  ",
+        ]
+        xyz = np.array([[[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]])
+        box = np.array([[2.0, 3.0, 4.0]])
+        text = _xyz(lines, xyz, box, 7).decode("ascii").splitlines()
+        self.assertEqual(text[0], "2")
+        self.assertIn(
+            'Lattice="20.000000 0.000000 0.000000 0.000000 30.000000 0.000000 0.000000 0.000000 40.000000"',
+            text[1],
+        )
+        self.assertIn('pbc="T T T" frame=7', text[1])
+        self.assertTrue(text[2].startswith("C 1.000000 2.000000 3.000000"))
+        self.assertTrue(text[3].startswith("O 4.000000 5.000000 6.000000"))

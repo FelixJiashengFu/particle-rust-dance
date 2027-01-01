@@ -144,3 +144,31 @@ fn raw_labels_cannot_break_out_of_the_html_payload() {
     assert!(!html.contains("<script>bad()"));
     assert!(!html.contains("__LANDSCAPE_DATA__"));
 }
+
+#[test]
+fn cell_representative_selects_nearest_positive_frame_and_json_bounds_large_grids() {
+    let d = Arc::new(
+        paired("10,0,0.05,0.05,1\n12,1,0.24,0.26,2\n14,2,0.25,0.25,0\n16,3,0.8,0.8,1\n").unwrap(),
+    );
+    let mut s = Settings::initial(&d);
+    s.x.bins = 2;
+    s.y.bins = 2;
+    let study = Study::new(d.clone(), s, &AtomicBool::new(false)).unwrap();
+    // Cell (0,0) center is (0.2, 0.2) approx; frame 14 has weight 0 so frame 12 wins over frame 10.
+    assert_eq!(study.cell_representative(0, 0), Some(12));
+    assert_eq!(study.cell_representative(1, 1), Some(16));
+    assert_eq!(study.cell_representative(0, 1), None);
+    let doc: Value = serde_json::from_slice(&export::json(&study).unwrap()).unwrap();
+    assert!(doc["surface"]["half1_probability"].is_array());
+    assert!(doc["surface"]["half2_probability"].is_array());
+
+    // Grids exceeding 16,384 cells omit half arrays from JSON while retaining them in memory.
+    let mut big = Settings::initial(&d);
+    big.x.bins = 130;
+    big.y.bins = 130;
+    let big_study = Study::new(d, big, &AtomicBool::new(false)).unwrap();
+    assert!(big_study.surface.half1_probability.is_some());
+    let big_doc: Value = serde_json::from_slice(&export::json(&big_study).unwrap()).unwrap();
+    assert!(big_doc["surface"].get("half1_probability").is_none());
+    assert!(big_doc["surface"].get("half2_probability").is_none());
+}

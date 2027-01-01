@@ -20,6 +20,7 @@ use std::{
 pub(super) enum Event {
     Landscape(PathBuf),
     SurfaceCheck(PathBuf),
+    OpenConformer(PathBuf),
     Csv(PathBuf),
     Thinned(PathBuf),
     Mbar(PathBuf),
@@ -274,7 +275,13 @@ impl Tools {
         self.error = None;
     }
 
+    #[cfg(test)]
     pub(super) fn choose_frames(&mut self) {
+        self.choose_frames_target(crate::landscape::FrameTarget::Pair);
+    }
+
+    pub(super) fn choose_frames_target(&mut self, target: crate::landscape::FrameTarget) {
+        self.options.surface.frame_target = target;
         self.options.task = Task::Frames;
         self.error = None;
     }

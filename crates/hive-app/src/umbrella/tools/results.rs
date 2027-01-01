@@ -106,7 +106,44 @@ fn study(ui: &mut Ui, l: UiLang, data: &Value, path: &Path) -> Option<Event> {
     event
 }
 
-fn surface_results(ui: &mut Ui, l: UiLang, out: &runner::Outcome, path: &Path) {
+fn frame_results(ui: &mut Ui, l: UiLang, data: &Value, path: &Path) -> Option<Event> {
+    let map = data["frames"].as_object()?;
+    let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    let mut event = None;
+    for key in keys {
+        let frame = &map[key];
+        let pdb_name = frame["pdb"].as_str().unwrap_or("frame.pdb");
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!(
+                "{pdb_name}   ·   #{}    x {}    y {}",
+                frame["frame"],
+                number(&frame["x"]),
+                number(&frame["y"])
+            ));
+            if let Some(xyz_name) = frame["xyz"].as_str() {
+                if ui
+                    .small_button(tr(
+                        l,
+                        "Open in 3D viewer",
+                        "在 3D 视图中打开",
+                        "Ouvrir en 3D",
+                        "Im 3D-Viewer öffnen",
+                        "Відкрити у 3D",
+                    ))
+                    .clicked()
+                {
+                    event = Some(Event::OpenConformer(path.with_file_name(xyz_name)));
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
+        path_row(ui, l, &path.with_file_name(pdb_name));
+    }
+    event
+}
+
+fn surface_results(ui: &mut Ui, l: UiLang, out: &runner::Outcome, path: &Path) -> Option<Event> {
     let data = &out.summary;
     match out.task {
         Task::Coverage => {
@@ -178,20 +215,10 @@ fn surface_results(ui: &mut Ui, l: UiLang, out: &runner::Outcome, path: &Path) {
                 data["total_cells"]
             ));
         }
-        Task::Frames => {
-            for (key, name) in [("a", "A.pdb"), ("b", "B.pdb")] {
-                let frame = &data["frames"][key];
-                ui.strong(format!(
-                    "{name}   ·   #{}    x {}    y {}",
-                    frame["frame"],
-                    number(&frame["x"]),
-                    number(&frame["y"])
-                ));
-                path_row(ui, l, &path.with_file_name(name));
-            }
-        }
+        Task::Frames => return frame_results(ui, l, data, path),
         _ => unreachable!(),
     }
+    None
 }
 
 fn summary(ui: &mut Ui, l: UiLang, out: &runner::Outcome, path: &Path) -> Option<Event> {
@@ -201,7 +228,7 @@ fn summary(ui: &mut Ui, l: UiLang, out: &runner::Outcome, path: &Path) -> Option
     }
     match out.task {
         Task::External | Task::Rotors | Task::SurfaceCheck | Task::Frames | Task::Coverage => {
-            surface_results(ui, l, out, path)
+            return surface_results(ui, l, out, path);
         }
         Task::Distance => {
             ui.label(format!(
