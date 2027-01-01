@@ -16,8 +16,7 @@ use super::bundle_panel::{
 };
 use super::bundle_sweep_plot::show_sweep_response_plot;
 use super::bundle_sweep_state::{
-    approx_eq, SweepSortColumn, SweepViewState, SWEEP_TABLE_DEFAULT_HEIGHT,
-    SWEEP_TABLE_EXPANDED_HEIGHT,
+    SweepSortColumn, SweepViewState, SWEEP_TABLE_DEFAULT_HEIGHT, SWEEP_TABLE_EXPANDED_HEIGHT,
 };
 use super::{csv_export_label, AnalyticsAction};
 
@@ -219,7 +218,7 @@ fn show_sweep_filters(
                             }
                         } else {
                             let val = axis.values[idx - 1];
-                            let selected = next.is_some_and(|v| approx_eq(v, val));
+                            let selected = next == Some(val);
                             if ui.selectable_label(selected, format_param(val)).clicked() {
                                 next = Some(val);
                             }

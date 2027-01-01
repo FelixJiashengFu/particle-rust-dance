@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use egui::{Color32, RichText, Ui};
 use egui_plot::{Legend, Line, MarkerShape, Plot, PlotPoint, Points};
 
-use crate::studio::bundle::{BundleRunContext, SweepConditionMetric};
+use crate::studio::bundle::{BundleRunContext, SweepConditionMetric, SweepConditionSummaryRow};
 use crate::ui::i18n::{Msg, UiLang};
 use crate::ui::theme::{accent, amber, emerald, text_muted};
 
@@ -52,22 +52,23 @@ fn short_axis_name(path: &str) -> &str {
     path.rsplit('.').next().unwrap_or(path)
 }
 
+struct Curve {
+    label: String,
+    points: Vec<PlottedCondition>,
+}
+
 fn group_plotted_points(
-    bundle: &BundleRunContext,
+    rows: &[SweepConditionSummaryRow],
+    active: usize,
+    axes: &[&str],
     state: &SweepViewState,
     filtered_indices: &[usize],
-) -> BTreeMap<String, Vec<PlottedCondition>> {
-    let secondary_axes: Vec<&str> = bundle
-        .parameter_axes
-        .iter()
-        .map(|a| a.path.as_str())
-        .filter(|&p| p != state.x_axis)
-        .collect();
+) -> Vec<Curve> {
+    // Axis order is fixed for a plot. Missing values keep their slot, distinct from zero.
+    let mut groups: BTreeMap<Vec<Option<u64>>, Vec<PlottedCondition>> = BTreeMap::new();
     let default_metric = SweepConditionMetric::default();
-    let mut groups: BTreeMap<String, Vec<PlottedCondition>> = BTreeMap::new();
-
     for &row_idx in filtered_indices {
-        let row = &bundle.sweep_rows[row_idx];
+        let row = &rows[row_idx];
         let Some(x) = row
             .params
             .get(&state.x_axis)
@@ -84,39 +85,47 @@ fn group_plotted_points(
             continue;
         };
         let sem = metric.sem.filter(|s| s.is_finite() && *s > 0.0);
-        let group_label = if secondary_axes.is_empty() {
-            state.selected_obs.clone()
-        } else {
-            secondary_axes
-                .iter()
-                .filter_map(|&ax| {
-                    row.params
-                        .get(ax)
-                        .map(|&v| format!("{}={}", short_axis_name(ax), format_param(v)))
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        groups
-            .entry(group_label)
-            .or_default()
-            .push(PlottedCondition {
-                condition_index: row.condition_index,
-                x,
-                y,
-                sem,
-                has_warnings: metric.warning_count > 0,
-                is_active: row.condition_index == bundle.condition_index,
-            });
-    }
-
-    for pts in groups.values_mut() {
-        pts.sort_by(|a, b| {
-            a.x.total_cmp(&b.x)
-                .then_with(|| a.condition_index.cmp(&b.condition_index))
+        let key = axes
+            .iter()
+            .map(|&ax| {
+                row.params
+                    .get(ax)
+                    .map(|&v| if v == 0. { 0 } else { v.to_bits() })
+            })
+            .collect();
+        groups.entry(key).or_default().push(PlottedCondition {
+            condition_index: row.condition_index,
+            x,
+            y,
+            sem,
+            has_warnings: metric.warning_count > 0,
+            is_active: row.condition_index == active,
         });
     }
+
     groups
+        .into_iter()
+        .map(|(key, mut points)| {
+            points.sort_by(|a, b| {
+                a.x.total_cmp(&b.x)
+                    .then_with(|| a.condition_index.cmp(&b.condition_index))
+            });
+            let label = if axes.is_empty() {
+                state.selected_obs.clone()
+            } else {
+                axes.iter()
+                    .zip(key)
+                    .map(|(axis, bits)| {
+                        let value = bits
+                            .map_or_else(|| "—".to_owned(), |n| format_param(f64::from_bits(n)));
+                        format!("{}={value}", short_axis_name(axis))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            Curve { label, points }
+        })
+        .collect()
 }
 
 fn next_run_for_condition(bundle: &BundleRunContext, condition_index: usize) -> usize {
@@ -146,8 +155,20 @@ pub(super) fn show_sweep_response_plot(
     if state.x_axis.is_empty() || bundle.parameter_axes.is_empty() {
         return;
     }
-    let groups = group_plotted_points(bundle, state, filtered_indices);
-    let total_points: usize = groups.values().map(Vec::len).sum();
+    let secondary_axes: Vec<_> = bundle
+        .parameter_axes
+        .iter()
+        .map(|a| a.path.as_str())
+        .filter(|&p| p != state.x_axis)
+        .collect();
+    let groups = group_plotted_points(
+        &bundle.sweep_rows,
+        bundle.condition_index,
+        &secondary_axes,
+        state,
+        filtered_indices,
+    );
+    let total_points: usize = groups.iter().map(|g| g.points.len()).sum();
     if total_points == 0 {
         ui.label(
             RichText::new(lang.tr(Msg::NoData))
@@ -174,7 +195,7 @@ pub(super) fn show_sweep_response_plot(
         let mut warn_pts = Vec::new();
         let mut active_pts = Vec::new();
 
-        for (group_idx, (label, pts)) in groups.iter().enumerate() {
+        for (group_idx, Curve { label, points: pts }) in groups.iter().enumerate() {
             let color = curve_palette(group_idx);
             if pts.len() >= 2 {
                 let line_pts: Vec<[f64; 2]> = pts.iter().map(|p| [p.x, p.y]).collect();
@@ -241,7 +262,7 @@ pub(super) fn show_sweep_response_plot(
 
 fn handle_response_plot_click(
     bundle: &BundleRunContext,
-    groups: &BTreeMap<String, Vec<PlottedCondition>>,
+    groups: &[Curve],
     resp: &egui_plot::PlotResponse<()>,
     action: &mut AnalyticsAction,
 ) {
@@ -253,8 +274,8 @@ fn handle_response_plot_click(
         return;
     };
     let mut best: Option<(f32, usize)> = None;
-    for pts in groups.values() {
-        for p in pts {
+    for group in groups {
+        for p in &group.points {
             let screen = resp
                 .transform
                 .position_from_point(&PlotPoint::new(p.x, p.y));
@@ -271,5 +292,51 @@ fn handle_response_plot_click(
                 run_index: next_run_for_condition(bundle, cond_idx),
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweep_lines_keep_close_timesteps_and_missing_axis_values_separate() {
+        let state = SweepViewState {
+            x_axis: "temperature".into(),
+            selected_obs: "pressure".into(),
+            ..Default::default()
+        };
+        let row = |i, x, dt: Option<f64>| {
+            let mut params = BTreeMap::from([("temperature".to_owned(), x)]);
+            if let Some(dt) = dt {
+                params.insert("simulation.dT".into(), dt);
+            }
+            let metric = SweepConditionMetric {
+                mean: Some(x * 2.),
+                ..Default::default()
+            };
+            SweepConditionSummaryRow {
+                condition_index: i,
+                params,
+                metrics: BTreeMap::from([("pressure".into(), metric)]),
+            }
+        };
+        let rows = [
+            row(0, 2., Some(1e-5)),
+            row(1, 1., Some(2e-5)),
+            row(2, 1., Some(1e-5)),
+            row(3, 1., None),
+            row(4, 1., Some(0.)),
+            row(5, 1., Some(1e-5_f64.next_up())),
+        ];
+        let curves =
+            group_plotted_points(&rows, 2, &["simulation.dT"], &state, &[0, 1, 2, 3, 4, 5]);
+        assert_eq!(curves.len(), 5);
+        let labels: std::collections::BTreeSet<_> = curves.iter().map(|g| &g.label).collect();
+        assert_eq!(labels.len(), 5);
+        let pair = curves.iter().find(|g| g.points.len() == 2).unwrap();
+        assert_eq!(pair.points[0].condition_index, 2);
+        assert!(pair.points[0].is_active);
+        assert_eq!(pair.points[1].condition_index, 0);
     }
 }

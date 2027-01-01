@@ -60,11 +60,6 @@ pub(super) fn default_observable(bundle: &BundleRunContext) -> String {
         .to_string()
 }
 
-pub(super) fn approx_eq(a: f64, b: f64) -> bool {
-    let scale = a.abs().max(b.abs()).max(1.0);
-    (a - b).abs() <= 1e-9 * scale
-}
-
 impl SweepViewState {
     pub(super) fn load(ctx: &egui::Context, bundle: &BundleRunContext) -> Self {
         let id = egui::Id::unique(SWEEP_VIEW_STATE_ID);
@@ -128,7 +123,7 @@ impl SweepViewState {
                 for (axis_path, filter_val) in &self.axis_filters {
                     if let Some(target) = *filter_val {
                         match row.params.get(axis_path).copied() {
-                            Some(actual) if approx_eq(actual, target) => {}
+                            Some(actual) if actual == target => {}
                             _ => return false,
                         }
                     }

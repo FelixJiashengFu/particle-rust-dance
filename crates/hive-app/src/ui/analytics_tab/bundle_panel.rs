@@ -28,10 +28,11 @@ pub(super) fn format_params_compact(params: &BTreeMap<String, f64>) -> String {
 }
 
 pub(super) fn format_param(value: f64) -> String {
-    format!("{value:.4}")
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_string()
+    if value != 0. && !(1e-4..1e6).contains(&value.abs()) {
+        format!("{value:e}")
+    } else {
+        value.to_string()
+    }
 }
 
 /// Fills an open combo box and draws only its visible entries, as a sweep can have thousands.
