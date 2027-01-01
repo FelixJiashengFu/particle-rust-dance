@@ -72,6 +72,12 @@ pub enum BackendChoice {
     CpuSparse,
     /// Quadratic pair search, including the full tails of uncut interactions.
     CpuDirect,
+    /// Native f64 positions, forces and integration for fixed-volume radial models.
+    #[value(name = "cpu-f64")]
+    CpuF64,
+    /// Fourth-order f64 composition of velocity Verlet for periodic NVE (three force calls per step).
+    #[value(name = "cpu-yoshida4")]
+    CpuYoshida4,
 }
 
 impl BackendChoice {
@@ -82,6 +88,8 @@ impl BackendChoice {
             Self::Cpu => Some(CpuEngine::Grid),
             Self::CpuSparse => Some(CpuEngine::Sparse),
             Self::CpuDirect => Some(CpuEngine::Direct),
+            Self::CpuF64 => Some(CpuEngine::F64),
+            Self::CpuYoshida4 => Some(CpuEngine::Yoshida4),
         }
     }
 
@@ -91,6 +99,8 @@ impl BackendChoice {
             Self::Cpu => "cpu",
             Self::CpuSparse => "cpu-sparse",
             Self::CpuDirect => "cpu-direct",
+            Self::CpuF64 => "cpu-f64",
+            Self::CpuYoshida4 => "cpu-yoshida4",
         }
     }
 }
@@ -101,6 +111,8 @@ impl From<hive_core::CpuEngine> for BackendChoice {
             hive_core::CpuEngine::Grid => Self::Cpu,
             hive_core::CpuEngine::Sparse => Self::CpuSparse,
             hive_core::CpuEngine::Direct => Self::CpuDirect,
+            hive_core::CpuEngine::F64 => Self::CpuF64,
+            hive_core::CpuEngine::Yoshida4 => Self::CpuYoshida4,
         }
     }
 }

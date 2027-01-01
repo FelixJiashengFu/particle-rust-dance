@@ -1,5 +1,6 @@
 mod engine;
 mod pack;
+mod precision;
 mod snapshot;
 
 pub use snapshot::{dense_id_order, dense_id_permutation};
@@ -10,6 +11,7 @@ use crate::config::BoundaryMode;
 
 pub use engine::EngineState;
 pub use pack::pack_snapshot_particles;
+pub use precision::{ParticleF64, PrecisionState};
 
 /// CPU-accessible snapshot of all particle data and metadata at a given step.
 #[derive(Debug, Clone)]

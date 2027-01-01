@@ -12,6 +12,7 @@ bytemuck.workspace = true
 serde.workspace = true
 serde_yaml_ng.workspace = true
 rayon.workspace = true
+libm.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true
 rand_distr.workspace = true

@@ -1,13 +1,12 @@
 //! Streaming observations between expensive derivative checks. A high count
 //! means a frame was near a cap. Intermediate kicks are not observable here.
 use super::{cap_counts, model::validate_particles};
-use crate::{ParticleSnapshot, SimulationConfig};
+use crate::{ParticleSnapshot, PrecisionTotals, SimulationConfig};
 use anyhow::{ensure, Result};
 use glam::DVec3;
 use serde::Serialize;
 
-/// The reported potential and velocities are single precision. Reduce in
-/// double precision so small changes survive a large background energy.
+/// Totals from native doubles when available, otherwise from the portable snapshot.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Totals {
     pub step: u64,
@@ -26,24 +25,29 @@ impl Totals {
         cfg: &SimulationConfig,
         frame: &ParticleSnapshot,
         exchanged: Option<f64>,
+        precise: Option<PrecisionTotals>,
     ) -> Result<Self> {
         validate_particles(frame, cfg.particles.len())?;
-        let mut momentum = DVec3::ZERO;
-        let mut kinetic = 0.0;
-        let mut potential = 0.0;
-        for (i, &kind) in frame.types.iter().enumerate() {
-            let mass = f64::from(cfg.particles[kind as usize].def.mass.max(1e-4));
-            let velocity = DVec3::from_array(frame.velocities[i].map(f64::from));
-            momentum += mass * velocity;
-            kinetic += 0.5 * mass * velocity.length_squared();
-            potential += f64::from(frame.potential_energies[i]);
-        }
-        let energy = kinetic + potential;
+        let (near_force_cap, near_velocity_cap) = cap_counts(cfg, frame, precise.is_some());
+        let (energy, momentum) = if let Some(native) = precise {
+            (native.total_energy, DVec3::from(native.momentum))
+        } else {
+            let mut momentum = DVec3::ZERO;
+            let mut kinetic = 0.0;
+            let mut potential = 0.0;
+            for (i, &kind) in frame.types.iter().enumerate() {
+                let mass = f64::from(cfg.particles[kind as usize].def.mass.max(1e-4));
+                let velocity = DVec3::from_array(frame.velocities[i].map(f64::from));
+                momentum += mass * velocity;
+                kinetic += 0.5 * mass * velocity.length_squared();
+                potential += f64::from(frame.potential_energies[i]);
+            }
+            (kinetic + potential, momentum)
+        };
         ensure!(
             energy.is_finite() && momentum.is_finite(),
             "non-finite trajectory totals"
         );
-        let (near_force_cap, near_velocity_cap) = cap_counts(cfg, frame);
         Ok(Self {
             step: frame.step,
             energy,
@@ -86,7 +90,16 @@ impl TrajectoryMonitor {
         frame: &ParticleSnapshot,
         exchanged: Option<f64>,
     ) -> Result<Self> {
-        let initial = Totals::read(cfg, frame, exchanged)?;
+        Self::with_totals(cfg, frame, exchanged, None)
+    }
+
+    pub fn with_totals(
+        cfg: &SimulationConfig,
+        frame: &ParticleSnapshot,
+        exchanged: Option<f64>,
+        precise: Option<PrecisionTotals>,
+    ) -> Result<Self> {
+        let initial = Totals::read(cfg, frame, exchanged, precise)?;
         let mut monitor = Self {
             count: frame.len(),
             samples: 0,
@@ -113,12 +126,22 @@ impl TrajectoryMonitor {
         frame: &ParticleSnapshot,
         exchanged: Option<f64>,
     ) -> Result<()> {
+        self.observe_totals(cfg, frame, exchanged, None)
+    }
+
+    pub fn observe_totals(
+        &mut self,
+        cfg: &SimulationConfig,
+        frame: &ParticleSnapshot,
+        exchanged: Option<f64>,
+        precise: Option<PrecisionTotals>,
+    ) -> Result<()> {
         ensure!(
             frame.len() == self.count,
             "particle count changed during monitoring"
         );
         ensure!(frame.step > self.last.step, "monitored steps must increase");
-        self.record(Totals::read(cfg, frame, exchanged)?);
+        self.record(Totals::read(cfg, frame, exchanged, precise)?);
         Ok(())
     }
 

@@ -142,7 +142,7 @@ impl Coulomb {
 
     /// Energy of unit charges with `k_e = 1`.
     fn unit_pair(&self, r: f64) -> f64 {
-        let (rc, conductor) = (self.cutoff, self.dielectric.is_infinite());
+        let rc = self.cutoff;
         if let Some(sum) = &self.reciprocal {
             return if sum.alpha * r < RANGE {
                 erfc(sum.alpha * r) / r
@@ -160,11 +160,7 @@ impl Coulomb {
                 u(r) - u(rc) + (u(rc) + gauss) / rc * (r - rc)
             }
             None => {
-                let k = if conductor {
-                    0.5
-                } else {
-                    (self.dielectric - 1.0) / (2.0 * self.dielectric + 1.0)
-                };
+                let k = self.reaction_factor();
                 1.0 / r - 1.0 / rc + k * ((r / rc).powi(2) - 1.0) / rc
             }
         }
@@ -179,14 +175,27 @@ impl Coulomb {
         }
     }
 
-    /// Half the potential at every charge that remains when the bare `1/r` of the charge itself is
-    /// taken away.
+    fn reaction_factor(&self) -> f64 {
+        if self.dielectric.is_infinite() {
+            0.5
+        } else {
+            (self.dielectric - 1.0) / (2.0 * self.dielectric + 1.0)
+        }
+    }
+
+    /// Analytic limit of the shifted unit potential minus 1/r at the origin.
+    /// Sampling a small nonzero radius both cancels digits and retains a term
+    /// linear in r for damped force shifting.
     fn own(&self) -> f64 {
-        let r = 1e-5;
-        let remainder = self.reciprocal.as_ref().map_or_else(
-            || self.unit_pair(r) - 1.0 / r,
-            |sum| -2.0 * sum.alpha / std::f64::consts::PI.sqrt(),
-        );
+        let coeff = std::f64::consts::FRAC_2_SQRT_PI;
+        let remainder = if let Some(sum) = &self.reciprocal {
+            -coeff * sum.alpha
+        } else if let Some(a) = self.damping {
+            let x = a * self.cutoff;
+            -coeff * a * (1.0 + (-x * x).exp()) - 2.0 * erfc(x) / self.cutoff
+        } else {
+            -(1.0 + self.reaction_factor()) / self.cutoff
+        };
         let squares: f64 = self.charges.iter().map(|q| q * q).sum();
         0.5 * self.constant * squares * remainder
     }

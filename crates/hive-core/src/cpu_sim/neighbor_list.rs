@@ -227,7 +227,11 @@ impl NeighborList {
 impl CpuSimulation {
     /// How often the neighbor list was built, or `None` without one.
     pub fn neighbor_list_builds(&self) -> Option<u64> {
-        self.neighbors.as_ref().map(NeighborList::builds)
+        self.neighbors.as_ref().map(|list| {
+            self.precise
+                .as_ref()
+                .map_or_else(|| list.builds(), |e| e.builds())
+        })
     }
 
     /// Sorts the particles into the cells of their current positions.

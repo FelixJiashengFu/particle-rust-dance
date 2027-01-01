@@ -32,8 +32,8 @@ def check(binary, out, *, seed=42, backend="cpu"):
 
     # Hold the physical interval, sample times, particle locations and velocities
     # fixed. Only the integration timestep and number of updates change.
-    if not 0 <= seed < 2**64 or backend not in ("cpu", "gpu"):
-        raise ValueError("use an unsigned 64-bit seed and cpu or gpu")
+    if not 0 <= seed < 2**64 or backend not in ("cpu", "cpu-f64", "gpu"):
+        raise ValueError("use an unsigned 64-bit seed and cpu, cpu-f64 or gpu")
     if out.exists() or out.is_symlink():
         raise ValueError("output already exists")
     binary = binary.resolve(strict=True)
@@ -127,7 +127,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--backend", choices=["cpu", "gpu"], default="cpu")
+    parser.add_argument("--backend", choices=["cpu", "cpu-f64", "gpu"], default="cpu")
     try:
         print(json.dumps(check(**vars(parser.parse_args())), indent=2, allow_nan=False))
     except (ValueError, OSError, ImportError, subprocess.CalledProcessError) as exc:

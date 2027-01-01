@@ -67,16 +67,23 @@ impl RunRecord {
         snap: &ParticleSnapshot,
         cfg: &SimulationConfig,
         virial: f32,
-        exchanged: Option<f64>,
+        sim: &SimBackend<'_>,
         opts: &HeadlessDriverOptions<'_>,
-    ) {
+    ) -> Result<()> {
         if opts.need_thermo {
             let point = compute_thermo(snap, cfg, virial);
-            self.history.push(point.with_exchange(exchanged));
+            self.history.push(thermo_sample(
+                point,
+                sim.exchanged_energy()?,
+                sim.precision_totals(),
+                snap.len(),
+                snap.is_3d,
+            ));
         }
         if opts.need_msd {
             self.msd.sample(snap);
         }
+        Ok(())
     }
 
     fn add_order(&mut self, snap: &ParticleSnapshot, opts: &HeadlessDriverOptions<'_>) {
@@ -324,7 +331,35 @@ fn sample_totals(sim: &SimBackend<'_>) -> Result<ThermoPoint> {
         sim.particle_count(),
         sim.config(),
     );
-    Ok(point.with_exchange(sim.exchanged_energy()?))
+    Ok(thermo_sample(
+        point,
+        sim.exchanged_energy()?,
+        sim.precision_totals(),
+        sim.particle_count(),
+        sim.config().simulation.three_dimensions,
+    ))
+}
+
+fn thermo_sample(
+    mut point: ThermoPoint,
+    exchanged: Option<f64>,
+    precise: Option<hive_core::PrecisionTotals>,
+    count: usize,
+    is_3d: bool,
+) -> ThermoPoint {
+    let Some(totals) = precise else {
+        return point.with_exchange(exchanged);
+    };
+    let n = count.max(1) as f64;
+    let dimensions = if is_3d { 3.0 } else { 2.0 };
+    point.kinetic_energy = totals.kinetic_energy as f32;
+    point.potential_energy = totals.potential_energy as f32;
+    point.total_energy = totals.total_energy as f32;
+    point.pressure = totals.pressure as f32;
+    point.msqv = (totals.sum_v2 / n) as f32;
+    point.temperature = (2.0 * totals.kinetic_energy / (n * dimensions)) as f32;
+    point.conserved_energy = exchanged.map(|e| totals.total_energy - e);
+    point
 }
 
 fn drive(
@@ -375,8 +410,7 @@ fn drive(
                 record.history.record_health(&snap, cfg);
             }
             if take_sample {
-                let exchanged = sim.exchanged_energy()?;
-                record.add_sample(&snap, cfg, stats.sum_virial, exchanged, opts);
+                record.add_sample(&snap, cfg, stats.sum_virial, sim, opts)?;
             }
             if take_order {
                 record.add_order(&snap, opts);

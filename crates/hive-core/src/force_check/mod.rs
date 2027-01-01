@@ -194,12 +194,23 @@ fn near_limit(values: &[[f32; 3]], limits: impl IntoIterator<Item = f32>) -> usi
     values.iter().zip(limits).filter(near).count()
 }
 
-fn cap_counts(cfg: &SimulationConfig, frame: &ParticleSnapshot) -> (usize, usize) {
+fn cap_counts(cfg: &SimulationConfig, frame: &ParticleSnapshot, doubles: bool) -> (usize, usize) {
+    // The double-precision list sums in floating point, without the additional
+    // ceiling imposed by the fixed-point workspace in a portable run.
+    let s = &cfg.simulation;
+    let (force, velocity_floor) = if doubles {
+        (
+            near_limit(&frame.forces, std::iter::repeat(s.max_force.max(1e-3))),
+            1e-4,
+        )
+    } else {
+        (near_limit(&frame.forces, force_limits(cfg, frame)), 1e-3)
+    };
     (
-        near_limit(&frame.forces, force_limits(cfg, frame)),
+        force,
         near_limit(
             &frame.velocities,
-            std::iter::repeat(cfg.simulation.max_velocity.max(1e-3)),
+            std::iter::repeat(s.max_velocity.max(velocity_floor)),
         ),
     )
 }
@@ -213,8 +224,47 @@ pub fn check(
     pressure: Option<PressureTensor>,
     settings: Settings,
 ) -> Result<Report> {
+    let totals = (f64::from(stats.sum_pe), f64::from(stats.sum_virial));
+    check_values(cfg, frame, None, totals, pressure, settings)
+}
+
+/// Check the actual integration state, including coordinates below the
+/// resolution of a single-precision frame. The derivative is still computed
+/// using the independent, all-pairs reference energy.
+pub fn check_f64(
+    sim: &crate::CpuSimulation,
+    frame: &ParticleSnapshot,
+    pressure: Option<PressureTensor>,
+    settings: Settings,
+) -> Result<Report> {
+    let Some(state) = sim.precision_state() else {
+        anyhow::bail!("expected cpu-f64")
+    };
+    let totals = sim.precision_totals().expect("cpu-f64 totals");
+    ensure!(
+        sim.step_count() == frame.step,
+        "cpu-f64 frame is from a different step"
+    );
+    check_values(
+        sim.config(),
+        frame,
+        Some(&state.particles),
+        (totals.potential_energy, totals.virial),
+        pressure,
+        settings,
+    )
+}
+
+fn check_values(
+    cfg: &SimulationConfig,
+    frame: &ParticleSnapshot,
+    native: Option<&[crate::ParticleF64]>,
+    stats: (f64, f64),
+    pressure: Option<PressureTensor>,
+    settings: Settings,
+) -> Result<Report> {
     settings.validate()?;
-    let model = Model::new(cfg, frame)?;
+    let model = Model::new(cfg, frame, native)?;
     let mut notes = Vec::new();
     if cfg
         .pairwise
@@ -223,17 +273,18 @@ pub fn check(
     {
         notes.push("tersoff_simple omits coordination derivatives. Use tersoff_conservative for a gradient model.".into());
     }
-    if model
-        .pairs
-        .iter()
-        .any(|p| PairCutoff::from_entry(p) == PairCutoff::Unbounded)
+    if native.is_none()
+        && model
+            .pairs
+            .iter()
+            .any(|p| PairCutoff::from_entry(p) == PairCutoff::Unbounded)
     {
         notes.push("The reference includes all minimum-image pairs. The engine can miss unbounded tails outside its neighbor cells. Consider a smooth finite cutoff.".into());
     }
     if !cfg.individual.is_empty() || cfg.simulation.boundary == crate::BoundaryMode::SoftWall {
         notes.push("The net force includes fields and walls. Strain derivatives use internal interactions only.".into());
     }
-    let (near_force_cap, near_velocity_cap) = cap_counts(cfg, frame);
+    let (near_force_cap, near_velocity_cap) = cap_counts(cfg, frame, native.is_some());
     if near_force_cap > 0 || near_velocity_cap > 0 {
         notes.push(format!(
             "{near_force_cap} particles at or near the force limit and {near_velocity_cap} at or near maxVelocity. Check the initial spacing and time step. The reference does not clip forces."
@@ -269,8 +320,8 @@ pub fn check(
     }
     let mut net_force = [0.0; 3];
     for &i in &model.order {
-        for (sum, x) in net_force.iter_mut().zip(&frame.forces[i]) {
-            *sum += f64::from(*x);
+        for (sum, x) in net_force.iter_mut().zip(model.force(i)) {
+            *sum += x;
         }
     }
     let forces = atoms.iter().flat_map(|atom| &atom.force);

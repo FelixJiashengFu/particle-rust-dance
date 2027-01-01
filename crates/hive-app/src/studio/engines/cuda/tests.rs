@@ -61,7 +61,7 @@ fn handover(live: &mut Live, next: EngineChoice, python: Option<&Path>) -> f64 {
 #[test]
 fn cuda_and_wgpu_are_distinct_and_wgpu_starts_first() {
     use clap::ValueEnum;
-    assert_eq!(EngineChoice::ALL.len(), 8);
+    assert_eq!(EngineChoice::ALL.as_slice(), EngineChoice::value_variants());
     assert_eq!(EngineChoice::ALL[0], EngineChoice::default());
     assert_eq!(EngineChoice::default(), EngineChoice::Native);
     for (flag, engine) in [
@@ -70,6 +70,8 @@ fn cuda_and_wgpu_are_distinct_and_wgpu_starts_first() {
         ("gpu", EngineChoice::Native),
         ("cuda", EngineChoice::Cuda),
         ("cpu-auto", EngineChoice::Auto),
+        ("cpu-f64", EngineChoice::Precision),
+        ("cpu-yoshida4", EngineChoice::Yoshida),
     ] {
         assert_eq!(EngineChoice::from_str(flag, false).unwrap(), engine);
     }

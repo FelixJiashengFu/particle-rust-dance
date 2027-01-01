@@ -71,6 +71,10 @@ pub struct RunArgs {
     #[arg(long, value_name = "PATH")]
     pub out_xyz: Option<PathBuf>,
 
+    /// Save the final native double-precision state and totals to a new JSON file (cpu-f64 or cpu-yoshida4)
+    #[arg(long, value_name = "PATH")]
+    pub out_f64: Option<PathBuf>,
+
     /// Export thermodynamics time-series CSV path
     #[arg(long, value_name = "PATH")]
     pub out_csv: Option<PathBuf>,

@@ -23,7 +23,14 @@ fn render_and_run_dimensions_are_bounded() {
 
 #[test]
 fn native_engine_choices_keep_backend_identity() {
-    for name in ["gpu", "cpu", "cpu-sparse", "cpu-direct"] {
+    for name in [
+        "gpu",
+        "cpu",
+        "cpu-sparse",
+        "cpu-direct",
+        "cpu-f64",
+        "cpu-yoshida4",
+    ] {
         for cmd in ["run", "bench", "sweep", "check-forces"] {
             let args = ["app", cmd, "--preset", "01", "--backend", name];
             let mut args = args.to_vec();

@@ -192,6 +192,17 @@ impl<'a> SimBackend<'a> {
         }
     }
 
+    pub(super) fn precise_cpu(&self) -> Option<&CpuSimulation> {
+        match self {
+            Self::Cpu(cpu) if cpu.engine().uses_f64() => Some(cpu),
+            _ => None,
+        }
+    }
+
+    pub(super) fn precision_totals(&self) -> Option<hive_core::PrecisionTotals> {
+        self.precise_cpu()?.precision_totals()
+    }
+
     pub(crate) fn stats(&self) -> Result<GpuStatsOut> {
         match self {
             Self::Gpu(s) => s.readback_stats(),

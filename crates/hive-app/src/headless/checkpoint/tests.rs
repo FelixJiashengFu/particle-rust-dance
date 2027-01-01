@@ -183,6 +183,37 @@ fn a_run_in_two_pieces_writes_the_files_of_one_run_in_every_ensemble() {
 }
 
 #[test]
+fn native_f64_export_is_identical_after_resume_and_never_clobbers() {
+    let folder = Folder::new(FLUID);
+    let run = |name: &str, steps, resume, export: bool| {
+        let mut args = folder.args(name, steps);
+        args.backend = BackendChoice::CpuF64;
+        args.restart.resume = resume;
+        args.out_f64 = export.then(|| folder.path(name).join("double.json"));
+        cmd_run(args)
+    };
+    run("whole", 47, false, true).unwrap();
+    run("pieces", 26, false, false).unwrap();
+    run("pieces", 47, true, true).unwrap();
+    assert_same_files(&folder, "whole", "pieces", "cpu-f64");
+    let data = std::fs::read(folder.path("pieces/double.json")).unwrap();
+    let frame: serde_json::Value = serde_json::from_slice(&data).unwrap();
+    assert_eq!(frame["backend"], "cpu-f64");
+    assert_eq!(frame["step"], 47);
+    assert_eq!(frame["particles"].as_array().unwrap().len(), 125);
+    let x = frame["particles"][0]["position"][0].as_f64().unwrap();
+    assert_ne!(x, f64::from(x as f32));
+    assert!(run("pieces", 47, true, true).is_err());
+    assert_eq!(
+        std::fs::read(folder.path("pieces/double.json")).unwrap(),
+        data
+    );
+    let mut bad = folder.args("bad", 12);
+    bad.out_f64 = Some(folder.path("bad/data.json"));
+    assert!(error_of(bad).contains("requires --backend cpu-f64"));
+}
+
+#[test]
 fn a_gpu_run_in_two_pieces_writes_the_files_of_one_run() {
     let cfg = hive_core::parse_yaml_config(FLUID).unwrap();
     if SimBackend::try_new(&cfg, BackendChoice::Gpu, 1, &Default::default()).is_err() {

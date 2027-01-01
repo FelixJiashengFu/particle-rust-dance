@@ -12,6 +12,8 @@ use crate::{
 
 pub(super) struct Model<'a> {
     pub frame: &'a ParticleSnapshot,
+    positions: Vec<DVec3>,
+    pub native: Option<&'a [crate::ParticleF64]>,
     pub order: Vec<usize>,
     pub axes: usize,
     pub volume: f64,
@@ -84,7 +86,11 @@ pub(super) fn validate_particles(frame: &ParticleSnapshot, species_count: usize)
 }
 
 impl<'a> Model<'a> {
-    pub fn new(cfg: &SimulationConfig, frame: &'a ParticleSnapshot) -> Result<Self> {
+    pub fn new(
+        cfg: &SimulationConfig,
+        frame: &'a ParticleSnapshot,
+        native: Option<&'a [crate::ParticleF64]>,
+    ) -> Result<Self> {
         let s = &cfg.simulation;
         let axes = if s.three_dimensions { 3 } else { 2 };
         let species = cfg.to_gpu_species();
@@ -116,13 +122,25 @@ impl<'a> Model<'a> {
             "frame geometry differs from the force model"
         );
         let pairs = cfg.try_to_gpu_pair_table()?;
-        let positions: Vec<_> = frame
-            .positions
-            .iter()
-            .map(|&[x, y, z]| {
-                DVec3::new(x.into(), y.into(), if axes == 3 { z.into() } else { 0.0 })
-            })
-            .collect();
+        let positions: Vec<_> = if let Some(records) = native {
+            ensure!(
+                records.len() == frame.len()
+                    && records
+                        .iter()
+                        .enumerate()
+                        .all(|(i, p)| p.id == frame.orig_ids[i] && p.kind == frame.types[i]),
+                "cpu-f64 records do not match the frame"
+            );
+            records.iter().map(|p| p.position).collect()
+        } else {
+            frame
+                .positions
+                .iter()
+                .map(|&[x, y, z]| {
+                    DVec3::new(x.into(), y.into(), if axes == 3 { z.into() } else { 0.0 })
+                })
+                .collect()
+        };
         let coulomb = Coulomb::new(cfg, &frame.types, &positions, edges, axes);
         let charged = coulomb.as_ref().map_or(0.0, Coulomb::support);
         let radial_support = |p: &PairInteractionGpu| {
@@ -135,6 +153,8 @@ impl<'a> Model<'a> {
         };
         Ok(Self {
             frame,
+            native,
+            positions,
             order,
             axes,
             volume: edges.x * edges.y * edges.z,
@@ -154,11 +174,14 @@ impl<'a> Model<'a> {
     }
 
     fn position(&self, index: usize) -> DVec3 {
-        let mut p = DVec3::from_array(self.frame.positions[index].map(f64::from));
-        if self.axes == 2 {
-            p.z = 0.0;
-        }
-        p
+        self.positions[index]
+    }
+
+    pub fn force(&self, id: usize) -> [f64; 3] {
+        self.native.map_or_else(
+            || self.frame.forces[id].map(f64::from),
+            |p| p[id].force.to_array(),
+        )
     }
 
     fn image(&self, v: DVec3) -> DVec3 {

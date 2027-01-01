@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from bundle_kinds import MD_BACKENDS
 from research_mcp_pkg.provenance import (
     project_analytics_params as _project_analytics_params,
 )
@@ -112,7 +113,7 @@ def _project_provenance_summary(raw: Any) -> dict[str, Any] | None:
         return None
     _require(isinstance(raw, dict))
     _require(_numeric(raw["dt"]) and type(raw["dt_varies"]) is bool)
-    _require(raw["backend"] in ("cpu", "gpu", "auto"))
+    _require(raw["backend"] in MD_BACKENDS)
     _require(type(raw["annealing"]) is bool and type(raw["canonical_fluctuations"]) is bool)
     omitted_raw = raw.get("omitted_observables", [])
     _require(isinstance(omitted_raw, list) and len(omitted_raw) <= 32)
@@ -227,7 +228,7 @@ def _project_seed_summary(raw: Any, seed: int) -> dict[str, Any]:
 
     box = raw["box_size"]
     _require(isinstance(box, list) and len(box) in (2, 3) and all(_numeric(v) for v in box))
-    _require(raw["backend"] in ("cpu", "gpu", "auto"))
+    _require(raw["backend"] in MD_BACKENDS)
     _require(type(raw["step"]) is int and 0 <= raw["step"] < 2**64)
     _require(_numeric(raw["sim_time"]))
     _require(type(raw["particle_count"]) is int and raw["particle_count"] >= 0)

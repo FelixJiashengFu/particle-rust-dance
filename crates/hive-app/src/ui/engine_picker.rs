@@ -32,6 +32,8 @@ pub(crate) fn label(engine: EngineChoice, lang: UiLang) -> &'static str {
         EngineChoice::Cpu => lang.tr(Msg::EngineGrid),
         EngineChoice::Sparse => lang.tr(Msg::EngineSparse),
         EngineChoice::Direct => lang.tr(Msg::EngineDirect),
+        EngineChoice::Precision => lang.tr(Msg::EnginePrecision),
+        EngineChoice::Yoshida => lang.tr(Msg::EngineYoshida),
         EngineChoice::Openmm
             if std::env::var("PARTICLE_DANCE_OPENMM_PLATFORM").as_deref() == Ok("CUDA") =>
         {
@@ -59,6 +61,8 @@ fn hint(engine: EngineChoice, lang: UiLang) -> &'static str {
         EngineChoice::Cpu => Msg::EngineGridHint,
         EngineChoice::Sparse => Msg::EngineSparseHint,
         EngineChoice::Direct => Msg::EngineDirectHint,
+        EngineChoice::Precision => Msg::EnginePrecisionHint,
+        EngineChoice::Yoshida => Msg::EngineYoshidaHint,
         EngineChoice::Openmm | EngineChoice::Lammps => Msg::EngineExternalHint,
     })
 }
@@ -112,10 +116,11 @@ pub(crate) fn show(ui: &mut Ui, state: &mut StudioState) {
                                 };
                                 ui.weak(lang.tr(section));
                             }
+                            let issue = choice
+                                .check(state.sim.effective_config(), picker.count)
+                                .err();
                             let needs_setup = (choice.needs_python() && picker.python.is_none())
-                                || choice
-                                    .check(state.sim.effective_config(), picker.count)
-                                    .is_err();
+                                || issue.is_some();
                             let name = label(choice, lang);
                             let text = if needs_setup && choice.external() {
                                 format!("{name}   ·   {}…", lang.tr(Msg::EngineSetupNeeded))
@@ -127,8 +132,8 @@ pub(crate) fn show(ui: &mut Ui, state: &mut StudioState) {
                                 !unavailable,
                                 egui::Button::selectable(choice == picker.active, text),
                             );
-                            let help = if choice == EngineChoice::Cuda && unavailable {
-                                lang.tr(Msg::EngineCudaLimit)
+                            let help = if let Some(issue) = issue.filter(|_| unavailable) {
+                                lang.tr(issue.0)
                             } else {
                                 hint(choice, lang)
                             };
@@ -173,16 +178,18 @@ fn native_options(
     picker: &mut EnginePanel,
     lang: UiLang,
     locked: bool,
-    cuda_ok: bool,
+    cfg: &hive_core::SimulationConfig,
 ) {
     ui.strong(lang.tr(Msg::EngineNative));
-    for row in EngineChoice::ALL[..6].chunks(2) {
+    let native_count = EngineChoice::ALL
+        .iter()
+        .take_while(|choice| !choice.external())
+        .count();
+    for row in EngineChoice::ALL[..native_count].chunks(2) {
         ui.columns(row.len(), |columns| {
             for (ui, &choice) in columns.iter_mut().zip(row) {
-                let enabled = !locked
-                    && (choice != EngineChoice::Cuda || cuda_ok)
-                    && (choice != EngineChoice::Direct
-                        || picker.count <= crate::studio::engines::DIRECT_LIMIT);
+                let issue = choice.check(cfg, picker.count).err();
+                let enabled = !locked && issue.is_none();
                 let button = egui::Button::new(label(choice, lang))
                     .selected(choice == picker.active)
                     .min_size(egui::vec2(ui.available_width(), 28.));
@@ -190,16 +197,12 @@ fn native_options(
                 if response.clicked() {
                     picker.requested = Some(choice);
                 }
-                let help = if choice == EngineChoice::Cuda && !cuda_ok {
-                    lang.tr(Msg::EngineCudaLimit)
-                } else {
-                    hint(choice, lang)
-                };
+                let help = issue.map_or_else(|| hint(choice, lang), |reason| lang.tr(reason.0));
                 glass::accessible_popover_text(ui, &response, help);
             }
         });
     }
-    if !cuda_ok {
+    if EngineChoice::Cuda.check(cfg, picker.count).is_err() {
         ui.colored_label(amber(), lang.tr(Msg::EngineCudaLimit));
     } else {
         ui.weak(format!(
@@ -328,7 +331,6 @@ pub(crate) fn settings(
     let locked = state.sim.is_replaying() || state.runtime.has_gpu_fault();
     let cfg = state.sim.effective_config();
     let issue = EngineChoice::Openmm.check(cfg, picker.count).err();
-    let cuda_ok = EngineChoice::Cuda.check(cfg, picker.count).is_ok();
     let frame = egui::Frame::popup(&ctx.global_style())
         .inner_margin(16)
         .corner_radius(15);
@@ -357,7 +359,7 @@ pub(crate) fn settings(
             egui::ScrollArea::vertical()
                 .max_height((ctx.content_rect().height() - 195.).max(145.))
                 .show(ui, |ui| {
-                    native_options(ui, picker, lang, locked, cuda_ok);
+                    native_options(ui, picker, lang, locked, cfg);
                     ui.separator();
                     ui.strong(lang.tr(Msg::EngineExternal));
                     ui.label(lang.tr(Msg::EngineExternalHint));

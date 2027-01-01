@@ -114,6 +114,9 @@ impl CpuSimulation {
     /// error of the integrator.
     pub fn conserved_energy(&self) -> Option<f64> {
         let exchanged = self.energy_exchange()?.total();
+        if let Some(totals) = self.precision_totals() {
+            return Some(totals.total_energy - exchanged);
+        }
         let [energy] = self.particle_totals(|p| {
             let [x, y, z] = velocity(p);
             let kinetic = 0.5 * (x * x + y * y + z * z) / f64::from(p.vel_inv_mass[3]);

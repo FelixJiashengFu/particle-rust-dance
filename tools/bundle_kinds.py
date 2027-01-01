@@ -23,8 +23,7 @@ ANY_SIZE = 2**63 - 1
 
 FileChecker = Callable[[str, int], None]
 
-_FLUID_BACKENDS = frozenset({"cpu", "cpu-sparse", "cpu-direct", "gpu", "auto"})
-_MD_BACKENDS = frozenset({"cpu", "gpu", "auto"})
+MD_BACKENDS = frozenset({"cpu", "cpu-sparse", "cpu-direct", "cpu-f64", "cpu-yoshida4", "gpu", "auto"})
 
 REQUIRED_ARTIFACTS_BY_KIND: dict[str, tuple[tuple[str, str, int], ...]] = {
     "sweep": (
@@ -119,9 +118,9 @@ def validate_kind_backend(kind: str, backend: object) -> None:
     elif kind == "deepmd":
         _require(backend in ("deepmd", "cpu"), "invalid backend for deepmd bundle")
     elif kind == "fluid":
-        _require(backend in _FLUID_BACKENDS, "invalid backend for fluid bundle")
+        _require(backend in MD_BACKENDS, "invalid backend for fluid bundle")
     else:
-        _require(backend in _MD_BACKENDS, "invalid backend in manifest")
+        _require(backend in MD_BACKENDS, "invalid backend in manifest")
 
 
 def _opt_unit_str(value: object, message: str) -> str | None:

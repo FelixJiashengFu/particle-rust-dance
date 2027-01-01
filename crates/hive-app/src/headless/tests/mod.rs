@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::cli::{BackendChoice, RunArgs};
+use crate::cli::RunArgs;
 
 mod analyze_and_render;
 mod analyze_order_gating;
@@ -88,33 +88,10 @@ pub(super) fn cpu_run_args(config: PathBuf, steps: u64, out_json: PathBuf) -> Ru
             preset: None,
         },
         steps,
-        backend: BackendChoice::Cpu,
-        seed: 42,
-        start_from: None,
-        start_frame: Default::default(),
-        out_xyz: None,
-        out_csv: None,
         out_json: Some(out_json),
-        out_speeds: None,
-        out_rdf: None,
-        out_msd: None,
-        out_clusters: None,
-        out_sq: None,
-        out_density: None,
-        out_materials: None,
-        out_mixing: None,
-        out_dir: None,
-        restart: Default::default(),
-        include_curves: false,
-        render_png: None,
         width: 640,
         height: 480,
-        xyz_every: None,
-        xyz_include_analytics: false,
-        set: Vec::new(),
-        analysis: crate::cli::AnalysisWindowArgs::default(),
-        materials: Default::default(),
-        analytics: Default::default(),
+        ..RunArgs::cpu_test()
     }
 }
 

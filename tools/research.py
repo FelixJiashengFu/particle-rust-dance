@@ -723,7 +723,7 @@ def main():
         help="trusted v0.9+ executable or HIVE_BIN",
     )
     run.add_argument("--seeds", type=int, nargs="+", default=[17, 42, 73])
-    run.add_argument("--backend", choices=["cpu", "gpu"], default="cpu")
+    run.add_argument("--backend", choices=["cpu", "cpu-f64", "cpu-yoshida4", "gpu"], default="cpu")
     run.add_argument("--steps", type=int, default=400)
     run.add_argument("--thermo-every", type=int, default=4)
     run.add_argument("--xyz-every", type=int, default=40)

@@ -1,0 +1,26 @@
+# CPU precision comparison in reduced units. Keep dt, seed, duration and
+# sampling interval fixed to compare cpu, cpu-f64 and cpu-yoshida4.
+#   particle-dance run tools/examples/cpu-f64.yml --backend cpu-f64 --out-f64 frame.json
+#   particle-dance check-forces tools/examples/cpu-f64.yml --backend cpu-yoshida4 --steps 1000 --monitor-every 4 --reject-caps --strict
+name: CPU precision | periodic Lennard-Jones fluid
+description: 216 atoms in a fixed periodic box with a force-shifted potential and a reusable neighbor list.
+simulation:
+  count: 216
+  threeDimensions: true
+  size: { width: 7.6, height: 7.6, depth: 7.6 }
+  boundary: periodic
+  initialLattice: true
+  initTemperature: 0.7
+  minGridSize: 2.5
+  neighborSkin: 0.4
+  dT: 0.002
+  integrator: velocityVerlet
+  thermostat: none
+  maxVelocity: 100
+  maxForce: 100000
+  passesPerFrame: 4
+particles:
+  Ar: { color: "42B9F5", radius: 0.5, mass: 1, distribution: 1 }
+interactions:
+  lennardJones:
+    Ar-Ar: { sigma: 1.0, epsilon: 1.0, shiftedForceCutoff: 2.5 }

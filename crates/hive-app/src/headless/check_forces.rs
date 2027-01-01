@@ -1,6 +1,6 @@
 use anyhow::{ensure, Result};
 use hive_core::force_check::{
-    check, Comparison, Outcome, Report, Settings, TrajectoryMonitor, DEFAULT_BULK_LIMIT,
+    check, check_f64, Comparison, Outcome, Report, Settings, TrajectoryMonitor, DEFAULT_BULK_LIMIT,
 };
 use hive_core::{ensure_valid_config, GpuStatsOut, ParticleSnapshot, RuntimeOverrides};
 
@@ -91,9 +91,17 @@ fn advance(
     loop {
         let (snapshot, stats) = sim.snapshot_with_stats()?;
         let exchanged = sim.exchanged_energy()?;
+        let totals = sim.precision_totals();
         match &mut monitor {
-            None => monitor = Some(TrajectoryMonitor::new(sim.config(), &snapshot, exchanged)?),
-            Some(m) => m.observe(sim.config(), &snapshot, exchanged)?,
+            None => {
+                monitor = Some(TrajectoryMonitor::with_totals(
+                    sim.config(),
+                    &snapshot,
+                    exchanged,
+                    totals,
+                )?)
+            }
+            Some(m) => m.observe_totals(sim.config(), &snapshot, exchanged, totals)?,
         }
         if left == 0 {
             return Ok((snapshot, stats, monitor));
@@ -148,7 +156,11 @@ pub fn cmd_check_forces(args: CheckForcesArgs) -> Result<()> {
     } else {
         None
     };
-    let report = check(sim.config(), &snapshot, &stats, tensor, settings)?;
+    let report = if let Some(cpu) = sim.precise_cpu() {
+        check_f64(cpu, &snapshot, tensor, settings)?
+    } else {
+        check(sim.config(), &snapshot, &stats, tensor, settings)?
+    };
     println!(
         "{} | {} | {}",
         cfg.name,
@@ -185,6 +197,9 @@ pub fn cmd_check_forces(args: CheckForcesArgs) -> Result<()> {
             "start": start.map(|s| s.provenance),
             "report": report,
         });
+        if let Some(totals) = sim.precision_totals() {
+            result["totals_f64"] = serde_json::to_value(totals)?;
+        }
         if let Some(m) = &monitor {
             result["monitor"] = serde_json::json!({
                 "every": args.monitor_every,

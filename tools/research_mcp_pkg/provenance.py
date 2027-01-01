@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from bundle_kinds import MD_BACKENDS
 from research_mcp_pkg.io import (
     _nonneg_int,
     _numeric,
@@ -172,7 +173,7 @@ def project_seed_provenance(prov_raw: Any, seed: int) -> dict[str, Any]:
     """Validate and project per-seed ``provenance`` while redacting ``config_path``."""
     _require(isinstance(prov_raw, dict))
     _require(type(prov_raw["seed"]) is int and prov_raw["seed"] == seed)
-    _require(prov_raw["backend"] in ("cpu", "gpu", "auto"))
+    _require(prov_raw["backend"] in MD_BACKENDS)
     _require(_numeric(prov_raw["dt"]) and type(prov_raw["annealing"]) is bool)
     provenance: dict[str, Any] = dict(
         schema_version=_short_str(prov_raw["schema_version"]),

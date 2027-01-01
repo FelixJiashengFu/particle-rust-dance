@@ -27,7 +27,7 @@ pub use config::{
     SpeciesSpec, ThermostatMode, ThreeBodyForceRule, MAX_GRID_CELLS, MAX_PARTICLE_COUNT,
     MAX_PASSES_PER_FRAME, MAX_SPECIES_COUNT,
 };
-pub use cpu_sim::{BrushMode, BrushState, CpuEngine, CpuSimulation, StatsSample};
+pub use cpu_sim::{BrushMode, BrushState, CpuEngine, CpuSimulation, PrecisionTotals, StatsSample};
 pub use dynamics::{DynamicsState, EnergyExchange};
 pub use fire::{FireState, Minimization};
 pub use gpu_types::{
@@ -39,7 +39,9 @@ pub use presets::{
     builtin_presets, find_preset, find_preset_lab_defaults, LabMetricDefault, LabProbeDefaults,
     PresetInfo,
 };
-pub use state::{pack_snapshot_particles, EngineState, ParticleSnapshot};
+pub use state::{
+    pack_snapshot_particles, EngineState, ParticleF64, ParticleSnapshot, PrecisionState,
+};
 pub use stress::PressureTensor;
 pub use yaml_compat::{
     canonicalize_param_path, cutoff_problem, ensure_features_fit, ensure_valid_config,

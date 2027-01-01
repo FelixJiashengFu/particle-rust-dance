@@ -17,6 +17,9 @@ impl CpuSimulation {
     }
 
     pub fn stats(&self) -> GpuStatsOut {
+        if let Some(totals) = self.precision_totals() {
+            return totals.portable();
+        }
         if self.neighbors.is_some() {
             let [sum_v2, sum_ke, sum_pe] = self.exact_totals().map(|x| x as f32);
             return GpuStatsOut {
@@ -65,7 +68,7 @@ impl CpuSimulation {
     pub fn snapshot(&self) -> ParticleSnapshot {
         let cfg = &self.effective_config;
         let fields = &self.species_gpu;
-        if self.neighbors.is_some() {
+        if self.neighbors.is_some() && self.precise.is_none() {
             let records = self
                 .record_order()
                 .into_iter()

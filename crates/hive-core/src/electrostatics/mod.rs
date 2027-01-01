@@ -30,7 +30,7 @@ pub(crate) const DEFAULT_DAMPING: f64 = 1.5;
 const TWO_OVER_SQRT_PI: f64 = std::f64::consts::FRAC_2_SQRT_PI;
 
 /// `erfc(αr)/r` and its negative derivative.
-fn damped_coulomb(alpha: f64, r: f64) -> (f64, f64) {
+pub(crate) fn damped_coulomb(alpha: f64, r: f64) -> (f64, f64) {
     let potential = erfc(alpha * r) / r;
     let gauss = TWO_OVER_SQRT_PI * alpha * (-(alpha * r).powi(2)).exp();
     (potential, (potential + gauss) / r)

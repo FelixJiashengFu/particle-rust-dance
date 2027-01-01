@@ -15,6 +15,39 @@ use crate::config::SimulationConfig;
 use crate::electrostatics::{EwaldPlan, WaveTable};
 use crate::gpu_types::{PairInteractionGpu, ParticleGpu};
 
+/// The phase calculation is the same in both engines. Only the coordinate
+/// source and the storage of the computed field differ.
+pub(in crate::cpu_sim) trait Charged: Send + Sync {
+    fn species(&self) -> usize;
+    fn coordinate(&self, axis: usize) -> f64;
+    fn set_field(&mut self, force: [f64; 3], energy: f64);
+}
+
+impl Charged for ParticleGpu {
+    fn species(&self) -> usize {
+        self.type_id() as usize
+    }
+    fn coordinate(&self, axis: usize) -> f64 {
+        f64::from(self.pos_radius[axis])
+    }
+    fn set_field(&mut self, [x, y, z]: [f64; 3], energy: f64) {
+        self.force_pot = [x as f32, y as f32, z as f32, energy as f32];
+    }
+}
+
+impl Charged for crate::ParticleF64 {
+    fn species(&self) -> usize {
+        self.kind as usize
+    }
+    fn coordinate(&self, axis: usize) -> f64 {
+        self.position[axis]
+    }
+    fn set_field(&mut self, force: [f64; 3], energy: f64) {
+        self.force = force.into();
+        self.potential_energy = energy;
+    }
+}
+
 /// Numbers that vector instructions treat together.
 const LANES: usize = 8;
 /// Particles that a worker takes at a time.
@@ -106,7 +139,7 @@ struct Sites<const N: usize> {
 
 impl<const N: usize> Sites<N> {
     fn new(
-        particles: &[ParticleGpu],
+        particles: &[impl Charged],
         charges: &[f64],
         inverse: [f64; 3],
         axes: [usize; 3],
@@ -116,9 +149,9 @@ impl<const N: usize> Sites<N> {
             fractions: [[0.0; N]; 3],
         };
         for (l, p) in particles.iter().enumerate() {
-            sites.charge[l] = charges.get(p.meta[0] as usize).copied().unwrap_or(0.0);
+            sites.charge[l] = charges.get(p.species()).copied().unwrap_or(0.0);
             for (fractions, axis) in sites.fractions.iter_mut().zip(axes) {
-                let fraction = f64::from(p.pos_radius[axis]) * inverse[axis];
+                let fraction = p.coordinate(axis) * inverse[axis];
                 if fraction.is_finite() {
                     fractions[l] = fraction;
                 } else {
@@ -158,10 +191,10 @@ fn inverse_edges(edges: [f32; 3]) -> [f64; 3] {
 }
 
 /// `Σ q²`. Counting the species first makes it independent of the order of the particles.
-fn sum_of_squares(particles: &[ParticleGpu], charges: &[f64]) -> f64 {
+fn sum_of_squares(particles: &[impl Charged], charges: &[f64]) -> f64 {
     let mut counts = vec![0u32; charges.len()];
     for p in particles {
-        if let Some(count) = counts.get_mut(p.meta[0] as usize) {
+        if let Some(count) = counts.get_mut(p.species()) {
             *count += 1;
         }
     }
@@ -173,7 +206,7 @@ fn sum_of_squares(particles: &[ParticleGpu], charges: &[f64]) -> f64 {
 fn structure_factors(
     plan: &EwaldPlan,
     workers: &mut Vec<Worker>,
-    particles: &[ParticleGpu],
+    particles: &[impl Charged],
     charges: &[f64],
     edges: [f32; 3],
 ) -> Vec<[f64; 2]> {
@@ -315,14 +348,18 @@ impl FarField {
 
     /// Writes the far force and energy of every particle into its `force_pot`, from where the pair
     /// loop continues. Returns the virial.
-    pub(super) fn seed(&mut self, particles: &mut [ParticleGpu], edges: [f32; 3]) -> f64 {
-        let own = |p: &ParticleGpu| {
-            let energy = self.self_energies.get(p.meta[0] as usize);
+    pub(in crate::cpu_sim) fn seed<T: Charged>(
+        &mut self,
+        particles: &mut [T],
+        edges: [f32; 3],
+    ) -> f64 {
+        let own = |p: &T| {
+            let energy = self.self_energies.get(p.species());
             energy.copied().unwrap_or(0.0)
         };
         let Some(r) = &mut self.reciprocal else {
             crate::cpu_sim::parallel::for_each_mut(particles, 4096, |p| {
-                p.force_pot = [0.0, 0.0, 0.0, own(p) as f32];
+                p.set_field([0.0; 3], own(p));
             });
             return 0.0;
         };
@@ -351,12 +388,13 @@ impl FarField {
                     let (field, potential) = field_at(phases, plan, &weighted);
                     for (l, p) in block.iter_mut().enumerate() {
                         let charge = sites.charge[l];
+                        let mut vector = [0.0; 3];
                         for (component, axis) in field.iter().zip(axes) {
                             let force = 2.0 * table.unit[axis] * charge * component[l];
-                            p.force_pot[axis] = force as f32;
+                            vector[axis] = force;
                         }
                         let own = charge * table.own_energy;
-                        p.force_pot[3] = (charge * (potential[l] + own)) as f32;
+                        p.set_field(vector, charge * (potential[l] + own));
                     }
                 }
             },
@@ -365,7 +403,11 @@ impl FarField {
     }
 
     /// The reciprocal part of `Σ r⊗f` as `[xx, yy, zz, xy, xz, yz]`.
-    pub(super) fn stress(&self, particles: &[ParticleGpu], edges: [f32; 3]) -> [f64; 6] {
+    pub(in crate::cpu_sim) fn stress(
+        &self,
+        particles: &[impl Charged],
+        edges: [f32; 3],
+    ) -> [f64; 6] {
         let Some(r) = &self.reciprocal else {
             return [0.0; 6];
         };
