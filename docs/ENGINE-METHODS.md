@@ -16,9 +16,13 @@ This page describes four groups of optional settings: neighbor lists, electrosta
 
 ## 邻居表 / Neighbor list
 
-`neighborSkin` 是一段长度，默认 0，即每步都搜索网格。取正值 $s$ 时，引擎保存距离小于 $r_c+s$ 的所有粒子对，直到某个粒子的位移超过 $s/2$ 才重建（[Verlet，1967](https://doi.org/10.1103/PhysRev.159.98)）。截断半径为 2.5 时可从 0.3 到 0.5 开始试。
+`neighborSkin` 是一段长度，默认 0，即每步都搜索网格。取正值 $s$ 时，引擎保存距离小于 $r_c+s$ 的粒子对。截断半径为 2.5 时可从 0.3 到 0.5 开始试。
 
-`neighborSkin` is a length and defaults to 0, which searches the grid in every step. With a positive value $s$ the engine keeps all pairs closer than $r_c+s$ until some particle has moved by more than $s/2$ ([Verlet, 1967](https://doi.org/10.1103/PhysRev.159.98)). For a cutoff of 2.5, start with 0.3 to 0.5.
+`neighborSkin` is a length and defaults to 0, which searches the grid at every step. For a positive value $s$, the engine stores pairs closer than $r_c+s$. With a cutoff of 2.5, try 0.3 to 0.5.
+
+GPU 使用半缓冲距离判据（[Verlet，1967](https://doi.org/10.1103/PhysRev.159.98)）。CPU 在每次求力前计算粒子相对上次建表位置的位移。任意两粒子的相对位移有两个上界，分别为最大的两个位移长度之和，以及所有位移向量的轴对齐包围盒对角线长度。只要较小的上界仍在剩余缓冲距离内，CPU 就可以复用邻居表。这对整体平移或只有少数粒子移动较快的体系尤其有用。周期边界按最小镜像处理，盒子缩小时扣除收缩量，两种判据都留有舍入余量。
+
+The GPU uses the half-skin criterion ([Verlet, 1967](https://doi.org/10.1103/PhysRev.159.98)). Before evaluating forces the CPU bounds relative motion since the last build in two ways. One bound is the sum of the two largest displacement lengths. The other is the diagonal of the axis-aligned bounding box of all displacement vectors. The list can be reused while the smaller bound fits the remaining skin, including for a translating system or a single fast particle. Displacements use the minimum image on periodic axes. Both checks account for box contraction and rounding.
 
 ```yaml
 simulation:

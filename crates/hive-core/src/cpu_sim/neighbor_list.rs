@@ -1,12 +1,13 @@
 //! Verlet neighbor list with a skin.
 //!
-//! Every pair within its cutoff plus the skin is stored. The list stays complete until some
-//! particle has moved by half the skin, because two particles then approach each other by at most
-//! the whole skin (Verlet, Phys. Rev. 159, 98, 1967). The displacements are checked after every
-//! drift and before the forces, so that no step ever uses an outdated list.
+//! Every pair within its cutoff plus the skin is stored. After every drift we bound the
+//! change of every pair distance before evaluating forces. This includes the usual half-skin
+//! criterion (Verlet, Phys. Rev. 159, 98, 1967) but permits coherent translation.
 //!
 //! The particles keep their order in memory between two builds. The sums over the list are exact
 //! ([`super::exact`]), and the time of a build therefore has no influence on the trajectory.
+
+mod motion;
 
 use std::ops::Range;
 
@@ -17,6 +18,7 @@ use crate::config::{BoundaryMode, SimulationConfig};
 use crate::gpu_types::{AuxParticleGpu, PairInteractionGpu, ParticleGpu};
 use crate::neighbor_range::NeighborRange;
 
+use self::motion::MotionBounds;
 use super::exact::FixedPoint;
 use super::spatial_grid::{SpatialGrid, VisitOrder};
 use super::CpuSimulation;
@@ -99,8 +101,9 @@ impl NeighborList {
     /// Copies the current positions and tells whether the list still holds every pair in range.
     ///
     /// After a volume move the anchors follow the box. A list radius `s·(r + skin)` in the new box
-    /// covers a cutoff `r` as long as no particle strayed from its scaled anchor by more than half
-    /// of what is left.
+    /// covers a cutoff `r` as long as relative displacements fit in what is left. The distance
+    /// on a periodic box can change by at most the norm of the difference of the two wrapped
+    /// displacements, even when the nearest image changes.
     pub(super) fn follow(&mut self, particles: &[ParticleGpu], config: &SimulationConfig) -> bool {
         if self.anchors.len() != particles.len() || self.sites.len() != particles.len() {
             return false;
@@ -123,11 +126,10 @@ impl NeighborList {
         // Coordinates are rounded to the spacing of single precision near the far edge.
         let rounding = 8.0 * f32::EPSILON * edges.into_iter().fold(0.0, f32::max);
         let spare = (skin * shrink).min(shrink * (range + skin) - range);
-        let limit = 0.5 * spare - rounding;
+        let limit = spare - 2.0 * rounding;
         if limit <= 0.0 {
             return false;
         }
-        let limit_sq = limit * limit;
         let (edges, scale) = (Vec3::from_array(edges), Vec3::from_array(scale));
         let inverse = Vec3::new(
             1.0 / edges.x,
@@ -139,19 +141,19 @@ impl NeighborList {
             .zip(self.sites.par_chunks_mut(1024))
             .zip(self.anchors.par_chunks(1024))
             .map(|((particles, sites), anchors)| {
-                let mut near = true;
+                let mut bounds = MotionBounds::default();
                 for ((p, current), &anchor) in particles.iter().zip(sites).zip(anchors) {
                     *current = site(p, is_3d);
                     let mut d = current.truncate() - anchor * scale;
                     if periodic {
                         d -= (d * inverse).round() * edges;
                     }
-                    // A coordinate that is not a number must not pass.
-                    near &= d.length_squared() <= limit_sq;
+                    bounds.record(d);
                 }
-                near
+                bounds
             })
-            .reduce(|| true, |a, b| a & b)
+            .reduce(MotionBounds::default, MotionBounds::merge)
+            .covers(limit)
     }
 
     /// Sorts the particles by cell and lists all pairs anew.

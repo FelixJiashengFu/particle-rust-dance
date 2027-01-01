@@ -14,7 +14,7 @@ simulation:
   targetVelocity: 3.0
   # At least the longest cutoff.
   minGridSize: 2.5
-  # Pairs up to 2.5 + 0.4 are stored until a particle has moved by 0.2.
+  # Pairs up to 2.5 + 0.4 are stored while relative motion stays within the skin.
   neighborSkin: 0.4
   initialLattice: true
 particles:
