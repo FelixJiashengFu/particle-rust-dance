@@ -136,19 +136,39 @@ impl NeighborList {
             1.0 / edges.y,
             if is_3d { 1.0 / edges.z } else { 0.0 },
         );
-        particles
+        let displacement = |pos: Vec4, anchor: Vec3| {
+            let mut d = pos.truncate() - anchor * scale;
+            if periodic {
+                d -= (d * inverse).round() * edges;
+            }
+            d
+        };
+        // The usual half-skin test is free of loop-carried extrema. Only pay for
+        // tighter bounds on steps that would otherwise rebuild the list.
+        let half_sq = (0.5 * limit).powi(2);
+        let near = particles
             .par_chunks(1024)
             .zip(self.sites.par_chunks_mut(1024))
             .zip(self.anchors.par_chunks(1024))
             .map(|((particles, sites), anchors)| {
-                let mut bounds = MotionBounds::default();
+                let mut near = true;
                 for ((p, current), &anchor) in particles.iter().zip(sites).zip(anchors) {
                     *current = site(p, is_3d);
-                    let mut d = current.truncate() - anchor * scale;
-                    if periodic {
-                        d -= (d * inverse).round() * edges;
-                    }
-                    bounds.record(d);
+                    near &= displacement(*current, anchor).length_squared() <= half_sq;
+                }
+                near
+            })
+            .reduce(|| true, |a, b| a & b);
+        if near && half_sq.is_finite() {
+            return true;
+        }
+        self.sites
+            .par_chunks(1024)
+            .zip(self.anchors.par_chunks(1024))
+            .map(|(sites, anchors)| {
+                let mut bounds = MotionBounds::default();
+                for (&pos, &anchor) in sites.iter().zip(anchors) {
+                    bounds.record(displacement(pos, anchor));
                 }
                 bounds
             })
