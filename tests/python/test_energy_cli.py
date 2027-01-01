@@ -121,7 +121,9 @@ class EnergyCliTests(unittest.TestCase):
         self.assertIn("default-src 'none'", html)
         self.assertIn("border:1px solid #6a8289", html)
         self.assertIn("border-color:#7fa1ab", html)
-        self.assertIn(":focus-visible", html)
+        self.assertIn(".scroll:focus-visible", html)
+        for title in ("detailTitle", "groupTitle"):
+            self.assertIn(f'tabindex="0" role="region" aria-labelledby="{title}"', html)
         self.assertIn("#237ac4", html)
         self.assertIn("#ffd37d", html)
         self.assertLess(html.index("</main>"), html.index('<footer id="foot">'))

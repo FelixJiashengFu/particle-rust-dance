@@ -17,7 +17,7 @@ header span{color:#99d8ca;font-size:13px;margin-left:14px}
 button,select{font:inherit;font-size:14px;padding:7px 13px;border:1px solid #6a8289;border-radius:6px;background:#fff;color:var(--ink);cursor:pointer;max-width:100%}
 header button{border-color:#7fa1ab;color:white;background:none}
 button:hover,select:hover{border-color:#12918d}
-button:focus-visible,select:focus-visible,svg:focus-visible{outline:3px solid #237ac4;outline-offset:2px}
+button:focus-visible,select:focus-visible,svg:focus-visible,.scroll:focus-visible{outline:3px solid #237ac4;outline-offset:2px}
 header button:focus-visible{outline-color:#ffd37d}
 .field{display:inline-flex;align-items:center;gap:6px}
 .field label{font-size:13px;color:var(--soft);font-weight:600}
@@ -79,8 +79,8 @@ header span{margin-left:5px}
 <p id="caption"></p>
 </section>
 <section id="notes" class="panel"></section>
-<section class="panel"><h2 id="detailTitle"></h2><div class="scroll" id="details"></div><p id="detailNote"></p></section>
-<section id="aggregate" class="panel"><h2 id="groupTitle"></h2><div class="scroll" id="groups"></div><p id="groupNote"></p></section>
+<section class="panel"><h2 id="detailTitle"></h2><div class="scroll" id="details" tabindex="0" role="region" aria-labelledby="detailTitle"></div><p id="detailNote"></p></section>
+<section id="aggregate" class="panel"><h2 id="groupTitle"></h2><div class="scroll" id="groups" tabindex="0" role="region" aria-labelledby="groupTitle"></div><p id="groupNote"></p></section>
 </main>
 <footer id="foot"></footer>
 <script id="data" type="application/json">__ENERGY_DATA__</script>
