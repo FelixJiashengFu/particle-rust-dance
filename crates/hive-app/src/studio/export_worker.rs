@@ -15,15 +15,13 @@ use hive_gpu::{GpuStatsOut, RawSnapshotReadback};
 
 use crate::app_state::{AnalyticsUiState, SimConfigState, StudioState};
 use crate::export_helpers::selection::ExportSelectionContext;
-use crate::export_helpers::{
-    save_clusters_csv, save_density_profile_csv, save_msd_csv, save_order_history_csv,
-    save_rdf_csv, save_structure_factor_csv_with_pairs, save_thermo_csv, save_velocity_csv,
-};
 use crate::png_worker::{encode_and_write_png, PngEncodeJob};
 use crate::studio::io_worker::DialogKind;
 use crate::ui::analytics_tab::AnalyticsCache;
 
-use tasks::{run_summary_or_bundle_export, run_trajectory_export, run_xyz_export};
+#[cfg(test)]
+pub(crate) use tasks::build_bundle_from_context;
+use tasks::{run_csv_export, run_summary_or_bundle_export, run_trajectory_export, run_xyz_export};
 
 /// Snapshot source passed to the background export worker.
 /// Paused/replay exports reuse an existing `Arc<ParticleSnapshot>`; live exports pass
@@ -34,12 +32,16 @@ pub enum ExportSnapshotSource {
 }
 
 impl ExportSnapshotSource {
-    fn into_snapshot(self, cfg: &SimulationConfig) -> (Arc<ParticleSnapshot>, Option<GpuStatsOut>) {
+    fn into_snapshot(
+        self,
+        cfg: &SimulationConfig,
+    ) -> (Arc<ParticleSnapshot>, Option<(u64, GpuStatsOut)>) {
         match self {
             Self::Snapshot(snap) => (snap, None),
             Self::Raw(raw) => {
+                let step = raw.step;
                 let stats = raw.stats;
-                (Arc::new(raw.into_snapshot(cfg)), Some(stats))
+                (Arc::new(raw.into_snapshot(cfg)), Some((step, stats)))
             }
         }
     }
@@ -50,7 +52,7 @@ pub struct BundleCacheSnapshot {
     pub thermo_history: ThermoHistory,
     pub kinetic_only_pressure_through_step: Option<u64>,
     pub msd_history: Vec<MsdPoint>,
-    pub msd_origin_time: f64,
+    pub msd_origin_time: Option<f64>,
     pub order_history: Vec<[f64; 2]>,
     pub last_heavy_step: Option<u64>,
     pub velocity_hist: Option<VelocityHistogram>,
@@ -69,7 +71,7 @@ impl BundleCacheSnapshot {
             thermo_history: cache.thermo_history.clone(),
             kinetic_only_pressure_through_step: cache.kinetic_only_pressure_through_step,
             msd_history: cache.msd_tracker.history().to_vec(),
-            msd_origin_time: cache.msd_tracker.origin_time(),
+            msd_origin_time: cache.msd_tracker.known_origin_time(),
             order_history: cache.order_history.clone(),
             last_heavy_step: cache.last_heavy_step,
             velocity_hist: cache.velocity_hist.clone(),
@@ -194,6 +196,10 @@ pub enum ExportTask {
         path: PathBuf,
         morphology: MaterialMorphology,
     },
+    ExportSweepSummaryCsv {
+        path: PathBuf,
+        snapshot: crate::studio::bundle::SweepSummaryExportSnapshot,
+    },
 }
 
 pub struct ExportJob {
@@ -224,7 +230,7 @@ pub struct ExportOutcome {
     pub sim_epoch: u64,
     pub path: PathBuf,
     pub empty_selection_warning: bool,
-    pub stats: Option<GpuStatsOut>,
+    pub stats: Option<(u64, GpuStatsOut)>,
     pub refreshed_bundle: Option<RefreshedBundleCache>,
     pub result: std::result::Result<ExportSuccess, ExportError>,
 }
@@ -306,7 +312,6 @@ impl Drop for ExportWorker {
     }
 }
 
-#[allow(clippy::too_many_lines)]
 fn run_export_job(job: ExportJob) -> ExportOutcome {
     let kind = job.kind;
     let sim_epoch = job.sim_epoch;
@@ -371,76 +376,7 @@ fn run_export_job(job: ExportJob) -> ExportOutcome {
             source,
             bundle_ctx,
         } => run_summary_or_bundle_export(kind, sim_epoch, path, source, *bundle_ctx),
-        ExportTask::ExportThermoCsv {
-            path,
-            history,
-            species_names,
-        } => simple_file_outcome(
-            kind,
-            sim_epoch,
-            path.clone(),
-            save_thermo_csv(&path, &history, &species_names),
-        ),
-        ExportTask::ExportClustersCsv { path, clusters } => simple_file_outcome(
-            kind,
-            sim_epoch,
-            path.clone(),
-            save_clusters_csv(&path, &clusters),
-        ),
-        ExportTask::ExportSpeedsCsv {
-            path,
-            velocity_hist,
-        } => simple_file_outcome(
-            kind,
-            sim_epoch,
-            path.clone(),
-            save_velocity_csv(&path, &velocity_hist),
-        ),
-        ExportTask::ExportRdfCsv { path, rdf } => {
-            simple_file_outcome(kind, sim_epoch, path.clone(), save_rdf_csv(&path, &rdf))
-        }
-        ExportTask::ExportMsdCsv {
-            path,
-            history,
-            species_names,
-        } => simple_file_outcome(
-            kind,
-            sim_epoch,
-            path.clone(),
-            save_msd_csv(&path, &history, &species_names),
-        ),
-        ExportTask::ExportOrderHistoryCsv {
-            path,
-            history,
-            is_3d,
-        } => simple_file_outcome(
-            kind,
-            sim_epoch,
-            path.clone(),
-            save_order_history_csv(&path, &history, is_3d),
-        ),
-        ExportTask::ExportStructureFactorCsv {
-            path,
-            structure,
-            pair_structure,
-        } => simple_file_outcome(
-            kind,
-            sim_epoch,
-            path.clone(),
-            save_structure_factor_csv_with_pairs(&path, &structure, &pair_structure),
-        ),
-        ExportTask::ExportDensityProfileCsv { path, profile } => simple_file_outcome(
-            kind,
-            sim_epoch,
-            path.clone(),
-            save_density_profile_csv(&path, &profile),
-        ),
-        ExportTask::ExportMaterialsCsv { path, morphology } => simple_file_outcome(
-            kind,
-            sim_epoch,
-            path.clone(),
-            hive_analytics::export::write_materials_csv(&path, &morphology),
-        ),
+        csv_task => run_csv_export(kind, sim_epoch, csv_task),
     }
 }
 
@@ -459,19 +395,4 @@ pub(super) fn simple_outcome(
         refreshed_bundle: None,
         result,
     }
-}
-
-fn simple_file_outcome(
-    kind: DialogKind,
-    sim_epoch: u64,
-    path: PathBuf,
-    res: Result<()>,
-) -> ExportOutcome {
-    simple_outcome(
-        kind,
-        sim_epoch,
-        path,
-        res.map(|()| ExportSuccess::ExportedFile)
-            .map_err(|e| ExportError::Message(e.to_string())),
-    )
 }

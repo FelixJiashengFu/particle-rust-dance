@@ -23,6 +23,7 @@ impl GpuSimulation {
         &self,
         overrides: &RuntimeOverrides,
     ) -> Result<PreparedOverrideTables, OverrideUpdateError> {
+        overrides.validate_finite()?;
         let requested = updated_live_config(
             &self.base_config,
             &self.overrides,
@@ -232,6 +233,7 @@ impl GpuSimulation {
         overrides: &RuntimeOverrides,
         seed: u64,
     ) -> anyhow::Result<()> {
+        overrides.validate_finite()?;
         let effective_config =
             ValidatedConfig::try_new(base_config.apply_overrides(overrides))?.into_inner();
         self.reload_effective(base_config, effective_config, overrides.clone(), seed, true)
@@ -327,6 +329,7 @@ impl GpuSimulation {
         overrides: &RuntimeOverrides,
         snapshot: &ParticleSnapshot,
     ) -> anyhow::Result<()> {
+        overrides.validate_finite()?;
         let (next_overrides, mut effective_config) = Self::resolve_reload_overrides(
             config,
             overrides,

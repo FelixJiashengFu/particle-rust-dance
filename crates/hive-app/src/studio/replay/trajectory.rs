@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use hive_analytics::{
     hydrate_trajectory, read_extended_xyz_frames_with_budget, ConfigMismatchPolicy,
-    HydratedTrajectory, TrajectoryHydrationOptions,
+    HydratedTrajectory, MixingHydrationPolicy, TrajectoryHydrationOptions,
 };
 #[cfg(test)]
 use hive_core::ParticleSnapshot;
@@ -18,6 +18,7 @@ use crate::studio::camera_controller::CameraController;
 #[cfg(test)]
 use crate::studio::sim_backend::readback_or_report;
 use crate::studio::sim_backend::SimulationBackend;
+use crate::ui::analytics_tab::MIXING_HISTORY_CAPACITY;
 use crate::ui::dock::StudioLayout;
 use crate::ui::i18n::Msg;
 
@@ -82,7 +83,7 @@ pub fn prepare_trajectory_from_path(
             config_mismatch_policy: mismatch_policy,
             thermo_capacity: Some(thermo_capacity),
             order_history_capacity: Some(1024),
-            mixing_history_capacity: Some(1024),
+            mixing_policy: MixingHydrationPolicy::Latest(MIXING_HISTORY_CAPACITY),
             ..Default::default()
         },
     )

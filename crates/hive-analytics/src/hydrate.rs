@@ -186,6 +186,8 @@ pub struct TrajectoryHydrationOptions<'a> {
     pub mixing_cutoff: Option<f32>,
     /// Optional capacity cap for `mixing_history` (unbounded when `None`).
     pub mixing_history_capacity: Option<usize>,
+    /// Policy governing whether and how many trailing frames hydrate `mixing_history`.
+    pub mixing_policy: MixingHydrationPolicy,
     /// Policy governing embedded-only vs fallback-recomputed order hydration.
     pub order_policy: OrderHydrationPolicy,
 }
@@ -479,6 +481,7 @@ pub fn hydrate_trajectory(
 }
 
 mod mixing;
+pub use mixing::MixingHydrationPolicy;
 #[cfg(test)]
 mod tests;
 mod unwrap;

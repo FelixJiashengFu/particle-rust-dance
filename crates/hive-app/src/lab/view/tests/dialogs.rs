@@ -1,4 +1,5 @@
 //! Deterministic tests for active-dialog busy gating, poll ordering, and payload preservation.
+use super::super::trajectory::TrajectoryKey;
 use super::super::*;
 use crate::lab::export::ExportTarget;
 use std::sync::mpsc;
@@ -205,4 +206,123 @@ fn active_job_rejection_preserves_pending_export_and_yaml_payloads() {
     lab.poll_dialogs(&ctx);
     assert_eq!(lab.error.as_deref(), Some("A job is already active"));
     assert_eq!(lab.pending_yaml_save.as_deref(), Some("name: preserved\n"));
+}
+
+fn active_trajectory_job() -> (mpsc::Sender<Result<Output>>, (Work, Job)) {
+    let (tx, rx) = mpsc::channel();
+    let key = TrajectoryKey {
+        gen: 1,
+        frame_idx: 1,
+        reference_idx: None,
+    };
+    (tx, (Work::Trajectory(key), Job::from_receiver(rx)))
+}
+
+#[test]
+fn trajectory_job_allows_opening_dialogs_and_keeps_results_buttons_enabled() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let (mut lab, study) = make_lab_with_study();
+    lab.dialogs.enable_stub_open();
+    let (_tx, traj_job) = active_trajectory_job();
+    lab.job = Some(traj_job);
+
+    assert!(lab.busy());
+    assert!(!lab.ui_busy());
+
+    let (_action, out) = run_frame(&ctx, &mut lab, vec![]);
+    let tree = out.platform_output.accesskit_update.unwrap();
+    for msg in [Msg::LabExport, Msg::LabApply] {
+        let label = UiLang::En.tr(msg);
+        let node = tree
+            .nodes
+            .iter()
+            .find_map(|(_, n)| (n.label() == Some(label)).then_some(n))
+            .unwrap_or_else(|| panic!("missing button {label}"));
+        assert!(
+            !node.is_disabled(),
+            "expected {label} to stay enabled during Work::Trajectory"
+        );
+    }
+
+    lab.open_yaml_dialog(&ctx);
+    assert!(lab.dialogs.is_active(LabDialog::OpenYaml));
+    assert!(lab.ui_busy());
+    lab.open_trajectory_dialog(&ctx);
+    assert!(!lab.dialogs.is_active(LabDialog::OpenTrajectory));
+    lab.dialogs
+        .inject_result(DialogResult::Cancelled(LabDialog::OpenYaml));
+    lab.poll_dialogs(&ctx);
+
+    lab.open_trajectory_dialog(&ctx);
+    assert!(lab.dialogs.is_active(LabDialog::OpenTrajectory));
+    lab.dialogs
+        .inject_result(DialogResult::Cancelled(LabDialog::OpenTrajectory));
+    lab.poll_dialogs(&ctx);
+
+    lab.open_study_dialog(&ctx);
+    assert!(lab.dialogs.is_active(LabDialog::OpenStudy));
+    lab.dialogs
+        .inject_result(DialogResult::Cancelled(LabDialog::OpenStudy));
+    lab.poll_dialogs(&ctx);
+
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        lab.save(ui, Some(Arc::clone(&study))).unwrap();
+    });
+    out.textures_delta.clear();
+    assert!(lab.dialogs.is_active(LabDialog::ExportStudy));
+    assert!(lab.pending_study_export.is_some());
+    lab.dialogs
+        .inject_result(DialogResult::Cancelled(LabDialog::ExportStudy));
+    lab.poll_dialogs(&ctx);
+
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        lab.save(ui, None).unwrap();
+    });
+    out.textures_delta.clear();
+    assert!(lab.dialogs.is_active(LabDialog::SaveYaml));
+    assert!(lab.pending_yaml_save.is_some());
+}
+
+#[test]
+fn trajectory_job_is_preempted_when_save_or_export_dialog_completes() {
+    let ctx = egui::Context::default();
+    let (mut lab, study) = make_lab_with_study();
+    let tmp = tempfile::tempdir().unwrap();
+
+    let (_tx1, traj_job1) = active_trajectory_job();
+    lab.job = Some(traj_job1);
+    lab.pending_study_export = Some((Arc::clone(&study), ExportTarget::default()));
+    lab.dialogs.mark_active(LabDialog::ExportStudy);
+    lab.dialogs.inject_result(DialogResult::Selected {
+        key: LabDialog::ExportStudy,
+        path: tmp.path().to_path_buf(),
+    });
+    lab.poll_dialogs(&ctx);
+    assert!(lab.error.is_none(), "{:?}", lab.error);
+    assert!(lab.pending_study_export.is_none());
+    assert!(matches!(lab.job, Some((Work::Save, _))));
+    wait_for_idle(&mut lab);
+    assert!(lab.error.is_none(), "{:?}", lab.error);
+    assert!(lab.status.contains("Particle-Dance-lab-"));
+
+    let yaml_path = tmp.path().join("preempted.yml");
+    let (_tx2, traj_job2) = active_trajectory_job();
+    lab.job = Some(traj_job2);
+    lab.pending_yaml_save = Some("name: preempted\n".into());
+    lab.dialogs.mark_active(LabDialog::SaveYaml);
+    lab.dialogs.inject_result(DialogResult::Selected {
+        key: LabDialog::SaveYaml,
+        path: yaml_path.clone(),
+    });
+    lab.poll_dialogs(&ctx);
+    assert!(lab.error.is_none(), "{:?}", lab.error);
+    assert!(lab.pending_yaml_save.is_none());
+    assert!(matches!(lab.job, Some((Work::Save, _))));
+    wait_for_idle(&mut lab);
+    assert!(lab.error.is_none(), "{:?}", lab.error);
+    assert_eq!(
+        std::fs::read_to_string(&yaml_path).unwrap(),
+        "name: preempted\n"
+    );
 }

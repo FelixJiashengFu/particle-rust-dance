@@ -1,5 +1,8 @@
 use crate::barostat::{box_fits_range, interaction_range};
-use crate::config::{BoundaryMode, ForceKind, IntegratorMode, SimulationConfig, ThermostatMode};
+use crate::config::{
+    BoundaryMode, FiniteCheck, ForceKind, IntegratorMode, SimField, SimulationConfig,
+    ThermostatMode,
+};
 use crate::potentials::PairCutoff;
 
 use super::validation::{ValidationLevel, ValidationMessage};
@@ -177,12 +180,13 @@ fn check_range(cfg: &SimulationConfig, msgs: &mut Vec<ValidationMessage>) {
 /// Checks everything a constant-pressure run relies on. Fixed-volume configurations pass.
 pub(super) fn validate_barostat(cfg: &SimulationConfig, msgs: &mut Vec<ValidationMessage>) {
     let s = &cfg.simulation;
-    for (name, value) in [
-        ("targetPressure", s.target_pressure),
-        ("barostatTau", s.barostat_tau),
-        ("compressibility", s.compressibility),
-    ] {
-        super::validation::check_finite(msgs, &format!("simulation.{name}"), value);
+    for &field in SimField::ALL
+        .iter()
+        .filter(|field| field.finite_check() == FiniteCheck::Barostat)
+    {
+        if let Some(value) = s.field(field) {
+            super::validation::check_finite(msgs, field.canonical_path(), value);
+        }
     }
     if s.barostat.is_none() {
         return;

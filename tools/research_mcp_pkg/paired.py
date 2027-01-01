@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import math
 from collections import defaultdict
 from typing import Any
 
@@ -20,11 +21,11 @@ from research_mcp_pkg.io import (
     MAX_LISTED,
     MAX_RUN_JSON,
     MAX_STUDY_JSON,
+    METRIC_RE,
     QueryValidationError,
     _bundle_context,
     _cut_list,
     _json,
-    _numeric,
     _read,
     _reject_failed_condition,
     _require,
@@ -77,13 +78,154 @@ def _shorten_report(report: dict[str, Any]) -> dict[str, Any]:
     return report
 
 
-def _extract_metric(result: dict[str, Any], metric: str) -> float:
-    value: Any = result
-    for key in metric.split("."):
-        _require(isinstance(value, dict) and key in value)
-        value = value[key]
-    _require(_numeric(value))
-    return float(value)
+_OBSERVABLE_SECTIONS = (
+    "thermodynamics",
+    "order_parameters",
+    "statistics",
+    "clusters",
+    "bonds",
+    "materials",
+    "density_profile",
+    "velocity_histogram",
+    "order_history",
+    "trajectory",
+)
+
+_EXCLUDED_OBSERVABLE_KEYS = frozenset(
+    {
+        "equilibration_discard",
+        "msd_fit_skip",
+        "samples_recorded",
+        "n",
+        "per_species_msqv",
+        "size_histogram",
+        "species_a",
+        "species_b",
+        "axis_min",
+        "axis_length",
+        "species_a_id",
+        "species_b_id",
+        "cutoff",
+        "axis",
+        "bins",
+        "species_count",
+        "time",
+    }
+)
+
+
+def _collect_numeric_leaves(prefix: str, val: Any, out: dict[str, float]) -> None:
+    if type(val) in (int, float):
+        try:
+            fval = float(val)
+        except OverflowError:
+            return
+        if math.isfinite(fval):
+            out[prefix] = fval
+        return
+    if not isinstance(val, dict):
+        return
+    for key, child_val in val.items():
+        if key in _EXCLUDED_OBSERVABLE_KEYS:
+            continue
+        if prefix == "thermodynamics.conserved_energy" and key != "largest_change_per_particle":
+            continue
+        _collect_numeric_leaves(f"{prefix}.{key}", child_val, out)
+
+
+def _unique_pair_label(base: str, used: set[str]) -> str:
+    if base not in used:
+        used.add(base)
+        return base
+    suffix = 2
+    while True:
+        candidate = f"{base}#{suffix}"
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+        suffix += 1
+
+
+def _species_label_from_entry(
+    entry: dict[str, Any], name_key: str, id_key: str, legacy_key: str
+) -> str | None:
+    name = entry.get(name_key)
+    if isinstance(name, str):
+        trimmed = name.strip()
+        if trimmed:
+            return trimmed
+    for key in (id_key, legacy_key):
+        if key not in entry:
+            continue
+        val = entry[key]
+        if type(val) is int and -(2**63) <= val < 2**64:
+            return str(val)
+        if isinstance(val, str):
+            trimmed = val.strip()
+            if trimmed:
+                return trimmed
+    return None
+
+
+def _extract_bonds_per_pair(summary: dict[str, Any], out: dict[str, float]) -> None:
+    bonds = summary.get("bonds")
+    if not isinstance(bonds, dict):
+        return
+    entries = bonds.get("per_pair")
+    if not isinstance(entries, list):
+        return
+    used_labels: set[str] = set()
+    for idx, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            continue
+        raw_pair = entry.get("pair")
+        trimmed = raw_pair.strip() if isinstance(raw_pair, str) else ""
+        base = trimmed if trimmed else f"pair_{idx}"
+        label = _unique_pair_label(base, used_labels)
+        _collect_numeric_leaves(f"bonds.per_pair.{label}", entry, out)
+
+
+def _extract_materials_pairs(summary: dict[str, Any], out: dict[str, float]) -> None:
+    entries = summary.get("materials_pairs")
+    if not isinstance(entries, list):
+        return
+    used_labels: set[str] = set()
+    for idx, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            continue
+        sa = _species_label_from_entry(entry, "species_a_name", "species_a_id", "species_a")
+        sb = _species_label_from_entry(entry, "species_b_name", "species_b_id", "species_b")
+        if sa is not None and sb is not None:
+            base = f"{sa}-{sb}"
+        elif sa is not None:
+            base = f"{sa}-unknown"
+        elif sb is not None:
+            base = f"unknown-{sb}"
+        else:
+            base = f"pair_{idx}"
+        label = _unique_pair_label(base, used_labels)
+        _collect_numeric_leaves(f"materials_pairs.{label}", entry, out)
+
+
+def extract_numeric_observables(summary: dict[str, Any]) -> dict[str, float]:
+    """Mirror hive_analytics::extract_numeric_observables for sweep run summaries."""
+    out: dict[str, float] = {}
+    for section in _OBSERVABLE_SECTIONS:
+        if section in summary:
+            _collect_numeric_leaves(section, summary[section], out)
+    _extract_bonds_per_pair(summary, out)
+    _extract_materials_pairs(summary, out)
+    return out
+
+
+def _extract_metric(
+    result: dict[str, Any], metric: str, observables: dict[str, float] | None = None
+) -> float:
+    extracted = extract_numeric_observables(result) if observables is None else observables
+    if metric not in extracted:
+        safe_metric = metric if isinstance(metric, str) and METRIC_RE.fullmatch(metric) else "<invalid>"
+        raise QueryValidationError(f"metric not found in run: {safe_metric}")
+    return extracted[metric]
 
 
 def _sweep_condition_data(
@@ -113,8 +255,9 @@ def _sweep_condition_data(
             source["seed"] == seed and result["step"] == steps and source["overrides"]["params"] == expected
         )
         seen_seeds.add(seed)
+        observables = extract_numeric_observables(result)
         for metric in metrics:
-            values[metric][seed] = _extract_metric(result, metric)
+            values[metric][seed] = _extract_metric(result, metric, observables)
         raw_cav = result.get("caveats")
         cav = _project_run_caveats(raw_cav) if raw_cav is not None else None
         raw_ap = source.get("analytics_params")

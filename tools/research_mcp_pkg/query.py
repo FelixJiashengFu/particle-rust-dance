@@ -3,20 +3,37 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from research_mcp_lab import LAB_EQUILIBRATION_STATUSES
-from research_mcp_pkg.io import LAB_MODES, METRIC_RE, QueryValidationError, _numeric, _require
+from research_mcp_pkg.io import METRIC_RE, QueryValidationError, _numeric
+from research_mcp_pkg.projections import RELIABILITY_COUNTS
 
 MAX_PARAM_FILTERS = 32
 MAX_OBSERVABLES = 64
 MAX_COLUMNS = 64
 MAX_STRIDE = 1_000_000
-VALID_CAVEAT_FLAGS = frozenset({"canonical_fluctuations", "any_drift_significant"})
+LEGACY_CAVEAT_FLAGS = frozenset({"canonical_fluctuations", "any_drift_significant"})
+RELIABILITY_CAVEAT_FLAGS = frozenset((*RELIABILITY_COUNTS, "unconverged_observables"))
+VALID_CAVEAT_FLAGS = LEGACY_CAVEAT_FLAGS | RELIABILITY_CAVEAT_FLAGS
 VALID_SORT_ORDERS = frozenset({"asc", "desc"})
 _RANGE_KEYS = frozenset({"min", "max"})
+_RIGOR_FILTERS_BY_KIND: dict[str, tuple[bool, frozenset[str], str]] = {
+    "lab": (
+        True,
+        frozenset({"any_drift_significant"}),
+        "equilibration_status, caveat_filter['any_drift_significant']",
+    ),
+    "sweep": (
+        False,
+        VALID_CAVEAT_FLAGS,
+        f"caveat_filter ({', '.join(sorted(VALID_CAVEAT_FLAGS))})",
+    ),
+    "research": (False, frozenset(), "none"),
+    "zao": (False, frozenset(), "none"),
+}
 
 
 @dataclass(frozen=True)
@@ -141,6 +158,46 @@ def validate_condition_query(
     )
 
 
+def _lab_missing_drift_caveats(all_conds: Sequence[dict[str, Any]]) -> bool:
+    if not all_conds:
+        return True
+    for cond in all_conds:
+        cav = cond.get("caveats")
+        if not isinstance(cav, dict) or type(cav.get("any_drift_significant")) is not bool:
+            return True
+    return False
+
+
+def validate_condition_query_for_kind(
+    query: ConditionQuery,
+    kind: str,
+    all_conds: Sequence[dict[str, Any]],
+) -> None:
+    allow_eq, allowed_caveats, supported = _RIGOR_FILTERS_BY_KIND.get(kind, (False, frozenset(), "none"))
+    if query.equilibration_statuses is not None and not allow_eq:
+        raise QueryValidationError(
+            f"equilibration_status is not supported for study_kind={kind!r}; "
+            f"supported rigor filters: {supported}"
+        )
+    if query.caveat_filter is None:
+        return
+    if not allowed_caveats:
+        raise QueryValidationError(
+            f"caveat_filter is not supported for study_kind={kind!r}; supported rigor filters: {supported}"
+        )
+    unsupported = sorted(k for k in query.caveat_filter if k not in allowed_caveats)
+    if unsupported:
+        raise QueryValidationError(
+            f"caveat_filter {unsupported!r} is not supported for study_kind={kind!r}; "
+            f"supported rigor filters: {supported}"
+        )
+    if kind == "lab" and _lab_missing_drift_caveats(all_conds):
+        raise QueryValidationError(
+            "caveat_filter is not supported for study_kind='lab' bundles lacking equilibration drift data; "
+            f"supported rigor filters: {supported}"
+        )
+
+
 def _validate_int_range(min_val: Any, max_val: Any, label: str) -> tuple[int | None, int | None]:
     for bound_name, val in ((f"min_{label}", min_val), (f"max_{label}", max_val)):
         if val is not None and (type(val) is not int or not 0 <= val < 2**64):
@@ -237,6 +294,10 @@ def validate_columns_against_header(
     return columns
 
 
+def _param_close(a: int | float, b: int | float) -> bool:
+    return math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-9)
+
+
 def _matches_param_filters(
     params: dict[str, Any], filters: dict[str, int | float | dict[str, int | float]]
 ) -> bool:
@@ -247,24 +308,30 @@ def _matches_param_filters(
         if not _numeric(val):
             return False
         if isinstance(spec, dict):
-            if "min" in spec and val < spec["min"]:
+            if "min" in spec and val < spec["min"] and not _param_close(val, spec["min"]):
                 return False
-            if "max" in spec and val > spec["max"]:
+            if "max" in spec and val > spec["max"] and not _param_close(val, spec["max"]):
                 return False
-        elif val != spec:
+        elif not _param_close(val, spec):
             return False
     return True
+
+
+def _caveat_flag_value(flag: str, cav: dict[str, Any]) -> Any:
+    if flag not in RELIABILITY_CAVEAT_FLAGS or flag not in cav:
+        return False if flag in RELIABILITY_CAVEAT_FLAGS else cav.get(flag)
+    val = cav[flag]
+    if flag == "unconverged_observables":
+        return bool(val) if isinstance(val, list) else None
+    return val > 0 if type(val) is int and val >= 0 else None
 
 
 def _matches_caveat_filter(cond: dict[str, Any], caveat_filter: dict[str, bool]) -> bool:
     cav = cond.get("caveats")
-    if not isinstance(cav, dict):
-        return False
-    for flag, expected in caveat_filter.items():
-        actual = cav.get(flag)
-        if type(actual) is not bool or actual is not expected:
-            return False
-    return True
+    return isinstance(cav, dict) and all(
+        type(actual := _caveat_flag_value(flag, cav)) is bool and actual is expected
+        for flag, expected in caveat_filter.items()
+    )
 
 
 def _condition_matches(cond: dict[str, Any], query: ConditionQuery) -> bool:
@@ -341,6 +408,10 @@ def apply_condition_query(
 ) -> tuple[list[dict[str, Any]], int, int | None]:
     available_params = {k for c in all_conds for k in c.get("params", {})}
     available_obs = {k for c in all_conds for k in c.get("observables", {})}
+    if query.param_filters is not None and available_params:
+        for key in query.param_filters:
+            if key not in available_params:
+                raise QueryValidationError(f"unknown param_filters key: {key!r}")
     if query.observables is not None:
         for name in query.observables:
             if name not in available_obs:
@@ -419,72 +490,3 @@ def paginate_curve_items(
         range_matches += 1
     next_offset = offset + limit if offset + limit < matched_rows else None
     return page_items, total_rows, matched_rows, next_offset
-
-
-def parse_lab_key_int(raw: str) -> int:
-    _require(len(raw) <= 32 and raw.isascii() and raw.isdigit())
-    return int(raw)
-
-
-def parse_required_int(raw: str) -> int:
-    _require(len(raw) <= 64 and raw.isascii() and raw.isdigit())
-    return int(raw)
-
-
-def parse_required_float(raw: str) -> float:
-    _require(len(raw) <= 64)
-    val = float(raw)
-    _require(_numeric(val))
-    return val
-
-
-def step_time_stream(
-    records: Iterator[list[str]],
-    width: int,
-    step_idx: int,
-    time_idx: int,
-    need_step: bool,
-    need_time: bool,
-) -> Iterator[tuple[list[str], int | None, float | None, float | None]]:
-    for rec in records:
-        _require(len(rec) == width)
-        step = parse_required_int(rec[step_idx]) if need_step else None
-        time = parse_required_float(rec[time_idx]) if need_time else None
-        yield rec, step, time, None
-
-
-def sk_stream(
-    records: Iterator[list[str]], width: int, k_idx: int, need_k: bool
-) -> Iterator[tuple[list[str], int | None, float | None, float | None]]:
-    for rec in records:
-        _require(len(rec) == width)
-        k_val = parse_required_float(rec[k_idx]) if need_k else None
-        yield rec, None, None, k_val
-
-
-def lab_modes_stream(
-    records: Iterator[list[str]],
-    condition: int | None,
-    seed: int | None,
-    need_step: bool,
-    need_k: bool,
-) -> Iterator[tuple[list[str], int | None, float | None, float | None]]:
-    for rec in records:
-        _require(len(rec) == len(LAB_MODES))
-        row_cond = parse_lab_key_int(rec[0])
-        row_seed = parse_lab_key_int(rec[1])
-        if condition is not None and row_cond != condition:
-            continue
-        if seed is not None and row_seed != seed:
-            continue
-        step = parse_required_int(rec[2]) if need_step else None
-        k_val = (
-            math.hypot(
-                parse_required_float(rec[6]),
-                parse_required_float(rec[7]),
-                parse_required_float(rec[8]),
-            )
-            if need_k
-            else None
-        )
-        yield rec, step, None, k_val

@@ -110,12 +110,15 @@ fn persistent_session_preserves_state_and_detects_studio_model_change() {
     assert_eq!(lab.ruler.0, vec![0, 1]);
     assert_eq!(lab.live.as_ref().unwrap().step, 25);
 
-    // Switching Studio to a different preset queues the non-destructive sync banner.
+    // Switching Studio to a different preset queues the non-destructive sync banner
+    // without clobbering the active Lab session's snapshots (even if incoming live is None).
     let preset_b = find_preset("22").unwrap();
     let cfg_b = parse_yaml_config(preset_b.yaml).unwrap();
     lab.sync_from_studio(cfg_b, Some(preset_b.id.into()), None, None, 99);
     assert!(lab.pending_studio_sync.is_some());
     assert_eq!(lab.edit.edits, 2);
+    assert!(Arc::ptr_eq(lab.live.as_ref().unwrap(), &f2));
+    assert!(Arc::ptr_eq(lab.reference.as_ref().unwrap(), &f0));
 
     // Banner renders cleanly at minimum 960px width across all supported locales.
     for mut lang in UiLang::ALL {
@@ -131,6 +134,188 @@ fn persistent_session_preserves_state_and_detects_studio_model_change() {
         });
         out.textures_delta.clear();
     }
+}
+
+fn click_lab_button(ctx: &egui::Context, lab: &mut Laboratory, label: &str) {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
+    let mut lang = UiLang::En;
+    let mut out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ui| {
+            lab.show(ui, &mut lang, false, false);
+        },
+    );
+    out.textures_delta.clear();
+    let pos = out
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .and_then(|u| {
+            u.nodes.iter().find_map(|(_, n)| {
+                (n.role() == egui::accesskit::Role::Button && n.label() == Some(label))
+                    .then(|| n.bounds())
+                    .flatten()
+                    .map(|b| egui::pos2(((b.x0 + b.x1) * 0.5) as f32, ((b.y0 + b.y1) * 0.5) as f32))
+            })
+        })
+        .unwrap_or_else(|| panic!("Expected button {label:?} in Lab UI"));
+
+    let mut press = egui::RawInput {
+        screen_rect: Some(screen),
+        ..Default::default()
+    };
+    press.events.push(egui::Event::PointerMoved(pos));
+    press.events.push(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let mut out = ctx.run_ui(press, |ui| {
+        lab.show(ui, &mut lang, false, false);
+    });
+    out.textures_delta.clear();
+
+    let mut release = egui::RawInput {
+        screen_rect: Some(screen),
+        ..Default::default()
+    };
+    release.events.push(egui::Event::PointerMoved(pos));
+    release.events.push(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let mut out = ctx.run_ui(release, |ui| {
+        lab.show(ui, &mut lang, false, false);
+    });
+    out.textures_delta.clear();
+}
+
+#[test]
+fn studio_sync_banner_stages_snapshots_across_keep_and_sync() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+
+    let preset_a = find_preset("21").unwrap();
+    let cfg_a = parse_yaml_config(preset_a.yaml).unwrap();
+    let mut sim_a = CpuSimulation::new(&cfg_a, 42);
+    let fa0 = Arc::new(sim_a.snapshot());
+    sim_a.step(10);
+    let fa1 = Arc::new(sim_a.snapshot());
+    sim_a.step(10);
+    let fa2 = Arc::new(sim_a.snapshot());
+
+    let preset_b = find_preset("22").unwrap();
+    let cfg_b = parse_yaml_config(preset_b.yaml).unwrap();
+    let mut sim_b = CpuSimulation::new(&cfg_b, 99);
+    let fb0 = Arc::new(sim_b.snapshot());
+    sim_b.step(12);
+    let fb1 = Arc::new(sim_b.snapshot());
+    sim_b.step(8);
+    let fb2 = Arc::new(sim_b.snapshot());
+
+    let preset_c = builtin_presets()
+        .iter()
+        .find(|p| p.id != preset_a.id && p.id != preset_b.id && p.id != "10_benchmark_100k")
+        .unwrap();
+    let cfg_c = parse_yaml_config(preset_c.yaml).unwrap();
+    let mut sim_c = CpuSimulation::new(&cfg_c, 123);
+    let fc0 = Arc::new(sim_c.snapshot());
+    sim_c.step(5);
+    let fc1 = Arc::new(sim_c.snapshot());
+
+    let mut lab = Laboratory::new(
+        cfg_a.clone(),
+        Some(preset_a.id.into()),
+        Some(Arc::clone(&fa1)),
+        Some(Arc::clone(&fa0)),
+        42,
+    );
+    let orig_fp = lab.studio_fingerprint.clone();
+
+    // Model mismatch preserves active snapshots and stages incoming snapshots.
+    lab.sync_from_studio(
+        cfg_b.clone(),
+        Some(preset_b.id.into()),
+        Some(Arc::clone(&fb1)),
+        Some(Arc::clone(&fb0)),
+        99,
+    );
+    assert!(Arc::ptr_eq(lab.live.as_ref().unwrap(), &fa1));
+    assert!(Arc::ptr_eq(lab.reference.as_ref().unwrap(), &fa0));
+    let pending = lab.pending_studio_sync.as_ref().unwrap();
+    assert!(Arc::ptr_eq(pending.live.as_ref().unwrap(), &fb1));
+    assert!(Arc::ptr_eq(pending.reference.as_ref().unwrap(), &fb0));
+
+    // Clicking Keep Session suppresses the banner for model B without mutating studio_fingerprint
+    // or clobbering snapshots.
+    click_lab_button(&ctx, &mut lab, UiLang::En.tr(Msg::LabKeepSession));
+    assert!(lab.pending_studio_sync.is_none());
+    assert_eq!(lab.studio_fingerprint, orig_fp);
+    assert!(lab.dismissed_studio_fingerprint.is_some());
+    assert!(Arc::ptr_eq(lab.live.as_ref().unwrap(), &fa1));
+    assert!(Arc::ptr_eq(lab.reference.as_ref().unwrap(), &fa0));
+
+    // Reopening against the same dismissed Studio model keeps the banner hidden and snapshots intact.
+    lab.sync_from_studio(
+        cfg_b.clone(),
+        Some(preset_b.id.into()),
+        Some(Arc::clone(&fb2)),
+        Some(Arc::clone(&fb0)),
+        99,
+    );
+    assert!(lab.pending_studio_sync.is_none());
+    assert!(Arc::ptr_eq(lab.live.as_ref().unwrap(), &fa1));
+    assert!(Arc::ptr_eq(lab.reference.as_ref().unwrap(), &fa0));
+
+    // Switching Studio to a third model re-shows the banner without clobbering snapshots.
+    lab.sync_from_studio(
+        cfg_c,
+        Some(preset_c.id.into()),
+        Some(Arc::clone(&fc1)),
+        Some(Arc::clone(&fc0)),
+        123,
+    );
+    assert!(lab.pending_studio_sync.is_some());
+    assert!(Arc::ptr_eq(lab.live.as_ref().unwrap(), &fa1));
+    assert!(Arc::ptr_eq(lab.reference.as_ref().unwrap(), &fa0));
+
+    // Returning Studio to the original model resumes snapshot refreshes and clears dismissal.
+    lab.sync_from_studio(
+        cfg_a,
+        Some(preset_a.id.into()),
+        Some(Arc::clone(&fa2)),
+        Some(Arc::clone(&fa0)),
+        42,
+    );
+    assert!(lab.pending_studio_sync.is_none());
+    assert!(lab.dismissed_studio_fingerprint.is_none());
+    assert!(Arc::ptr_eq(lab.live.as_ref().unwrap(), &fa2));
+    assert!(Arc::ptr_eq(lab.reference.as_ref().unwrap(), &fa0));
+
+    // Switching back to model B now queues the banner again, and Sync to Studio adopts staged snapshots.
+    lab.sync_from_studio(
+        cfg_b,
+        Some(preset_b.id.into()),
+        Some(Arc::clone(&fb2)),
+        Some(Arc::clone(&fb0)),
+        99,
+    );
+    assert!(lab.pending_studio_sync.is_some());
+    click_lab_button(&ctx, &mut lab, UiLang::En.tr(Msg::LabSyncStudio));
+    wait_job(&mut lab);
+    assert!(lab.pending_studio_sync.is_none());
+    assert!(lab.dismissed_studio_fingerprint.is_none());
+    assert_eq!(lab.id.as_deref(), Some(preset_b.id));
+    assert_eq!(lab.seed, 99);
+    assert!(Arc::ptr_eq(lab.live.as_ref().unwrap(), &fb2));
+    assert!(Arc::ptr_eq(lab.reference.as_ref().unwrap(), &fb0));
+    assert_eq!(lab.frame.as_ref().unwrap().map.step, fb2.step);
 }
 
 #[test]

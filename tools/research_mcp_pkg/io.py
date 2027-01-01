@@ -27,6 +27,8 @@ MAX_CONDITIONS = _contract.MAX_CONDITIONS
 SCHEMA_V1 = _contract.SCHEMA_V1
 SCHEMA_V2 = _contract.SCHEMA_V2
 QM_SCHEMA = _contract.QM_SCHEMA
+MD_STUDY_KINDS = _contract.MD_STUDY_KINDS
+NON_MD_STUDY_KINDS = _contract.NON_MD_STUDY_KINDS
 SHA256_RE = _contract.SHA256_RE
 QM_TOOL_RE = _contract.QM_TOOL_RE
 QM_KEY_RE = _contract.QM_KEY_RE
@@ -73,7 +75,7 @@ LAB_SUMMARY_REQUIRED = frozenset(
     {"condition", "value", "metric", "seeds", "mean", "sem", "paired_delta_vs_0", "paired_sem"}
 )
 STUDY_NAME_RE = re.compile(r"[\w-][\w .-]{0,127}")
-METRIC_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+METRIC_RE = re.compile(r"\A[A-Za-z0-9_.#-]{1,128}\Z")
 COLUMN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 LAB_WARNING_RE = re.compile(r"[a-z0-9_:-]{1,64}")
 SIGNED_INT_RE = re.compile(r"-?[0-9]{1,20}")

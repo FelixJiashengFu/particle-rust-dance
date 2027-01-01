@@ -88,6 +88,13 @@ pub(super) fn thermo_section(
                 formula_styled(ui, &expression, 14.0, accent());
             }
         });
+    } else if let Some(saved) = cache
+        .bundle
+        .as_deref()
+        .and_then(|b| b.saved_run_summary.as_ref())
+    {
+        show_saved_thermo_summary(ui, lang, saved);
+        return;
     }
     let robust_resp = ui.checkbox(
         &mut analytics.robust_y,
@@ -100,6 +107,41 @@ pub(super) fn thermo_section(
     );
     thermo_plot(ui, analytics, lang, cache, action);
     density_plot(ui, lang, cache, action);
+}
+
+fn show_saved_thermo_summary(
+    ui: &mut Ui,
+    lang: UiLang,
+    saved: &crate::studio::bundle::SavedRunSummary,
+) {
+    ui.label(
+        egui::RichText::new(lang.tr(Msg::BundleSavedSummaryNote))
+            .size(10.5)
+            .color(crate::ui::theme::text_muted()),
+    );
+    let expressions = if let Some(t) = &saved.thermodynamics {
+        vec![
+            format!("T = {:.3}", t.temperature),
+            format!("⟨v^2⟩ = {:.3}", t.msqv),
+            format!("P = {:.3}", t.pressure),
+            format!(r"E_{{\mathrm{{tot}}}} = {:.1}", t.total_energy),
+        ]
+    } else if let Some(sum) = &saved.thermo_summary {
+        vec![
+            format!("T = {:.3}", sum.temperature.mean),
+            format!("P = {:.3}", sum.pressure.mean),
+            format!(r"E_{{\mathrm{{tot}}}} = {:.1}", sum.total.mean),
+        ]
+    } else {
+        Vec::new()
+    };
+    if !expressions.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for expression in &expressions {
+                formula_styled(ui, expression, 14.0, accent());
+            }
+        });
+    }
 }
 
 fn thermo_toggles_row(

@@ -75,6 +75,7 @@ const DIAGNOSED_COLUMNS: [&str; 4] = [
     "pressure",
     "kinetic_energy",
 ];
+const OPTIONAL_DIAGNOSED_COLUMNS: [&str; 1] = ["volume"];
 
 impl Study {
     fn add_condition(
@@ -124,6 +125,7 @@ impl Study {
             });
             run_files.push(file);
         }
+        drop_incomplete_optional_series(&mut series, seeds.len());
         let diagnostics = build_native_diagnostics(
             StudyKind::Sweep,
             DIAGNOSED_COLUMN,
@@ -333,6 +335,21 @@ fn finite_params(params: &BTreeMap<String, f32>) -> Result<SweepParams> {
         .collect()
 }
 
+/// Drops any optional observable that is missing from one or more seeds in a condition.
+fn drop_incomplete_optional_series(
+    series: &mut BTreeMap<String, Vec<DiagnosticSeriesInput>>,
+    expected_runs: usize,
+) {
+    for name in OPTIONAL_DIAGNOSED_COLUMNS {
+        if series
+            .get(name)
+            .is_some_and(|runs| runs.len() != expected_runs)
+        {
+            series.remove(name);
+        }
+    }
+}
+
 /// Adds the diagnosed columns of a thermodynamic series to `series`.
 fn read_series(
     path: &Path,
@@ -351,6 +368,15 @@ fn read_series(
     };
     let (step, time) = (column("step")?, column("time")?);
     let columns = DIAGNOSED_COLUMNS.map(column);
+    let mut optional: Vec<(&str, usize, Vec<f64>, bool)> = OPTIONAL_DIAGNOSED_COLUMNS
+        .into_iter()
+        .filter_map(|name| {
+            headers
+                .iter()
+                .position(|header| header == name)
+                .map(|idx| (name, idx, Vec::new(), true))
+        })
+        .collect();
     let (mut steps, mut times) = (Vec::new(), Vec::new());
     let mut values: [Vec<f64>; DIAGNOSED_COLUMNS.len()] = Default::default();
     let mut row = csv::StringRecord::new();
@@ -361,9 +387,17 @@ fn read_series(
             let column = *column.as_ref().map_err(|err| anyhow::anyhow!("{err}"))?;
             values.push(row[column].parse().with_context(context)?);
         }
+        for (_, col_idx, vals, complete) in &mut optional {
+            if *complete {
+                match row.get(*col_idx).and_then(|s| s.parse::<f64>().ok()) {
+                    Some(v) if v.is_finite() => vals.push(v),
+                    _ => *complete = false,
+                }
+            }
+        }
     }
     let file = path.file_name().unwrap_or_default().to_string_lossy();
-    for (name, values) in DIAGNOSED_COLUMNS.into_iter().zip(values) {
+    let mut push_series = |name: &str, vals: Vec<f64>| {
         series
             .entry(name.to_string())
             .or_default()
@@ -372,24 +406,20 @@ fn read_series(
                 file: file.to_string(),
                 steps: steps.clone(),
                 times: times.clone(),
-                values,
+                values: vals,
                 discard,
             });
+    };
+    for (name, vals) in DIAGNOSED_COLUMNS.into_iter().zip(values) {
+        push_series(name, vals);
+    }
+    for (name, _, vals, complete) in optional {
+        if complete {
+            push_series(name, vals);
+        }
     }
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn many_gpus_fit_into_the_record() {
-        let names: Vec<String> = (0..9).map(|i| format!("{i}{}", "x".repeat(70))).collect();
-        let named = |count: usize| name_gpus(&names[..count].iter().map(String::as_str).collect());
-        assert_eq!(named(0), None);
-        assert_eq!(named(2), Some(names[..2].join(", ")));
-        let many = named(9).unwrap();
-        assert!(many.ends_with(" and 6 more") && many.len() <= 256, "{many}");
-    }
-}
+mod tests;

@@ -6,9 +6,8 @@ mod tabs;
 mod tests;
 
 use super::{
-    results::Results,
+    results::{baseline::Baseline, Results, ResultsInput},
     tools::{Event, Tools},
-    tr,
 };
 use crate::ui::{
     file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
@@ -52,6 +51,7 @@ struct Worker {
 pub struct Panel {
     data: Option<Arc<Dataset>>,
     study: Option<Arc<Study>>,
+    baseline: Option<Baseline>,
     draft: Settings,
     checks: Checks,
     results: Results,
@@ -62,6 +62,7 @@ pub struct Panel {
     worker: Option<Worker>,
     error: Option<String>,
     saved: Option<PathBuf>,
+    pending_conformer: Option<PathBuf>,
     editing: bool,
     first: bool,
 }
@@ -84,6 +85,7 @@ impl Panel {
         Self {
             data: None,
             study: None,
+            baseline: None,
             draft: Settings::default(),
             checks: Checks::default(),
             results: Results::new(),
@@ -94,9 +96,13 @@ impl Panel {
             worker: None,
             error: None,
             saved: None,
+            pending_conformer: None,
             editing: false,
             first: true,
         }
+    }
+    pub fn take_conformer(&mut self) -> Option<PathBuf> {
+        self.pending_conformer.take()
     }
     pub fn busy(&self) -> bool {
         self.worker.is_some()
@@ -144,11 +150,17 @@ impl Panel {
             Ok(Outcome::Loaded(Arc::new(Dataset::load(source)?)))
         });
     }
+    fn pin_current_baseline(&mut self, l: UiLang) {
+        let Some(study) = &self.study else { return };
+        let label = l.tr(Msg::UmbrellaBaseline).to_owned();
+        self.baseline = Some(Baseline::from_profile(label, &study.profile));
+    }
+
     fn analyze(&mut self, ctx: &egui::Context) {
         let Some(data) = self.data.clone() else {
             return;
         };
-        let settings = self.draft;
+        let settings = self.draft.clone();
         self.spawn(ctx, true, move |cancel| {
             Ok(Outcome::Ready(Arc::new(data.analyze(settings, cancel)?)))
         });
@@ -186,16 +198,18 @@ impl Panel {
             Err(e) => self.error = Some(format!("{e:#}")),
             Ok(Outcome::Exported(path)) => self.saved = Some(path),
             Ok(Outcome::Loaded(data)) => {
-                self.draft = data.settings;
+                self.draft = data.settings.clone();
                 self.data = Some(data);
                 self.study = None;
+                self.results.reset_for_new_dataset();
                 self.checks = Checks::default();
                 self.analyze(ctx);
             }
             Ok(Outcome::Ready(study)) => {
-                self.results = Results::new();
+                let old = self.study.as_ref().map(|s| &s.profile);
+                self.results.reconcile(old, &study.profile);
+                self.checks.retain_compatible(&study);
                 self.study = Some(study);
-                self.checks = Checks::default();
             }
         }
     }
@@ -216,19 +230,25 @@ impl Panel {
                     self.tab = Tab::Landscape;
                     self.surface.attach(&path);
                 }
+                Event::OpenConformer(path) => {
+                    self.pending_conformer = Some(path);
+                }
                 Event::Csv(path) => self.load(ctx, Source::File(path)),
                 Event::Thinned(path) => {
+                    // Keep the prior unthinned profile pinned if no baseline is set.
+                    if self.baseline.is_none() {
+                        self.pin_current_baseline(l);
+                    }
                     // Preserve the exact grid used by PyMBAR. The original
                     // sidecar remains tied to the unthinned input.
-                    let settings = self.draft;
+                    let mut settings = self.draft.clone();
+                    settings.bootstrap = false;
+                    settings.clear_subset();
                     self.tab = Tab::Wham;
                     self.first = false;
                     self.spawn(ctx, false, move |_| {
                         let mut data = Dataset::load(Source::File(path))?;
-                        data.settings = Settings {
-                            bootstrap: false,
-                            ..settings
-                        };
+                        data.settings = settings;
                         Ok(Outcome::Loaded(Arc::new(data)))
                     });
                 }
@@ -286,14 +306,33 @@ impl Panel {
     }
 
     fn chart(&mut self, ui: &mut Ui, l: UiLang) {
-        if let Some(s) = &self.study {
-            self.results.show(
-                ui,
-                l,
-                &s.profile,
-                self.checks.mbar.as_deref(),
-                self.checks.analytic.as_deref(),
-            );
+        if let Some(s) = self.study.clone() {
+            let all_windows: &[String] = self
+                .data
+                .as_ref()
+                .map(|d| d.window_labels.as_slice())
+                .unwrap_or(&[]);
+            let input = ResultsInput {
+                profile: &s.profile,
+                histograms: &s.histograms,
+                mbar: self.checks.mbar.as_deref(),
+                analytic: self.checks.analytic.as_deref(),
+                baseline: self.baseline.as_ref(),
+                all_windows,
+                excluded: &self.draft.excluded,
+            };
+            let action = self.results.show(ui, l, &input);
+            if action.pin_baseline {
+                self.pin_current_baseline(l);
+            }
+            if action.clear_baseline {
+                self.baseline = None;
+            }
+            if let Some(label) = action.toggle_window {
+                if !self.draft.excluded.remove(&label) {
+                    self.draft.excluded.insert(label);
+                }
+            }
         } else if self.worker.is_some() {
             ui.centered_and_justified(|ui| {
                 ui.spinner();
@@ -315,13 +354,18 @@ impl Panel {
                 .id_salt("umbrella-tools")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let input = self.data.as_ref().map(|d| d.csv.as_path());
+                    let input = self
+                        .study
+                        .as_ref()
+                        .filter(|s| s.settings == self.draft && s.subsetted)
+                        .map(|s| s.effective_csv.as_path())
+                        .or_else(|| self.data.as_ref().map(|d| d.csv.as_path()));
                     let profile = self
                         .study
                         .as_ref()
                         .filter(|s| s.settings == self.draft)
                         .map(|s| s.path.as_path());
-                    let s = self.draft;
+                    let s = &self.draft;
                     if self.tools.is_landscape() {
                         self.surface.tool_source(ui, l);
                     } else if let Some(data) = self.data.as_ref() {

@@ -22,7 +22,7 @@ LAB_OBSERVABLE_SUMMARY_FLOAT_FIELDS = (
     "mean_g",
 )
 LAB_WARNING_RE = re.compile(r"[a-z0-9_:-]{1,64}")
-METRIC_RE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+METRIC_RE = re.compile(r"\A[A-Za-z0-9_.#-]{1,128}\Z")
 
 
 def _require(condition: object) -> None:
@@ -210,6 +210,51 @@ def lab_drift_seeds_from_study(study_json: dict[str, Any], cond_indices: list[in
         for obs_key in LAB_OBSERVABLE_KEYS:
             _drift_seeds_for_observable(eq.get(obs_key), drift_seeds)
     return sorted(drift_seeds)
+
+
+def _collect_observable_drift(obs: object, drift_seeds: set[int]) -> tuple[bool, bool]:
+    if not isinstance(obs, dict):
+        return False, False
+    has_data = False
+    any_drift = False
+    obs_flag = obs.get("any_drift_significant")
+    _require(obs_flag is None or type(obs_flag) is bool)
+    if type(obs_flag) is bool:
+        has_data = True
+        any_drift = obs_flag
+    seeds = obs.get("seeds")
+    if isinstance(seeds, list):
+        for entry in seeds:
+            if not isinstance(entry, dict) or "drift_significant" not in entry:
+                continue
+            flag = entry["drift_significant"]
+            _require(type(flag) is bool)
+            has_data = True
+            if flag:
+                any_drift = True
+                seed = entry.get("seed")
+                if type(seed) is int and seed >= 0:
+                    drift_seeds.add(seed)
+    return has_data, any_drift
+
+
+def lab_condition_caveats(study_json: dict[str, Any], idx: int) -> dict[str, Any] | None:
+    eq = _study_condition_equilibration(study_json, idx)
+    if eq is None:
+        return None
+    drift_seeds: set[int] = set()
+    has_data = False
+    any_drift = False
+    for obs_key in LAB_OBSERVABLE_KEYS:
+        obs_has_data, obs_any_drift = _collect_observable_drift(eq.get(obs_key), drift_seeds)
+        has_data = has_data or obs_has_data
+        any_drift = any_drift or obs_any_drift
+    if not has_data:
+        return None
+    return dict(
+        any_drift_significant=any_drift,
+        runs_with_drift=len(drift_seeds),
+    )
 
 
 def _resolve_condition_caveat(

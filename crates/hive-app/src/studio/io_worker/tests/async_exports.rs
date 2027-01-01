@@ -1,10 +1,17 @@
+mod ordering;
+mod recording;
+
 use super::*;
 use crate::export_helpers::selection::ExportSelectionContext;
 use crate::export_helpers::{build_studio_export_bundle, save_xyz};
 use crate::studio::sim_backend::SimulationBackend;
 use hive_core::RuntimeOverrides;
 
-fn make_live_session(step: u64, n: usize, fail_readbacks: bool) -> StudioSession<MockSimBackend> {
+pub(super) fn make_live_session(
+    step: u64,
+    n: usize,
+    fail_readbacks: bool,
+) -> StudioSession<MockSimBackend> {
     let preset = &builtin_presets()[0];
     let state = StudioState::from_yaml(preset.yaml, None, None, 1, UiLang::En).unwrap();
     let snap = MockSimBackend::snapshot_for_config(state.sim.effective_config(), n, step);
@@ -251,6 +258,166 @@ fn stale_sim_epoch_does_not_overwrite_analytics_cache() {
 }
 
 #[test]
+fn older_same_epoch_export_does_not_overwrite_live_stats_cache_or_order_history() {
+    let mut session = make_live_session(10, 16, true);
+    let newer_snap = session.analytics.cached_snapshot.clone().unwrap();
+    let newer_stats = GpuStatsOut {
+        sum_virial: 99.5,
+        ..Default::default()
+    };
+    session.analytics.last_stats = newer_stats;
+    session.analytics.cache.last_heavy_step = Some(10);
+    let expected_order_history = vec![[0.0, 0.25], [newer_snap.sim_time, 0.75]];
+    session.analytics.cache.order_history = expected_order_history.clone();
+
+    let before_vel_gen = session.analytics.cache.velocity_gen;
+    let before_rdf_gen = session.analytics.cache.rdf_gen;
+    let before_order_gen = session.analytics.cache.order_gen;
+    let before_density_gen = session.analytics.cache.density_gen;
+    let before_cluster_gen = session.analytics.cache.cluster_gen;
+
+    let ctx = egui::Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("delayed_same_epoch.json");
+
+    IoWorker::apply_dialog_outcome(
+        DialogOutcome::Selected {
+            kind: DialogKind::ExportJson,
+            path: path.clone(),
+        },
+        &ctx,
+        &mut session,
+        |_, _, _, _| Ok(Vec::new()),
+    );
+
+    // Deliver a delayed readback from an earlier step in the same sim_epoch.
+    let older_snap =
+        MockSimBackend::snapshot_for_config(session.state.sim.effective_config(), 16, 5);
+    let older_stats = GpuStatsOut {
+        sum_virial: 11.25,
+        ..Default::default()
+    };
+    let raw = raw_readback_from_snapshot(
+        &older_snap,
+        session.sim.current_buffer_generation(),
+        older_stats,
+    );
+    session.sim.enqueue_async_snapshot(raw);
+    drain_exports_for_test(&mut session, &ctx);
+
+    assert!(path.exists(), "delayed export must still write its output");
+    assert_eq!(
+        session.state.chrome.toasts.last().map(|t| t.kind),
+        Some(ToastKind::Success),
+        "delayed export must still emit its completion toast"
+    );
+    assert_eq!(
+        session.analytics.last_stats.sum_virial, newer_stats.sum_virial,
+        "older same-epoch export must not overwrite newer last_stats"
+    );
+    assert_eq!(session.analytics.last_committed_step(), Some(10));
+    assert_eq!(session.analytics.cache.last_heavy_step, Some(10));
+    assert_eq!(
+        session.analytics.cache.order_history, expected_order_history,
+        "older same-epoch export must not clear or roll back order_history"
+    );
+    assert_eq!(session.analytics.cache.velocity_gen, before_vel_gen);
+    assert_eq!(session.analytics.cache.rdf_gen, before_rdf_gen);
+    assert_eq!(session.analytics.cache.order_gen, before_order_gen);
+    assert_eq!(session.analytics.cache.density_gen, before_density_gen);
+    assert_eq!(session.analytics.cache.cluster_gen, before_cluster_gen);
+}
+
+#[test]
+fn older_export_blocked_by_last_heavy_step_even_ahead_of_committed_step() {
+    let mut session = make_live_session(5, 16, true);
+    let heavy_snap =
+        MockSimBackend::snapshot_for_config(session.state.sim.effective_config(), 16, 10);
+    session.analytics.cache.last_heavy_step = Some(10);
+    let expected_order_history = vec![[0.0, 0.25], [heavy_snap.sim_time, 0.8]];
+    session.analytics.cache.order_history = expected_order_history.clone();
+    let before_rdf_gen = session.analytics.cache.rdf_gen;
+    let before_order_gen = session.analytics.cache.order_gen;
+
+    let ctx = egui::Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("behind_heavy_watermark.json");
+
+    IoWorker::apply_dialog_outcome(
+        DialogOutcome::Selected {
+            kind: DialogKind::ExportJson,
+            path: path.clone(),
+        },
+        &ctx,
+        &mut session,
+        |_, _, _, _| Ok(Vec::new()),
+    );
+
+    // Step 7 is ahead of last_committed_step (5) but behind last_heavy_step (10).
+    let mid_snap = MockSimBackend::snapshot_for_config(session.state.sim.effective_config(), 16, 7);
+    let raw = raw_readback_from_snapshot(
+        &mid_snap,
+        session.sim.current_buffer_generation(),
+        GpuStatsOut::default(),
+    );
+    session.sim.enqueue_async_snapshot(raw);
+    drain_exports_for_test(&mut session, &ctx);
+
+    assert!(path.exists());
+    assert_eq!(session.analytics.cache.last_heavy_step, Some(10));
+    assert_eq!(
+        session.analytics.cache.order_history,
+        expected_order_history
+    );
+    assert_eq!(session.analytics.cache.rdf_gen, before_rdf_gen);
+    assert_eq!(session.analytics.cache.order_gen, before_order_gen);
+}
+
+#[test]
+fn same_step_paused_export_hydrates_missing_analytics_cache_fields() {
+    let mut session = make_live_session(5, 16, true);
+    session.state.sim.paused = true;
+    let snap = session.analytics.cached_snapshot.clone().unwrap();
+    session.analytics.cache.rdf = None;
+    session.analytics.cache.order = None;
+    session.analytics.cache.last_heavy_step = None;
+    let existing_history = vec![[0.0, 0.2], [snap.sim_time, 0.6]];
+    session.analytics.cache.order_history = existing_history.clone();
+    assert_eq!(session.analytics.last_committed_step(), Some(5));
+
+    let ctx = egui::Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paused_same_step.json");
+
+    IoWorker::apply_dialog_outcome(
+        DialogOutcome::Selected {
+            kind: DialogKind::ExportJson,
+            path: path.clone(),
+        },
+        &ctx,
+        &mut session,
+        |_, _, _, _| Ok(Vec::new()),
+    );
+    drain_exports_for_test(&mut session, &ctx);
+
+    assert!(path.exists());
+    assert!(
+        session.analytics.cache.rdf.is_some(),
+        "same-step paused export should hydrate missing RDF"
+    );
+    assert!(
+        session.analytics.cache.order.is_some(),
+        "same-step paused export should hydrate missing order metrics"
+    );
+    assert_eq!(session.analytics.cache.last_heavy_step, Some(5));
+    assert_eq!(
+        session.analytics.cache.order_history, existing_history,
+        "same-step hydration must preserve existing order_history at the same sim_time"
+    );
+    assert_eq!(session.analytics.last_committed_step(), Some(5));
+}
+
+#[test]
 fn duplicate_dialog_kind_is_blocked_while_export_is_pending() {
     let mut session = make_live_session(3, 8, true);
     let ctx = egui::Context::default();
@@ -317,167 +484,4 @@ fn save_png_and_csv_dispatch_asynchronously() {
     assert!(csv_path.exists());
     let decoded = image::open(&png_path).unwrap().to_rgba8();
     assert_eq!(decoded.dimensions(), (1920, 1080));
-}
-
-#[test]
-fn recording_finalize_and_flush_for_exit_drain_cleanly() {
-    let mut session = make_live_session(1, 8, false);
-    let ctx = egui::Context::default();
-    let dir = tempfile::tempdir().unwrap();
-    let rec_dir = dir.path().join("rec");
-    std::fs::create_dir_all(&rec_dir).unwrap();
-
-    IoWorker::apply_dialog_outcome(
-        DialogOutcome::Selected {
-            kind: DialogKind::PickRecordingDir,
-            path: rec_dir.clone(),
-        },
-        &ctx,
-        &mut session,
-        |_, _, _, _| Ok(Vec::new()),
-    );
-    assert!(session.state.runtime.is_recording());
-
-    // Stop recording should return quickly without blocking, and drain via poll_draining_recordings.
-    let t0 = Instant::now();
-    assert!(session.io.stop_recording(&mut session.state));
-    assert!(
-        t0.elapsed() < Duration::from_millis(50),
-        "stop_recording must not block the UI thread"
-    );
-    assert!(session.io.has_draining_recordings());
-    drain_exports_for_test(&mut session, &ctx);
-    assert!(!session.io.has_draining_recordings());
-
-    // Start a second recording and a pending export, then verify flush_for_exit drains both.
-    let rec_dir_2 = dir.path().join("rec2");
-    std::fs::create_dir_all(&rec_dir_2).unwrap();
-    IoWorker::apply_dialog_outcome(
-        DialogOutcome::Selected {
-            kind: DialogKind::PickRecordingDir,
-            path: rec_dir_2.clone(),
-        },
-        &ctx,
-        &mut session,
-        |_, _, _, _| Ok(Vec::new()),
-    );
-    let yaml_path = dir.path().join("exit_flush.yml");
-    IoWorker::apply_dialog_outcome(
-        DialogOutcome::Selected {
-            kind: DialogKind::SaveYaml,
-            path: yaml_path.clone(),
-        },
-        &ctx,
-        &mut session,
-        |_, _, _, _| Ok(Vec::new()),
-    );
-    session.io.flush_for_exit();
-    assert!(yaml_path.exists());
-}
-
-#[test]
-fn recording_reports_error_toast_with_written_and_dropped_counts_and_drains_tail() {
-    let mut session = make_live_session(1, 8, false);
-    let ctx = egui::Context::default();
-    let dir = tempfile::tempdir().unwrap();
-    let rec_dir = dir.path().join("rec_drops");
-    std::fs::create_dir_all(&rec_dir).unwrap();
-
-    IoWorker::apply_dialog_outcome(
-        DialogOutcome::Selected {
-            kind: DialogKind::PickRecordingDir,
-            path: rec_dir.clone(),
-        },
-        &ctx,
-        &mut session,
-        |_, _, _, _| Ok(Vec::new()),
-    );
-    let (paused_worker, gate) = PngEncodeWorker::spawn_paused(1).expect("spawn paused worker");
-    session.io.set_recording_worker_for_test(paused_worker);
-
-    let frame = hive_gpu::CompletedFrame {
-        width: 2,
-        height: 2,
-        pixels: [90u8, 140, 200, 255].repeat(4),
-    };
-    // First frame fills the capacity-1 worker; second frame hits QueueFull and is counted as dropped.
-    session.io.enqueue_captured_frames(
-        &mut session.state,
-        vec![frame.clone(), frame.clone()],
-        None,
-    );
-    // Queue an in-flight tail frame in the staging ring while the worker channel is still full.
-    session.io.push_test_ring_frame(frame);
-
-    let t0 = Instant::now();
-    assert!(session.io.stop_recording(&mut session.state));
-    assert!(
-        t0.elapsed() < Duration::from_millis(50),
-        "stop_recording must stay non-blocking even when channel is full with tail frames"
-    );
-    drop(gate);
-    drain_exports_for_test(&mut session, &ctx);
-
-    assert!(rec_dir.join("frame_00000.png").exists());
-    assert!(rec_dir.join("frame_00001.png").exists());
-    assert!(!rec_dir.join("frame_00002.png").exists());
-
-    let toast = session
-        .state
-        .chrome
-        .toasts
-        .last()
-        .expect("summary toast should be emitted");
-    assert_eq!(toast.kind, ToastKind::Error);
-    assert!(
-        toast.text.contains('2') && toast.text.contains("1 dropped"),
-        "expected toast with written=2 and dropped=1, got: {}",
-        toast.text
-    );
-}
-
-#[test]
-fn flush_for_exit_drains_inflight_tail_frames_and_clears_ring_without_worker() {
-    let mut session = make_live_session(1, 8, false);
-    let ctx = egui::Context::default();
-    let dir = tempfile::tempdir().unwrap();
-    let rec_dir = dir.path().join("rec_exit_tail");
-    std::fs::create_dir_all(&rec_dir).unwrap();
-
-    IoWorker::apply_dialog_outcome(
-        DialogOutcome::Selected {
-            kind: DialogKind::PickRecordingDir,
-            path: rec_dir.clone(),
-        },
-        &ctx,
-        &mut session,
-        |_, _, _, _| Ok(Vec::new()),
-    );
-    session.io.set_recording_max_frames_for_test(3);
-
-    let frame = hive_gpu::CompletedFrame {
-        width: 2,
-        height: 2,
-        pixels: [110u8, 160, 210, 255].repeat(4),
-    };
-    session
-        .io
-        .enqueue_captured_frames(&mut session.state, vec![frame.clone()], None);
-    // Queue 3 tail frames in the ring; max_frames = 3 means only 2 tail frames should be written.
-    session.io.push_test_ring_frame(frame.clone());
-    session.io.push_test_ring_frame(frame.clone());
-    session.io.push_test_ring_frame(frame.clone());
-
-    session.io.flush_for_exit();
-    assert_eq!(session.io.test_ring_len(), 0);
-    assert!(rec_dir.join("frame_00000.png").exists());
-    assert!(rec_dir.join("frame_00001.png").exists());
-    assert!(rec_dir.join("frame_00002.png").exists());
-    assert!(!rec_dir.join("frame_00003.png").exists());
-
-    // When no recording worker is active, flush_for_exit still clears the ring.
-    session.io.push_test_ring_frame(frame);
-    assert_eq!(session.io.test_ring_len(), 1);
-    session.io.flush_for_exit();
-    assert_eq!(session.io.test_ring_len(), 0);
 }

@@ -1,14 +1,19 @@
 use super::super::{Mode, Msg, UiLang};
-use super::plot;
-use crate::ui::theme::*;
-use egui::{RichText, Ui};
+use super::{plot, table};
+use crate::ui::{glass, theme::*};
+use egui::Ui;
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub(super) struct Display {
-    trace: Option<usize>,
-    metric: usize,
-    grouped: bool,
+    pub(super) condition: Option<String>,
+    pub(super) selected_traces: BTreeSet<usize>,
+    pub(super) selected_conditions: BTreeSet<String>,
+    pub(super) metric: usize,
+    pub(super) grouped: bool,
+    pub(super) reset_plot: bool,
+    pub(super) table: table::TableState,
 }
 
 impl Display {
@@ -19,42 +24,163 @@ impl Display {
                 .is_some_and(|rs| rs.iter().all(|row| row["measured_h2_mmol"].is_null()));
         Self {
             metric: usize::from(ideal),
+            reset_plot: true,
             ..Self::default()
         }
     }
 
-    fn plot_controls(&mut self, ui: &mut Ui, l: UiLang, mode: Mode, rows: &[Value]) {
+    fn plot_controls(&mut self, ui: &mut Ui, l: UiLang, mode: Mode, data: &Value) {
         let options = plot::metrics(mode, l);
+        if self.metric >= options.len() {
+            self.metric = 0;
+        }
+        let conditions: Vec<&str> = data["conditions"]
+            .as_array()
+            .map(|cs| cs.iter().filter_map(|c| c["condition"].as_str()).collect())
+            .unwrap_or_default();
         ui.horizontal_wrapped(|ui| {
             for (i, (_, caption)) in options.iter().enumerate() {
-                ui.selectable_value(&mut self.metric, i, *caption);
+                if ui.selectable_value(&mut self.metric, i, *caption).clicked() {
+                    self.reset_plot = true;
+                }
             }
-            let all = l.tr(Msg::EnergyAll);
-            let title = self
-                .trace
-                .map(|i| plot::series_label(&rows[i], l, i))
-                .unwrap_or_else(|| all.to_owned());
-            egui::ComboBox::from_id_salt("energy-trace")
-                .width(164.)
-                .selected_text(title)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.trace, None, all);
-                    egui::ScrollArea::vertical().max_height(225.).show_rows(
-                        ui,
-                        ui.spacing().interact_size.y,
-                        rows.len(),
-                        |ui, range| {
-                            for i in range {
-                                ui.selectable_value(
-                                    &mut self.trace,
-                                    Some(i),
-                                    plot::series_label(&rows[i], l, i),
-                                );
-                            }
-                        },
-                    );
-                });
+            if mode != Mode::Transport && !conditions.is_empty() {
+                let all_cond = l.tr(Msg::EnergyAllConditions);
+                let current = self.condition.as_deref().unwrap_or(all_cond).to_owned();
+                let prev = self.condition.clone();
+                let label = l.tr(Msg::BundleCondition);
+                let inner = labeled_combo_box(
+                    ui,
+                    label,
+                    ("energy-condition", mode),
+                    current,
+                    Some(156.),
+                    |ui| {
+                        ui.selectable_value(&mut self.condition, None, all_cond);
+                        for cond in &conditions {
+                            ui.selectable_value(
+                                &mut self.condition,
+                                Some((*cond).to_owned()),
+                                *cond,
+                            );
+                        }
+                    },
+                );
+                glass::a11y_name(&inner.response, label);
+                if self.condition != prev {
+                    self.selected_traces.clear();
+                    self.selected_conditions.clear();
+                    self.table.page = 0;
+                    self.reset_plot = true;
+                }
+            }
+            if (!self.selected_traces.is_empty() || !self.selected_conditions.is_empty())
+                && ui.button(l.tr(Msg::EnergyAll)).clicked()
+            {
+                self.selected_traces.clear();
+                self.selected_conditions.clear();
+                self.reset_plot = true;
+            }
+            if ui.button(l.tr(Msg::ZaoReset)).clicked() {
+                self.reset_plot = true;
+            }
         });
+    }
+
+    pub(super) fn show_transport_preview(
+        &mut self,
+        ui: &mut Ui,
+        l: UiLang,
+        preview: &super::super::transport::Preview,
+    ) -> Option<(f64, f64)> {
+        let mut apply_window = None;
+        let height = (ui.available_height() * 0.62).clamp(220., 440.);
+        egui::ScrollArea::vertical()
+            .id_salt("energy-transport-preview")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                card_frame(false).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.colored_label(
+                        amber(),
+                        egui::RichText::new(l.tr(Msg::EnergyPreviewTitle)).strong(),
+                    );
+                    ui.add_space(4.);
+                    ui.label(format!(
+                        "{}: [{:.4}, {:.4}] (n = {}) · [{:.4}, {:.4}]",
+                        l.tr(Msg::EnergyPreviewSpan),
+                        preview.min_lag,
+                        preview.max_lag,
+                        preview.n_lags,
+                        preview.requested_start,
+                        preview.requested_stop,
+                    ));
+                    ui.add_space(6.);
+                    if let Some((start, stop)) = preview.suggested_window {
+                        ui.horizontal_wrapped(|ui| {
+                            let label = format!(
+                                "{} [{:.4}, {:.4}]",
+                                l.tr(Msg::EnergyApplyWindow),
+                                start,
+                                stop
+                            );
+                            if ui
+                                .add(
+                                    egui::Button::new(egui::RichText::new(label).strong())
+                                        .fill(accent_dim()),
+                                )
+                                .clicked()
+                            {
+                                apply_window = Some((start, stop));
+                            }
+                        });
+                    } else {
+                        ui.colored_label(rose(), l.tr(Msg::EnergyPreviewTooShort));
+                    }
+                });
+                ui.add_space(8.);
+                card_frame(false).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    self.plot_controls(ui, l, Mode::Transport, &preview.data);
+                    ui.add_space(6.);
+                    let metric = plot::metrics(Mode::Transport, l)[self.metric];
+                    let mut plot_view = plot::PlotView {
+                        mode: Mode::Transport,
+                        data: &preview.data,
+                        metric,
+                        condition: None,
+                        selected_traces: &mut self.selected_traces,
+                        selected_conditions: &mut self.selected_conditions,
+                        reset_view: &mut self.reset_plot,
+                        height,
+                    };
+                    plot::show(ui, l, &mut plot_view);
+                });
+            });
+        apply_window
+    }
+
+    fn apply_row_action(&mut self, action: table::RowAction) {
+        match action {
+            table::RowAction::None => {}
+            table::RowAction::ToggleTrace(idx) => {
+                if !self.selected_traces.remove(&idx) {
+                    self.selected_traces.insert(idx);
+                }
+                self.reset_plot = true;
+            }
+            table::RowAction::ToggleCondition(cond) => {
+                if self.condition.as_deref() == Some(cond.as_str()) {
+                    self.condition = None;
+                } else {
+                    self.condition = Some(cond);
+                }
+                self.selected_traces.clear();
+                self.selected_conditions.clear();
+                self.table.page = 0;
+                self.reset_plot = true;
+            }
+        }
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, l: UiLang, mode: Mode, data: &Value) {
@@ -79,16 +205,31 @@ impl Display {
                 ui.add_space(6.);
                 card_frame(false).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    self.plot_controls(ui, l, mode, rows);
+                    self.plot_controls(ui, l, mode, data);
                     ui.add_space(6.);
                     let metric = plot::metrics(mode, l)[self.metric];
-                    plot::show(ui, l, mode, data, metric, self.trace, height);
+                    let mut plot_view = plot::PlotView {
+                        mode,
+                        data,
+                        metric,
+                        condition: self.condition.as_deref(),
+                        selected_traces: &mut self.selected_traces,
+                        selected_conditions: &mut self.selected_conditions,
+                        reset_view: &mut self.reset_plot,
+                        height,
+                    };
+                    plot::show(ui, l, &mut plot_view);
                 });
                 ui.add_space(8.);
                 ui.horizontal_wrapped(|ui| {
                     if mode != Mode::Transport {
+                        let prev_grouped = self.grouped;
                         ui.selectable_value(&mut self.grouped, false, l.tr(Msg::EnergyRaw));
                         ui.selectable_value(&mut self.grouped, true, l.tr(Msg::EnergyGroups));
+                        if self.grouped != prev_grouped {
+                            self.table.page = 0;
+                            self.table.sort_col = None;
+                        }
                     } else {
                         ui.strong(l.tr(Msg::EnergyFit));
                     }
@@ -98,16 +239,24 @@ impl Display {
                 } else {
                     rows
                 };
-                let records = match self.trace {
-                    Some(index) if self.grouped => records
-                        .iter()
-                        .find(|r| r["condition"] == rows[index]["condition"])
-                        .map_or(&[][..], std::slice::from_ref),
-                    Some(index) => std::slice::from_ref(&rows[index]),
-                    None => records.as_slice(),
-                };
-                let columns = columns(mode, l, self.grouped, data["options"]["project"] == true);
-                table(ui, l, records, &columns);
+                let cols = columns(mode, l, self.grouped, data["options"]["project"] == true);
+                let action = table::show(
+                    ui,
+                    l,
+                    table::TableView {
+                        rows: records,
+                        columns: &cols,
+                        grouped: self.grouped,
+                        condition: if self.grouped {
+                            None
+                        } else {
+                            self.condition.as_deref()
+                        },
+                        selected_traces: &self.selected_traces,
+                        state: &mut self.table,
+                    },
+                );
+                self.apply_row_action(action);
                 if let Some(warnings) = data["warnings"].as_array().filter(|w| !w.is_empty()) {
                     ui.add_space(6.);
                     ui.colored_label(amber(), l.tr(Msg::EnergyChecks));
@@ -122,9 +271,17 @@ impl Display {
     }
 }
 
-type Column = (&'static str, &'static str);
+#[cfg(test)]
+pub(super) fn columns_for_test(
+    mode: Mode,
+    l: UiLang,
+    groups: bool,
+    project: bool,
+) -> Vec<table::Column> {
+    columns(mode, l, groups, project)
+}
 
-fn columns(mode: Mode, l: UiLang, groups: bool, project: bool) -> Vec<Column> {
+fn columns(mode: Mode, l: UiLang, groups: bool, project: bool) -> Vec<table::Column> {
     let mut cols = vec![("condition", l.tr(Msg::EnergyGroup))];
     match (mode, groups) {
         (Mode::Hydrogen, false) => cols.extend([
@@ -202,58 +359,4 @@ fn columns(mode: Mode, l: UiLang, groups: bool, project: bool) -> Vec<Column> {
         }
     }
     cols
-}
-
-fn table(ui: &mut Ui, l: UiLang, rows: &[Value], columns: &[Column]) {
-    egui::ScrollArea::horizontal()
-        .id_salt("energy-table")
-        .show(ui, |ui| {
-            egui::Grid::new(("energy-grid", columns))
-                .striped(true)
-                .spacing([16., 8.])
-                .show(ui, |ui| {
-                    for (_, title) in columns {
-                        ui.label(RichText::new(*title).strong().color(text_secondary()));
-                    }
-                    ui.end_row();
-                    for row in rows.iter().take(100) {
-                        for (key, _) in columns {
-                            let value = if *key == "component" {
-                                plot::label(row, l)
-                            } else if matches!(*key, "km_status" | "projection_status") {
-                                super::messages::status(l, row[*key].as_str().unwrap_or("—"))
-                            } else {
-                                format_value(&row[*key])
-                            };
-                            ui.label(RichText::new(value).size(14.));
-                        }
-                        ui.end_row();
-                    }
-                });
-        });
-    if rows.len() > 100 {
-        ui.weak(format!(
-            "100 / {} · summary.csv · conditions.csv",
-            rows.len()
-        ));
-    }
-}
-
-fn format_value(v: &Value) -> String {
-    match v {
-        Value::Null => "—".to_owned(),
-        Value::String(s) => s.chars().take(60).collect(),
-        Value::Number(n) if n.is_f64() => {
-            let x = n.as_f64().unwrap_or_default();
-            if x != 0. && !(0.001..1e6).contains(&x.abs()) {
-                format!("{x:.4e}")
-            } else {
-                format!("{x:.6}")
-                    .trim_end_matches('0')
-                    .trim_end_matches('.')
-                    .to_owned()
-            }
-        }
-        _ => v.to_string(),
-    }
 }

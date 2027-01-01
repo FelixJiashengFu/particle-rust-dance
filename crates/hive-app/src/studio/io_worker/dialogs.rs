@@ -55,7 +55,8 @@ pub(super) fn dialog_spec(kind: DialogKind, lang: UiLang) -> FileDialogSpec {
         | DialogKind::ExportStructureFactorCsv
         | DialogKind::ExportDensityProfileCsv
         | DialogKind::ExportMaterialsCsv
-        | DialogKind::ExportMixingCsv => {
+        | DialogKind::ExportMixingCsv
+        | DialogKind::ExportSweepSummaryCsv => {
             let file_name = match kind {
                 DialogKind::ExportSpeedsCsv => "speeds.csv",
                 DialogKind::ExportRdfCsv => "rdf.csv",
@@ -64,6 +65,7 @@ pub(super) fn dialog_spec(kind: DialogKind, lang: UiLang) -> FileDialogSpec {
                 DialogKind::ExportStructureFactorCsv => "structure_factor.csv",
                 DialogKind::ExportMaterialsCsv => "material_morphology.csv",
                 DialogKind::ExportMixingCsv => "mixing.csv",
+                DialogKind::ExportSweepSummaryCsv => "sweep_summary.csv",
                 _ => "density_profile.csv",
             };
             FileDialogSpec::save_file(file_name).with_filter("CSV", &["csv"])

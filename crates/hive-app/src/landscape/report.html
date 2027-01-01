@@ -6,21 +6,25 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Free-energy landscape · Particle/Dance</title>
 <style>
+__HIVE_CSS_TOKENS__
+__HIVE_REPORT_A11Y_CSS__
 :root{--ink:#142e3d;--muted:#536b75;--line:#d8e2e2;--sea:#006e6c;--wash:#f0f6f5;--paper:white}
 *{box-sizing:border-box}
-body{margin:0;background:var(--wash);color:var(--ink);font:15px/1.48 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+body{margin:0;background:var(--wash);color:var(--ink);font:var(--hive-font-size)/1.48 var(--hive-font-sans);font-variant-numeric:tabular-nums}
 header{background:#123242;color:white}
-nav,main{max-width:1192px;margin:auto;padding:0 28px}
+nav,main,footer{max-width:1192px;margin:auto;padding:0 28px}
 nav,.row,.modes,.legend,.note{display:flex;align-items:center;gap:12px}
 nav{min-height:57px;font-weight:650;letter-spacing:.02em}
 nav small{font-weight:400;color:#b1d0d3;margin-right:auto}
-button{font:inherit;font-size:13px;border:1px solid var(--line);border-radius:6px;padding:7px 12px;cursor:pointer;color:inherit;background:var(--paper)}
+button,select{font:inherit;font-size:13px;border:1px solid var(--a11y-control-border);border-radius:6px;padding:7px 12px;cursor:pointer;color:inherit;background:var(--paper)}
 button:hover{background:var(--wash)}
 button[aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
-button:focus-visible,canvas:focus-visible,summary:focus-visible{outline:3px solid #dd8614;outline-offset:3px}
-nav button{background:none;border-color:#73939b;margin-left:auto}
-nav button:hover{background:#204855}
-main{padding-block:27px 42px}
+nav select:focus-visible{outline-color:#f2a23a}
+nav select{background:#123242;color:white;border-color:#73939b;margin-left:auto}
+nav select:hover{background:#204855}
+nav select option{background:var(--paper);color:var(--ink)}
+main{padding-block:27px 14px}
+footer{padding-bottom:42px}
 h1,h2,h3,p,dl,dd{margin:0}
 h1{font-size:clamp(24px,3vw,34px);font-weight:630;line-height:1.25;letter-spacing:-.025em}
 h2{font-size:17px;font-weight:650}
@@ -74,13 +78,13 @@ code{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
  aside:has(#compare[hidden]){grid-template-columns:1fr}
 }
 @media(max-width:590px){
- main,nav{padding-inline:14px}main{padding-top:18px}nav small{display:none}
+ main,nav,footer{padding-inline:14px}main{padding-top:18px}nav small{display:none}
  .stats,.diagnostics{grid-template-columns:1fr 1fr}
  aside{grid-template-columns:1fr}.stats dd{font-size:21px}article,section,details{padding:13px}
  .modes button{padding-inline:8px}canvas{aspect-ratio:1}.legend{gap:5px}
 }
 @media print{
- body{background:white;print-color-adjust:exact}nav button,.modes,.note,#cursor{display:none}
+ body{background:white;print-color-adjust:exact}nav select,.modes,.note,#cursor{display:none}
  main{padding:12px}article,section{break-inside:avoid}.main{grid-template-columns:1fr 235px}
  aside{grid-template-columns:1fr}article,section{padding:10px}
 }
@@ -93,49 +97,56 @@ code{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 <ellipse cx="17" cy="17" rx="16" ry="8"/><ellipse cx="17" cy="17" rx="9" ry="4"/>
 </g><circle fill="#ffcf77" cx="24" cy="5" r="3"/><circle fill="#fff" cx="16" cy="18" r="2"/>
 </svg>
-Particle/Dance <small id="version"></small><button id="language">中文</button>
+Particle/Dance <small id="version"></small>
+<select id="language" aria-label="Switch language" title="Switch language (English / 中文 / Українська / Français / Deutsch)" autocomplete="off">
+  <option lang="en" value="en">English</option>
+  <option lang="zh" value="zh">简体中文</option>
+  <option lang="uk" value="uk">Українська</option>
+  <option lang="fr" value="fr">Français</option>
+  <option lang="de" value="de">Deutsch</option>
+</select>
 </nav></header>
 <main>
-<h1 data-zh="二维自由能面">Free-energy landscape</h1>
+<h1 data-t="title">Free-energy landscape</h1>
 <p class="source" id="source"></p>
 <dl class="stats">
-<div><dt data-zh="观测数">Observations</dt><dd id="count"></dd></div>
-<div><dt data-zh="权重有效样本量">Kish weight ESS</dt><dd id="ess"></dd></div>
-<div><dt data-zh="有正权重的网格">Occupied cells</dt><dd id="occupied"></dd></div>
-<div><dt data-zh="前后半程总变差距离">Split total variation</dt><dd id="tv"></dd></div>
+<div><dt data-t="observations">Observations</dt><dd id="count"></dd></div>
+<div><dt data-t="kishWeightEss">Kish weight ESS</dt><dd id="ess"></dd></div>
+<div><dt data-t="occupiedCells">Occupied cells</dt><dd id="occupied"></dd></div>
+<div><dt data-t="splitTv">Split total variation</dt><dd id="tv"></dd></div>
 </dl>
 <div class="main">
 <article>
 <div class="row">
 <h2 id="modeTitle"></h2>
-<div class="modes" role="group" aria-label="Cell quantity / 网格指标">
-<button data-key="free_energy_kbt" data-zh="自由能">Energy</button>
-<button data-key="probability" data-zh="概率">Probability</button>
-<button data-key="count" data-zh="计数">Count</button>
+<div class="modes" id="modesGroup" role="group" aria-label="Cell quantity">
+<button data-key="free_energy_kbt" data-t="btnEnergy">Energy</button>
+<button data-key="probability" data-t="btnProbability">Probability</button>
+<button data-key="count" data-t="btnCount">Count</button>
 <button data-key="kish_ess">ESS</button>
 </div></div>
 <div class="axis"><b>X</b> <span id="xAxis"></span><b>Y</b> <span id="yAxis"></span></div>
 <div id="plot"><canvas id="map" tabindex="0" role="application" aria-describedby="guide" aria-controls="inspect"></canvas><div id="cursor"></div></div>
 <div class="legend"><span id="low"></span><div id="gradient"></div><span id="high"></span><span class="gap"></span><span id="missing"></span></div>
-<p class="note" id="guide" data-zh="悬停、轻触或用方向键逐格查看。上方和右侧为边际概率，各自按最高值缩放。虚线表示周期边界。">Hover, tap or use arrow keys to inspect a cell. Marginal probability bars above and at right each scale to their own peak. Dashed edges mark periodic boundaries.</p>
+<p class="note" id="guide" data-t="guide">Hover, tap or use arrow keys to inspect a cell. Marginal probability bars above and at right each scale to their own peak. Dashed edges mark periodic boundaries.</p>
 </article>
 <aside>
 <section id="inspect" aria-live="polite" aria-atomic="true">
-<div class="row"><h2 data-zh="选中网格">Cell inspector</h2><small id="index"></small></div>
+<div class="row"><h2 data-t="cellInspector">Cell inspector</h2><small id="index"></small></div>
 <div id="coord"></div>
 <p id="bounds"></p>
 <dl class="readout">
-<div><dt data-zh="自由能 (kBT)">Energy (kBT)</dt><dd id="energy"></dd></div>
-<div><dt data-zh="概率">Probability</dt><dd id="prob"></dd></div>
-<div><dt data-zh="原始计数">Raw count</dt><dd id="raw"></dd></div>
-<div><dt data-zh="权重有效样本量">Kish ESS</dt><dd id="kish"></dd></div>
-<div><dt data-zh="X 边际概率">X marginal</dt><dd id="px"></dd></div>
-<div><dt data-zh="Y 边际概率">Y marginal</dt><dd id="py"></dd></div>
+<div><dt data-t="energyKbt">Energy (kBT)</dt><dd id="energy"></dd></div>
+<div><dt data-t="btnProbability">Probability</dt><dd id="prob"></dd></div>
+<div><dt data-t="rawCount">Raw count</dt><dd id="raw"></dd></div>
+<div><dt data-t="kishEss">Kish ESS</dt><dd id="kish"></dd></div>
+<div><dt data-t="xMarginal">X marginal</dt><dd id="px"></dd></div>
+<div><dt data-t="yMarginal">Y marginal</dt><dd id="py"></dd></div>
 </dl>
 <p id="support"></p>
 </section>
 <section id="compare" hidden>
-<div class="row"><h2 data-zh="区域概率">Region populations</h2><button id="outline" data-zh="轮廓" aria-pressed="true">Outlines</button></div>
+<div class="row"><h2 data-t="regionPopulations">Region populations</h2><button id="outline" data-t="outlines" aria-pressed="true">Outlines</button></div>
 <div class="region" id="regA"></div><div class="region" id="regB"></div>
 <div class="delta">
 <p>F(B) − F(A) · kBT</p>
@@ -146,42 +157,51 @@ Particle/Dance <small id="version"></small><button id="language">中文</button>
 </aside>
 </div>
 <section class="diag">
-<h2 data-zh="采样诊断">Sampling diagnostics</h2>
+<h2 data-t="samplingDiagnostics">Sampling diagnostics</h2>
 <dl class="diagnostics">
-<div><dt data-zh="正权重观测数">Positive weights</dt><dd id="positive"></dd></div>
-<div><dt data-zh="最大单帧权重占比">Largest weight share</dt><dd id="largest"></dd></div>
-<div><dt data-zh="ESS 小于 5 的概率占比">Mass with ESS below 5</dt><dd id="sparse"></dd></div>
-<div><dt data-zh="连通区域数">Connected components</dt><dd id="components"></dd></div>
+<div><dt data-t="positiveWeights">Positive weights</dt><dd id="positive"></dd></div>
+<div><dt data-t="largestWeightShare">Largest weight share</dt><dd id="largest"></dd></div>
+<div><dt data-t="massEssBelow5">Mass with ESS below 5</dt><dd id="sparse"></dd></div>
+<div><dt data-t="connectedComponents">Connected components</dt><dd id="components"></dd></div>
 </dl>
 <ul id="warnings"></ul>
-<p data-zh="Kish 有效样本量衡量权重是否集中，未校正时间相关性。前后半程比较取等长的首尾两段，奇数长度时跳过中间一帧。总变差距离范围为 0 到 1。即使两段分布一致，也不能证明已经达到平衡。">Kish ESS measures weight concentration and does not correct for time correlation. Total variation ranges from 0 to 1 and compares equal halves, dropping the middle row for odd lengths. Agreement alone cannot establish equilibrium.</p>
+<p data-t="diagnosticsNote">Kish ESS measures weight concentration and does not correct for time correlation. Total variation ranges from 0 to 1 and compares equal halves, dropping the middle row for odd lengths. Agreement alone cannot establish equilibrium.</p>
 </section>
+</main>
+<footer>
 <details>
-<summary data-zh="计算方法与来源">Methods and provenance</summary>
-<p data-zh="每格概率为该格权重之和除以所有权重之和。相对自由能为 −ln(P/Pmax)，单位 kBT。等宽分箱，不做插值、平滑、伪计数或几何修正。每格有效样本量为 (Σw)²/Σw²。连通性只考虑共边的正权重网格，跨周期边界的相邻网格也计入。">Each probability is the bin weight divided by total weight. Relative free energy is −ln(P/Pmax) in kBT. Equal-width bins use no smoothing, interpolation, pseudocounts or geometric correction. Weight ESS is (Σw)²/Σw². Components connect positive-weight cells sharing an edge, including across periodic seams.</p>
-<p id="regionMethod" data-zh="A、B 为固定矩形区域，网格编号从 0 开始，含两端。反向区间跨过周期边界。代表帧为概率最大网格中最靠近中心的正权重帧，距离以格宽为单位。ΔF = −ln(PB/PA)。如启用重采样，对单条连续序列循环抽取连续区块，取第 2.5 和 97.5 百分位数。仅两区均有正权重的抽样有效。区块长度应覆盖相关时间。">A and B use fixed, inclusive zero-based bin ranges. Reversed ranges cross a periodic seam. A representative frame is the positive-weight observation nearest the most probable cell’s center in bin-width units. ΔF = −ln(PB/PA). Optional circular moving-block resampling of one continuous series uses the 2.5th and 97.5th percentiles. Only draws supporting both regions count. Choose a block length that covers the correlation time.</p>
+<summary data-t="methodsProvenance">Methods and provenance</summary>
+<p data-t="methodsBody">Each probability is the bin weight divided by total weight. Relative free energy is −ln(P/Pmax) in kBT. Equal-width bins use no smoothing, interpolation, pseudocounts or geometric correction. Weight ESS is (Σw)²/Σw². Components connect positive-weight cells sharing an edge, including across periodic seams.</p>
+<p id="regionMethod" data-t="regionMethodBody">A and B use fixed, inclusive zero-based bin ranges. Reversed ranges cross a periodic seam. A representative frame is the positive-weight observation nearest the most probable cell’s center in bin-width units. ΔF = −ln(PB/PA). Optional circular moving-block resampling of one continuous series uses the 2.5th and 97.5th percentiles. Only draws supporting both regions count. Choose a block length that covers the correlation time.</p>
 <p id="selection"></p>
 <code id="hash"></code>
 </details>
-</main>
-<script id="data" type="application/json">__LANDSCAPE_DATA__</script>
+</footer>
+<script id="data" type="application/json">__HIVE_DATA__</script>
+<!-- Each row follows the language selector order: en, zh, uk, fr, de. -->
+<script id="translations" type="application/json">__HIVE_TRANSLATIONS__</script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id), put=(id,v)=>{$(id).textContent=v};
-const report=JSON.parse($("data").textContent), s=report.surface, meta=report.metadata, r=report.regions;
+const report=JSON.parse($("data").textContent), T=JSON.parse($("translations").textContent), s=report.surface, meta=report.metadata, r=report.regions;
 const map=$("map"), ctx=map.getContext("2d"), nx=s.x.bins, ny=s.y.bins;
-let zh=navigator.language.toLowerCase().startsWith("zh"), key="free_energy_kbt", outlines=true, box;
+$("language").value="en";
+function t(key,values){
+ const row=T[key];if(!row)return key;
+ const msg=row[$("language").selectedIndex];
+ return values?msg.replace(/\{(\w+)\}/g,(_,k)=>values[k]):msg;
+}
+let key="free_energy_kbt", outlines=true, box;
 let selected=s.cells.findIndex(c=>c.free_energy_kbt===0);
-const t=(en,cn)=>zh?cn:en;
 const num=(v,d=3)=>v==null?"—":Math.abs(v)>0&&(Math.abs(v)<10**(-d)||Math.abs(v)>1e6)?v.toExponential(2):String(+v.toFixed(d));
 const pct=v=>num(100*v,3)+"%";
-const int=v=>Number.isSafeInteger(v)?v.toLocaleString("en-US"):t("See source CSV","见原始 CSV");
+const int=v=>Number.isSafeInteger(v)?v.toLocaleString("en-US"):t("seeSourceCsv");
 const width=a=>(a.max-a.min)/a.bins;
 const position=(a,i)=>a.min+width(a)*i;
 const unit=k=>({deg:"°",rad:" rad",nm:" nm",angstrom:" Å","1":""})[meta[k].unit];
 function axis(k){
- const a=s[k], m=meta[k], label=zh?m.label.replace(/^Dihedral /,"二面角 "):m.label;
- return label + (unit(k)?" ("+unit(k).trim()+")":"") + (a.periodic?t(" · periodic"," · 周期"):"");
+ const a=s[k], m=meta[k], label=m.label.replace(/^Dihedral /,t("dihedralPrefix"));
+ return label + (unit(k)?" ("+unit(k).trim()+")":"") + (a.periodic?t("periodicTag"):"");
 }
 const colors=["#22214f","#373b86","#315c9a","#247d9c","#159b99","#47b990","#99d680","#e4e374","#ffd36f"];
 const palette=Array.from({length:256},(_,k)=>{
@@ -200,7 +220,7 @@ function inspect(){
  put("bounds",range(s.x,i)+" × "+range(s.y,j));
  put("energy",num(c.free_energy_kbt));put("prob",pct(c.probability));put("raw",int(c.count));put("kish",num(c.kish_ess,2));
  put("px",pct(s.marginal_x[i].probability));put("py",pct(s.marginal_y[j].probability));
- put("support",c.count===0?t("No observations in this cell.","该格无观测。"):c.free_energy_kbt==null?t("All weights here are zero.","该格权重全为零。"):c.kish_ess<5?t("Limited support · ESS below 5","样本支持较弱 · ESS 小于 5"):t("Positive statistical weight","有正统计权重"));
+ put("support",c.count===0?t("supportEmpty"):c.free_energy_kbt==null?t("supportZeroWeight"):c.kish_ess<5?t("supportLimited"):t("supportPositive"));
  $("support").className=c.kish_ess<5?"caution":"";
  const {x,y,w,h}=box;
  Object.assign($("cursor").style,{left:x+w*i/nx+"px",top:y+h*(ny-1-j)/ny+"px",width:w/nx+"px",height:h/ny+"px"});
@@ -217,7 +237,7 @@ function draw(){
  put("low",format(0));put("high",format(peak));
  const ramp=key==="free_energy_kbt"?colors.slice().reverse():colors;
  $("gradient").style.background=peak?"linear-gradient(90deg,"+ramp.join(",")+")":ramp[0];
- put("missing",key==="count"?t("Empty","无记录"):t("No weight","无正权重"));
+ put("missing",key==="count"?t("legendEmpty"):t("legendNoWeight"));
  ctx.fillStyle="#ebeff1";ctx.fillRect(x,y,w,h);
  ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();
  ctx.strokeStyle="#bacbd1";ctx.lineWidth=1;ctx.beginPath();
@@ -276,46 +296,42 @@ function region(tag,id){
  node.replaceChildren();
  const line=document.createElement("div");line.className="row";
  const title=document.createElement("h3"),swatch=document.createElement("i");swatch.className="swatch";
- title.append(swatch,t("Region ","区域 ")+tag);
+ title.append(swatch,t("regionLabel",{tag}));
  const mass=document.createElement("strong");mass.textContent=pct(p.probability);
  line.append(title,mass);node.append(line);
  const text=v=>{const q=document.createElement("p");q.textContent=v;node.append(q)};
  text("X "+z.x_start+" → "+z.x_end+"   ·   Y "+z.y_start+" → "+z.y_end);
- text(t("Count ","计数 ")+int(p.count)+" · ESS "+num(p.kish_ess,2));
- if(frame!=null)text(t("Representative frame ","代表帧 ")+int(frame));
+ text(t("regionStats",{count:int(p.count),ess:num(p.kish_ess,2)}));
+ if(frame!=null)text(t("representativeFrame",{frame:int(frame)}));
 }
 function render(){
- document.documentElement.lang=t("en","zh-CN");document.title=t("Free-energy landscape","二维自由能面")+" · Particle/Dance";
- document.querySelectorAll("[data-zh]").forEach(node=>{node.dataset.en??=node.textContent;node.textContent=t(node.dataset.en,node.dataset.zh)});
- put("language",t("中文","English"));put("version","v"+report.version+"  /  "+report.schema);
+ const lang=$("language").value;
+ document.documentElement.lang=lang==="zh"?"zh-CN":lang;
+ document.title=t("title")+" · Particle/Dance";
+ document.querySelectorAll("[data-t]").forEach(node=>{node.textContent=t(node.dataset.t)});
+ $("modesGroup").setAttribute("aria-label",t("cellQuantityAria"));
+ put("version","v"+report.version+"  /  "+report.schema);
  const src=typeof meta.source==="string"?meta.source:"CSV";
  const demo=src==="coupled-rotor benchmark", indexed=meta.time_kind==="index"||demo;
- put("source",(demo?t("Coupled rotors · synthetic benchmark","耦合转子 · 合成基准"):src)+"  ·  "+nx+" × "+ny+t(" bins"," 网格")+(indexed?t("  ·  Sample index, no physical time","  ·  样本索引，无物理时间"):""));
+ put("source",t("sourceBins",{source:demo?t("demoSource"):src,nx,ny})+(indexed?t("sourceIndexed"):""));
  put("count",int(s.count));put("ess",num(s.kish_ess,1));put("occupied",int(s.occupied_cells)+" / "+int(s.cells.length));put("tv",num(s.split_tv,3));
  put("xAxis",axis("x"));put("yAxis",axis("y"));
- put("modeTitle",({free_energy_kbt:t("Relative energy · kBT","相对自由能 · kBT"),probability:t("Probability mass","概率质量"),count:t("Raw count","原始计数"),kish_ess:t("Kish weight ESS","权重有效样本量")})[key]);
+ put("modeTitle",({free_energy_kbt:t("modeEnergy"),probability:t("modeProb"),count:t("rawCount"),kish_ess:t("kishWeightEss")})[key]);
  map.setAttribute("aria-label",$("modeTitle").textContent+" · "+axis("x")+" × "+axis("y"));
  document.querySelectorAll("[data-key]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.key===key));
  $("compare").hidden=$("regionMethod").hidden=!r;
  if(r){
    region("A","a");region("B","b");
    const {delta_f_kbt:f,interval:ci}=r.comparison;
-   put("delta",f==null?t("Undefined","无法估计"):num(f,4));
-   put("interval",!ci?t("No bootstrap requested","未启用重采样"):ci.lower_kbt==null?t("95% interval withheld","未报告 95% 区间"):"95% "+t("CI","置信区间")+" ["+num(ci.lower_kbt)+", "+num(ci.upper_kbt)+"]");
-   put("draws",!ci?"":ci.valid+" / "+ci.requested+t(" valid draws · block "," 次有效 · 区块长度 ")+r.bootstrap.block_size);
+   put("delta",f==null?t("undefined"):num(f,4));
+   put("interval",!ci?t("noBootstrap"):ci.lower_kbt==null?t("intervalWithheld"):t("ciRange",{lo:num(ci.lower_kbt),hi:num(ci.upper_kbt)}));
+   put("draws",!ci?"":t("drawsSummary",{valid:ci.valid,requested:ci.requested,block:r.bootstrap.block_size}));
  }
  put("positive",int(s.positive_count));put("largest",pct(s.max_weight_fraction));put("sparse",pct(s.low_ess_mass));put("components",int(s.components));
- const warnings={
- disconnected_support:t("Gaps separate the occupied cells. Free-energy barriers across gaps are unresolved.","正权重网格间存在空隙，无法估计跨空隙的自由能垒。"),
- sparse_mass:t("More than 5% of probability is in cells with weight ESS below five.","超过 5% 的概率位于权重有效样本量小于 5 的网格中。"),
- split_disagreement:t("Split variation exceeds 0.2 or one half lacks support. Inspect time windows and grid sensitivity.","前后半程总变差距离超过 0.2，或某一半没有正权重。请检查时间窗及网格敏感性。"),
- dominant_weight:t("A single observation carries more than 10% of the total weight.","单个观测占总权重的 10% 以上。"),
- empty_region:t("One or both regions lack positive weight. No finite difference is available.","至少一个区域无正权重，无法计算有限的自由能差。"),
- insufficient_blocks:t("Fewer than 90% of draws support both regions. The interval is omitted.","同时覆盖两个区域的有效抽样不足 90%，不报告置信区间。")};
  $("warnings").replaceChildren();
- for(const k of report.warnings){const li=document.createElement("li");li.textContent=warnings[k]||k;$("warnings").append(li)}
+ for(const k of report.warnings){const li=document.createElement("li");li.textContent=t(k);$("warnings").append(li)}
  const u=report.selection;
- put("selection",t("Frames ","帧范围 ")+int(u.first_frame)+" – "+int(u.last_frame)+t(" · stride "," · 步幅 ")+int(u.stride)+(indexed?"":" · "+num(u.first_time)+" – "+num(u.last_time)+" ps"));
+ put("selection",t("selectionLine",{first:int(u.first_frame),last:int(u.last_frame),stride:int(u.stride)})+(indexed?"":" · "+num(u.first_time)+" – "+num(u.last_time)+" ps"));
  put("hash","CSV SHA-256   "+report.sha256);
  draw();
 }
@@ -331,7 +347,7 @@ map.addEventListener("keydown",e=>{
  const next=(i,a)=>a.periodic?(i+a.bins)%a.bins:Math.max(0,Math.min(i,a.bins-1));
  selected=next(selected%nx+diff[0],s.x)+nx*next(Math.floor(selected/nx)+diff[1],s.y);inspect();
 });
-$("language").onclick=()=>{zh=!zh;render()};
+$("language").onchange=render;
 $("outline").onclick=()=>{outlines=!outlines;$("outline").setAttribute("aria-pressed",outlines);draw()};
 document.querySelectorAll("[data-key]").forEach(b=>b.onclick=()=>{key=b.dataset.key;render()});
 render();new ResizeObserver(draw).observe(map);

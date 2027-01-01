@@ -1,269 +1,196 @@
-use super::{theme, tr, Settings, Study, UiLang};
-use egui::{
-    pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui,
-};
-use hive_analytics::landscape::{Cell, Region, Surface};
+pub(super) mod contours;
+mod render;
+mod toolbar;
+pub(super) mod viewport;
 
-#[derive(Default, Clone, Copy, PartialEq)]
-enum Quantity {
+use super::{glass, map_a11y, theme, Settings, Study, UiLang};
+use crate::ui::i18n::Msg;
+use contours::{compute_contours, ContourSegment};
+use egui::{vec2, Color32, Rect, Role, Sense, TextureHandle, Ui};
+use hive_analytics::landscape::{Region, Surface};
+use render::{
+    bin_bounds, cell_value, colour, diverging_colour, draw_contours, legend, marginals_and_slices,
+    outline_region, outlined, value,
+};
+use viewport::{drag_interval, Viewport};
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Quantity {
     #[default]
     Energy,
     Mass,
+    Count,
     Support,
+    SplitDiff,
 }
+
 impl Quantity {
-    fn value(self, c: &Cell) -> Option<f64> {
-        c.free_energy_kbt.map(|f| match self {
-            Self::Energy => f,
-            Self::Mass => c.probability,
-            Self::Support => c.kish_ess,
-        })
-    }
-    fn symbol(self) -> &'static str {
+    pub(super) fn symbol(self) -> &'static str {
         match self {
             Self::Energy => "F / kBT",
             Self::Mass => "P",
+            Self::Count => "N",
             Self::Support => "ESS",
+            Self::SplitDiff => "ΔP",
         }
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TraceMode {
+    Marginals,
+    Slices,
+    #[default]
+    Both,
+}
+
 pub(super) struct Map {
     mode: Quantity,
+    trace_mode: TraceMode,
     texture: Option<TextureHandle>,
+    contours: Option<Vec<ContourSegment>>,
+    show_contours: bool,
+    contour_levels: usize,
+    use_f_max: bool,
+    f_max: f64,
     maximum: f64,
+    viewport: Viewport,
     select: usize,
     cursor: Option<(usize, usize)>,
     origin: Option<(usize, usize)>,
 }
 
-fn colour(t: f64) -> Color32 {
-    let stops: [[f64; 3]; 6] = [
-        [31., 27., 72.],
-        [60., 65., 141.],
-        [38., 125., 166.],
-        [39., 173., 145.],
-        [159., 212., 102.],
-        [255., 227., 107.],
-    ];
-    let v = t.clamp(0., 1.) * 5.;
-    let i = (v as usize).min(4);
-    let mix =
-        |k: usize| (stops[i][k] + (stops[i + 1][k] - stops[i][k]) * (v - i as f64)).round() as u8;
-    Color32::from_rgb(mix(0), mix(1), mix(2))
-}
-
-fn value(x: f64) -> String {
-    if x == 0. {
-        "0".into()
-    } else if !(0.001..10000.).contains(&x.abs()) {
-        format!("{x:.2e}")
-    } else {
-        format!("{x:.4}")
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .into()
-    }
-}
-fn label(ui: &Ui, pos: Pos2, align: Align2, text: impl ToString) {
-    ui.painter().text(
-        pos,
-        align,
-        text.to_string(),
-        FontId::proportional(12.),
-        theme::text_secondary(),
-    );
-}
-
-fn outlined(ui: &Ui, r: Rect, color: Color32) {
-    ui.painter().rect_stroke(
-        r,
-        0.,
-        Stroke::new(3.5, Color32::from_black_alpha(195)),
-        StrokeKind::Middle,
-    );
-    ui.painter()
-        .rect_stroke(r, 0., Stroke::new(1.9, color), StrokeKind::Middle);
-}
-
-fn pieces(start: usize, end: usize, n: usize) -> Vec<(usize, usize)> {
-    if start <= end {
-        vec![(start, end + 1)]
-    } else {
-        vec![(0, end + 1), (start, n)]
-    }
-}
-
-fn outline_region(ui: &Ui, area: Rect, s: &Surface, region: Region, name: &str, color: Color32) {
-    let dx = area.width() / s.x.bins as f32;
-    let dy = area.height() / s.y.bins as f32;
-    for (x0, x1) in pieces(region.x_start, region.x_end, s.x.bins) {
-        for (y0, y1) in pieces(region.y_start, region.y_end, s.y.bins) {
-            let r = Rect::from_min_max(
-                pos2(area.left() + x0 as f32 * dx, area.bottom() - y1 as f32 * dy),
-                pos2(area.left() + x1 as f32 * dx, area.bottom() - y0 as f32 * dy),
-            );
-            outlined(ui, r, color);
-            if r.width() > 20. && r.height() > 20. {
-                let p = r.left_top() + vec2(10., 10.);
-                ui.painter()
-                    .circle_filled(p, 8., Color32::from_black_alpha(220));
-                ui.painter().text(
-                    p,
-                    Align2::CENTER_CENTER,
-                    name,
-                    FontId::proportional(12.),
-                    color,
-                );
-            }
+impl Default for Map {
+    fn default() -> Self {
+        Self {
+            mode: Quantity::Energy,
+            trace_mode: TraceMode::Both,
+            texture: None,
+            contours: None,
+            show_contours: false,
+            contour_levels: 8,
+            use_f_max: false,
+            f_max: 6.0,
+            maximum: 0.0,
+            viewport: Viewport::default(),
+            select: 0,
+            cursor: None,
+            origin: None,
         }
     }
 }
 
-fn marginals(ui: &Ui, s: &Surface, r: Rect) {
-    let peak = |cells: &[Cell]| {
-        cells
-            .iter()
-            .map(|c| c.probability)
-            .fold(f64::MIN_POSITIVE, f64::max)
-    };
-    let (px, py) = (peak(&s.marginal_x), peak(&s.marginal_y));
-    let path = |points: Vec<_>| {
-        ui.painter()
-            .add(egui::Shape::line(points, Stroke::new(1.6, theme::accent())))
-    };
-    let x = s.marginal_x.iter().enumerate().map(|(i, c)| {
-        pos2(
-            r.left() + (i as f32 + 0.5) * r.width() / s.x.bins as f32,
-            r.top() - 6. - 29. * (c.probability / px) as f32,
-        )
-    });
-    let y = s.marginal_y.iter().enumerate().map(|(i, c)| {
-        pos2(
-            r.right() + 6. + 29. * (c.probability / py) as f32,
-            r.bottom() - (i as f32 + 0.5) * r.height() / s.y.bins as f32,
-        )
-    });
-    path(x.collect());
-    path(y.collect());
-    for tick in 0..=4 {
-        let t = tick as f32 / 4.;
-        let axis = |lo, hi| value(lo + (hi - lo) * t as f64);
-        label(
-            ui,
-            pos2(r.left() + t * r.width(), r.bottom() + 4.),
-            Align2::CENTER_TOP,
-            axis(s.x.min, s.x.max),
-        );
-        label(
-            ui,
-            pos2(r.left() - 6., r.bottom() - t * r.height()),
-            Align2::RIGHT_CENTER,
-            axis(s.y.min, s.y.max),
-        );
+fn axis_unit(meta: &serde_json::Value, key: &str) -> &'static str {
+    match meta[key]["unit"].as_str() {
+        Some("deg") => "°",
+        Some("rad") => " rad",
+        Some("nm") => " nm",
+        Some("angstrom") => " Å",
+        _ => "",
     }
-    label(ui, r.left_top() - vec2(16., 24.), Align2::RIGHT_CENTER, "Y");
-    label(ui, r.right_bottom() + vec2(22., 5.), Align2::LEFT_TOP, "X");
 }
 
 impl Map {
     pub fn invalidate(&mut self) {
         self.texture = None;
+        self.contours = None;
         self.cursor = None;
         self.origin = None;
     }
-    fn prepare(&mut self, ui: &Ui, s: &Surface) {
-        if self.texture.is_some() {
-            return;
+
+    pub fn cursor(&self) -> Option<(usize, usize)> {
+        self.cursor
+    }
+
+    fn effective_energy_cap(&self) -> f64 {
+        if self.use_f_max && self.f_max.is_finite() && self.f_max > 0.0 {
+            self.f_max
+        } else {
+            self.maximum
         }
-        self.maximum = s
-            .cells
-            .iter()
-            .filter_map(|c| self.mode.value(c))
-            .fold(0., f64::max);
-        let peak = self.maximum.max(f64::MIN_POSITIVE);
-        let pixels = s
-            .cells
-            .chunks_exact(s.x.bins)
-            .rev()
-            .flatten()
-            .map(|c| {
-                self.mode
-                    .value(c)
-                    .map_or(Color32::from_rgb(109, 111, 121), |v| {
-                        let t = v / peak;
-                        colour(if self.mode == Quantity::Energy {
-                            1. - t
-                        } else {
-                            t
+    }
+
+    fn prepare(&mut self, ui: &Ui, s: &Surface) {
+        if self.texture.is_none() {
+            let pixels = if self.mode == Quantity::SplitDiff {
+                let halves = s
+                    .half1_probability
+                    .as_deref()
+                    .zip(s.half2_probability.as_deref());
+                let max_abs = halves
+                    .map(|(h1, h2)| {
+                        h1.iter()
+                            .zip(h2)
+                            .map(|(a, b)| (b - a).abs())
+                            .fold(0.0_f64, f64::max)
+                    })
+                    .unwrap_or(0.0);
+                self.maximum = max_abs;
+                let peak = max_abs.max(f64::MIN_POSITIVE);
+                let nx = s.x.bins;
+                let ny = s.y.bins;
+                let mut px = Vec::with_capacity(nx * ny);
+                for j in (0..ny).rev() {
+                    let row = j * nx;
+                    for i in 0..nx {
+                        let k = row + i;
+                        let col = match halves {
+                            Some((h1, h2)) if h1[k] > 0.0 || h2[k] > 0.0 => {
+                                diverging_colour((h2[k] - h1[k]) / peak)
+                            }
+                            _ => Color32::from_rgb(109, 111, 121),
+                        };
+                        px.push(col);
+                    }
+                }
+                px
+            } else {
+                self.maximum = s
+                    .cells
+                    .iter()
+                    .filter_map(|c| cell_value(self.mode, c))
+                    .fold(0., f64::max);
+                let scale = if self.mode == Quantity::Energy {
+                    self.effective_energy_cap().max(f64::MIN_POSITIVE)
+                } else {
+                    self.maximum.max(f64::MIN_POSITIVE)
+                };
+                s.cells
+                    .chunks_exact(s.x.bins)
+                    .rev()
+                    .flatten()
+                    .map(|c| {
+                        cell_value(self.mode, c).map_or(Color32::from_rgb(109, 111, 121), |v| {
+                            let t = (v / scale).clamp(0.0, 1.0);
+                            colour(if self.mode == Quantity::Energy {
+                                1. - t
+                            } else {
+                                t
+                            })
                         })
                     })
-            })
-            .collect();
-        self.texture = Some(ui.ctx().load_texture(
-            "landscape-values",
-            egui::ColorImage::new([s.x.bins, s.y.bins], pixels),
-            egui::TextureOptions::NEAREST,
-        ));
+                    .collect()
+            };
+            self.texture = Some(ui.ctx().load_texture(
+                "landscape-values",
+                egui::ColorImage::new([s.x.bins, s.y.bins], pixels),
+                egui::TextureOptions::NEAREST,
+            ));
+        }
+
+        if self.show_contours && self.contours.is_none() {
+            let max_f = if self.use_f_max && self.f_max.is_finite() && self.f_max > 0.0 {
+                self.f_max
+            } else {
+                s.cells
+                    .iter()
+                    .filter_map(|c| c.free_energy_kbt)
+                    .fold(0.0_f64, f64::max)
+            };
+            self.contours = Some(compute_contours(s, max_f, self.contour_levels));
+        }
     }
-    fn toolbar(&mut self, ui: &mut Ui, l: UiLang, draft: &mut Settings, edit: bool) {
-        ui.horizontal_wrapped(|ui| {
-            for (mode, title) in [
-                (
-                    Quantity::Energy,
-                    tr(
-                        l,
-                        "Free energy",
-                        "自由能",
-                        "Énergie libre",
-                        "Freie Energie",
-                        "Вільна енергія",
-                    ),
-                ),
-                (
-                    Quantity::Mass,
-                    tr(
-                        l,
-                        "Probability",
-                        "概率",
-                        "Probabilité",
-                        "Wahrscheinlichkeit",
-                        "Імовірність",
-                    ),
-                ),
-                (
-                    Quantity::Support,
-                    tr(
-                        l,
-                        "Weight ESS",
-                        "权重 ESS",
-                        "ESS pondéré",
-                        "Gewichtete ESS",
-                        "Зважена ESS",
-                    ),
-                ),
-            ] {
-                if ui.selectable_value(&mut self.mode, mode, title).changed() {
-                    self.texture = None;
-                }
-            }
-            ui.separator();
-            if !draft.compare {
-                self.select = 0;
-            }
-            ui.selectable_value(
-                &mut self.select,
-                0,
-                tr(l, "Inspect", "查看", "Examiner", "Prüfen", "Огляд"),
-            );
-            ui.add_enabled_ui(edit && draft.compare, |ui| {
-                let tag = tr(l, "Draw", "框选", "Tracer", "Markieren", "Вибрати");
-                ui.selectable_value(&mut self.select, 1, format!("{tag} A"));
-                ui.selectable_value(&mut self.select, 2, format!("{tag} B"));
-            });
-        });
-    }
+
     fn pointer(
         &mut self,
         resp: &egui::Response,
@@ -272,32 +199,65 @@ impl Map {
         draft: &mut Settings,
         edit: bool,
     ) {
-        let index = |p: Pos2| {
-            let x = (((p.x - r.left()) / r.width() * s.x.bins as f32) as usize).min(s.x.bins - 1);
-            let y =
-                (((r.bottom() - p.y) / r.height() * s.y.bins as f32) as usize).min(s.y.bins - 1);
-            (x, y)
-        };
-        if resp.drag_started() {
+        let max_zoom = (s.x.bins.max(s.y.bins) as f32 / 4.0).clamp(4.0, 64.0);
+
+        // Scroll-wheel zoom around pointer position inside the plot rect.
+        if let Some(hover) = resp.hover_pos().filter(|p| r.contains(*p)) {
+            let scroll = resp.ctx.input(|i| i.smooth_scroll_delta.y);
+            if scroll.abs() > 0.1 {
+                let factor = (1.0 + scroll * 0.0025).clamp(0.5, 2.0);
+                let su = (hover.x - r.left()) / r.width().max(1.0);
+                let sv = (r.bottom() - hover.y) / r.height().max(1.0);
+                self.viewport.zoom_at(su, sv, factor, max_zoom);
+            }
+        }
+        if resp.double_clicked() {
+            self.viewport.reset();
+        }
+
+        // Pan on drag when in Inspect mode (or middle mouse button in any mode).
+        let pan_drag = (self.select == 0 && resp.dragged_by(egui::PointerButton::Primary))
+            || resp.dragged_by(egui::PointerButton::Middle);
+        if pan_drag && self.viewport.is_zoomed() {
+            let delta = resp.drag_delta();
+            if delta.length_sq() > 0.0 {
+                let dsu = -delta.x / r.width().max(1.0);
+                let dsv = delta.y / r.height().max(1.0);
+                self.viewport.pan(dsu, dsv);
+            }
+        }
+
+        // Passive pointer hover updates cursor when not actively drawing a region.
+        if self.origin.is_none() && resp.ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+            if let Some(hover) = resp.hover_pos().filter(|p| r.contains(*p)) {
+                self.cursor = Some(self.viewport.screen_to_bin(r, hover, s, false));
+            }
+        }
+
+        // Region drag start / update / stop with periodic seam wrapping.
+        if edit && self.select != 0 && resp.drag_started_by(egui::PointerButton::Primary) {
             self.origin = resp
                 .ctx
                 .input(|i| i.pointer.press_origin())
                 .filter(|&p| r.contains(p))
-                .map(index);
+                .map(|p| self.viewport.screen_to_bin(r, p, s, false));
         }
         if let Some(p) = resp
             .interact_pointer_pos()
             .filter(|p| r.contains(*p) || self.origin.is_some())
         {
-            let (x, y) = index(p);
+            let wrap = edit && self.select != 0;
+            let (x, y) = self.viewport.screen_to_bin(r, p, s, wrap);
             self.cursor = Some((x, y));
             if edit && self.select != 0 && (resp.dragged() || resp.clicked()) {
-                let (a, b) = self.origin.unwrap_or((x, y));
+                let (ox, oy) = self.origin.unwrap_or((x, y));
+                let (x_start, x_end) = drag_interval(ox, x, s.x.bins, s.x.periodic);
+                let (y_start, y_end) = drag_interval(oy, y, s.y.bins, s.y.periodic);
                 let region = Region {
-                    x_start: x.min(a),
-                    x_end: x.max(a),
-                    y_start: y.min(b),
-                    y_end: y.max(b),
+                    x_start,
+                    x_end,
+                    y_start,
+                    y_end,
                 };
                 if self.select == 1 {
                     draft.a = region;
@@ -310,60 +270,46 @@ impl Map {
             self.origin = None;
         }
     }
-    fn legend(&self, ui: &mut Ui, box_rect: Rect) {
-        let start = box_rect.left() + 60.;
-        let end = box_rect.right() - 42.;
-        let y = box_rect.bottom() - 18.;
-        label(
-            ui,
-            pos2(start - 5., y),
-            Align2::RIGHT_CENTER,
-            self.mode.symbol(),
-        );
-        for i in 0..100 {
-            let f = i as f32 / 100.;
-            let t = if self.mode == Quantity::Energy {
-                1. - f
+
+    fn inspect(&mut self, ui: &mut Ui, study: &Study, areas: &Settings) {
+        let s = &study.surface;
+        let (x, y) = self
+            .cursor
+            .get_or_insert_with(|| map_a11y::default_cursor(s));
+        *x = (*x).min(s.x.bins - 1);
+        *y = (*y).min(s.y.bins - 1);
+        let (ix, iy) = (*x, *y);
+        let ux = axis_unit(&study.data.metadata, "x");
+        let uy = axis_unit(&study.data.metadata, "y");
+        let tag = if areas.compare {
+            if areas.a.contains(ix, iy) {
+                " · A"
+            } else if areas.b.contains(ix, iy) {
+                " · B"
             } else {
-                f
-            };
-            ui.painter().rect_filled(
-                Rect::from_min_size(
-                    pos2(start + (end - start) * f, y - 4.),
-                    vec2((end - start) * 0.01 + 0.5, 8.),
-                ),
-                0.,
-                colour(t.into()),
-            );
-        }
-        label(ui, pos2(start, y + 4.), Align2::LEFT_TOP, "0");
-        label(
-            ui,
-            pos2(end, y + 4.),
-            Align2::RIGHT_TOP,
-            value(self.maximum),
-        );
-    }
-    fn inspect(&mut self, ui: &mut Ui, s: &Surface) {
-        let (x, y) = self.cursor.get_or_insert_with(|| {
-            let k = s
-                .cells
-                .iter()
-                .position(|c| c.free_energy_kbt == Some(0.))
-                .unwrap_or(0);
-            (k % s.x.bins, k / s.x.bins)
-        });
+                ""
+            }
+        } else {
+            ""
+        };
         ui.horizontal_wrapped(|ui| {
             let id = ui.label("X").id;
             ui.add(egui::DragValue::new(x).range(0..=s.x.bins - 1))
                 .labelled_by(id);
-            ui.label(value(s.x.center(*x)));
+            ui.label(format!("{}{ux}", value(s.x.center(*x))));
             let id = ui.label("Y").id;
             ui.add(egui::DragValue::new(y).range(0..=s.y.bins - 1))
                 .labelled_by(id);
-            ui.label(value(s.y.center(*y)));
+            ui.label(format!("{}{uy}{tag}", value(s.y.center(*y))));
         });
-        let c = &s.cells[*y * s.x.bins + *x];
+        let (ix, iy) = (*x, *y);
+        ui.small(format!(
+            "{}{ux} × {}{uy}",
+            bin_bounds(s.x, ix),
+            bin_bounds(s.y, iy)
+        ));
+        let k = iy * s.x.bins + ix;
+        let c = &s.cells[k];
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!(
                 "F  {} kBT",
@@ -375,8 +321,17 @@ impl Map {
                 c.count,
                 value(c.kish_ess)
             ));
+            ui.weak(format!(
+                "Px {} · Py {}",
+                value(s.marginal_x[ix].probability),
+                value(s.marginal_y[iy].probability),
+            ));
+            if let (Some(h1), Some(h2)) = (&s.half1_probability, &s.half2_probability) {
+                ui.weak(format!("ΔP {:+.2e}", h2[k] - h1[k]));
+            }
         });
     }
+
     pub fn draw(
         &mut self,
         ui: &mut Ui,
@@ -388,47 +343,94 @@ impl Map {
         let s = &study.surface;
         theme::card_frame(false).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            self.toolbar(ui, l, draft, edit);
+            self.toolbar(ui, l, s, draft, edit);
             self.prepare(ui, s);
             let w = ui.available_width().min(770.);
             let h = (w * 0.86).clamp(260., 580.);
             let (outer, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click_and_drag());
+            let title = l.tr(Msg::LandscapeMapTitle);
+            glass::a11y_label(
+                &resp,
+                Role::Canvas,
+                format!("{title} · {}", self.mode.symbol()),
+            );
             let r = Rect::from_min_max(outer.min + vec2(55., 44.), outer.max - vec2(45., 56.));
             if let Some(tex) = &self.texture {
-                ui.painter().image(
-                    tex.id(),
-                    r,
-                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                    Color32::WHITE,
-                );
+                ui.painter()
+                    .image(tex.id(), r, self.viewport.uv_rect(), Color32::WHITE);
             }
-            marginals(ui, s, r);
+            if self.show_contours {
+                if let Some(segs) = &self.contours {
+                    draw_contours(ui, r, self.viewport, segs);
+                }
+            }
+            if resp.clicked() {
+                resp.request_focus();
+            }
             self.pointer(&resp, r, s, draft, edit);
+            map_a11y::handle_keyboard(ui, &resp, s, &mut self.cursor);
+            marginals_and_slices(ui, s, r, self.viewport, self.cursor, self.trace_mode);
             let areas = if edit { &*draft } else { &study.settings };
             if areas.compare {
-                outline_region(ui, r, s, areas.a, "A", Color32::from_rgb(117, 237, 255));
-                outline_region(ui, r, s, areas.b, "B", Color32::from_rgb(255, 172, 96));
-            }
-            if let Some((x, y)) = self.cursor {
-                let size = vec2(r.width() / s.x.bins as f32, r.height() / s.y.bins as f32);
-                let p =
-                    r.left_bottom() + vec2((x as f32 + 0.5) * size.x, -(y as f32 + 0.5) * size.y);
-                outlined(
+                outline_region(
                     ui,
-                    Rect::from_center_size(p, size.max(vec2(4., 4.))),
-                    Color32::WHITE,
+                    r,
+                    self.viewport,
+                    s,
+                    areas.a,
+                    "A",
+                    Color32::from_rgb(117, 237, 255),
+                );
+                outline_region(
+                    ui,
+                    r,
+                    self.viewport,
+                    s,
+                    areas.b,
+                    "B",
+                    Color32::from_rgb(255, 172, 96),
                 );
             }
-            self.legend(ui, outer);
-            self.inspect(ui, s);
-            ui.weak(tr(
-                l,
-                "Grey = no support. Side traces show marginal probabilities.",
-                "灰色表示没有有效样本，边缘曲线显示边际概率。",
-                "Gris sans observations. Marginales sur les côtés.",
-                "Grau ohne Daten. Randkurven zeigen Randverteilungen.",
-                "Сірі клітинки без даних. На краях — маргінальні ймовірності.",
-            ));
+            if let Some((x, y)) = self.cursor {
+                let inv_nx = 1.0 / s.x.bins as f32;
+                let inv_ny = 1.0 / s.y.bins as f32;
+                let tl = self
+                    .viewport
+                    .uv_to_screen(r, x as f32 * inv_nx, (y + 1) as f32 * inv_ny);
+                let br = self
+                    .viewport
+                    .uv_to_screen(r, (x + 1) as f32 * inv_nx, y as f32 * inv_ny);
+                let cell_rect = Rect::from_min_max(tl, br);
+                if cell_rect.intersects(r) {
+                    let center = cell_rect.center();
+                    let size = cell_rect.size().max(vec2(4., 4.));
+                    outlined(
+                        &ui.painter().with_clip_rect(r),
+                        Rect::from_center_size(center, size),
+                        Color32::WHITE,
+                    );
+                }
+            }
+            let capped = self.mode == Quantity::Energy
+                && self.use_f_max
+                && self.f_max > 0.0
+                && self.f_max < self.maximum;
+            let scale_max = if self.mode == Quantity::Energy {
+                self.effective_energy_cap()
+            } else {
+                self.maximum
+            };
+            legend(ui, outer, self.mode, scale_max, capped);
+            let ring_painter = ui.painter_at(outer.expand(4.0));
+            glass::paint_focus_ring_rect(&ring_painter, &resp, outer, 6.0);
+            let live = if resp.has_focus() {
+                map_a11y::cursor_readout(self.cursor, s, value)
+            } else {
+                String::new()
+            };
+            glass::a11y_live_status(ui, resp.id.with("live_status"), &live);
+            self.inspect(ui, study, areas);
+            ui.weak(l.tr(Msg::LandscapeMapHint));
         });
     }
 }

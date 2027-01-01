@@ -1,0 +1,2 @@
+:root{--a11y-control-border:#6f8280;--a11y-focus-ring:#b85d00;--a11y-series-teal:#00796f;--a11y-series-purple:#9a4f9e;--a11y-series-amber:#9c4f12;--a11y-series-blue:#2d6da8;--a11y-series-replicate:#6b8587;--a11y-series-ci:#3d8f82}
+button:focus-visible,select:focus-visible,summary:focus-visible,input:focus-visible,canvas:focus-visible,.scroll:focus-visible{outline:3px solid var(--a11y-focus-ring);outline-offset:2px}

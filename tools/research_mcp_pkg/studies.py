@@ -12,6 +12,7 @@ from typing import Any
 from research_mcp_lab import (
     extract_lab_collapse_reasons,
     extract_lab_study_seed_info,
+    lab_condition_caveats,
     parse_lab_summary_row,
 )
 from research_mcp_pkg.curves import _parse_optional_float, _parse_optional_int
@@ -25,7 +26,9 @@ from research_mcp_pkg.io import (
     MAX_RUN_JSON,
     MAX_SEEDS,
     MAX_STUDY_JSON,
+    MD_STUDY_KINDS,
     METRIC_RE,
+    NON_MD_STUDY_KINDS,
     SCHEMA_V1,
     STUDY_NAME_RE,
     UnavailableStudyError,
@@ -42,6 +45,7 @@ from research_mcp_pkg.io import (
     _unavailable,
     _validate_params,
 )
+from research_mcp_pkg.lab_examples import extract_lab_example_outliers
 from research_mcp_pkg.projections import (
     _linked_qm_results,
     _project_analytics_params,
@@ -50,7 +54,11 @@ from research_mcp_pkg.projections import (
     _project_provenance_summary,
     _project_seed_summary,
 )
-from research_mcp_pkg.query import apply_condition_query, validate_condition_query
+from research_mcp_pkg.query import (
+    apply_condition_query,
+    validate_condition_query,
+    validate_condition_query_for_kind,
+)
 from research_mcp_pkg.stats import _power_diagnostics, _project_power_diagnostics
 
 
@@ -236,7 +244,7 @@ def study_conditions_data(
         extra: dict[str, Any] = {}
         if meta["schema"] == SCHEMA_V1 or kind == "research":
             all_conds = [dict(condition_index=0, params={}, n_seeds=len(meta["seeds"]), observables={})]
-        elif kind == "zao":
+        elif kind in NON_MD_STUDY_KINDS:
             all_conds = []
         elif kind == "sweep":
             all_conds, prov_summary, analytics_params = _parse_sweep_conditions(directory)
@@ -247,9 +255,9 @@ def study_conditions_data(
             )
         elif kind == "lab":
             study_json = _json(directory, "study.json", MAX_STUDY_JSON)
-            collapse_reasons = extract_lab_collapse_reasons(
-                study_json, [c["condition_index"] for c in manifest_conds]
-            )
+            cond_indices = [c["condition_index"] for c in manifest_conds]
+            collapse_reasons = extract_lab_collapse_reasons(study_json, cond_indices)
+            example_outliers = extract_lab_example_outliers(study_json, cond_indices)
             obs_by_cond, seeds_by_cond, meta_by_cond = _parse_lab_summary_csv(
                 directory, manifest_conds, len(meta["seeds"]), collapse_reasons
             )
@@ -260,6 +268,8 @@ def study_conditions_data(
                     params=c["params"],
                     n_seeds=seeds_by_cond[c["condition_index"]],
                     **meta_by_cond[c["condition_index"]],
+                    caveats=lab_condition_caveats(study_json, c["condition_index"]),
+                    example_outlier=example_outliers[c["condition_index"]],
                     observables=obs_by_cond[c["condition_index"]],
                 )
                 for c in manifest_conds
@@ -267,6 +277,7 @@ def study_conditions_data(
         else:
             raise ValueError("unsupported study_kind")
 
+        validate_condition_query_for_kind(query, kind, all_conds)
         if "failed_runs" in meta:
             extra["failed_runs"] = meta["failed_runs"]
             _cut_list(extra, "failed_runs")
@@ -310,14 +321,29 @@ def _read_lab_seed_means(directory: int, cond_idx: int, seed: int) -> tuple[int,
     return sample_count, means
 
 
+def _lab_first_trial_seed(study_json: dict[str, Any], cond_idx: int) -> int | None:
+    raw_conds = study_json.get("conditions")
+    if not isinstance(raw_conds, list) or not 0 <= cond_idx < len(raw_conds):
+        return None
+    cond = raw_conds[cond_idx]
+    trials = cond.get("trials") if isinstance(cond, dict) else None
+    if not isinstance(trials, list) or not trials or not isinstance(trials[0], dict):
+        return None
+    raw_s = trials[0].get("seed")
+    return raw_s if type(raw_s) is int and raw_s >= 0 else None
+
+
 def seed_summary_data(root: int, study: str, seed: int, condition: int | None = None) -> dict[str, Any]:
     if condition is not None and (type(condition) is not int or condition < 0):
         raise ValueError("condition must be a nonnegative integer")
     with _bundle_context(root, study) as (directory, meta, conditions):
         kind = meta["study_kind"]
-        if kind == "zao":
+        if kind not in MD_STUDY_KINDS:
             return _unavailable(
-                study, "zao", "not_applicable", "ZAO molecular bundles do not contain per-seed MD summaries."
+                study,
+                kind,
+                "not_applicable",
+                f"{kind!r} bundles do not contain per-seed MD summaries.",
             )
         _require(seed in meta["seeds"])
         if meta["schema"] == SCHEMA_V1 or kind == "research":
@@ -353,12 +379,20 @@ def seed_summary_data(root: int, study: str, seed: int, condition: int | None = 
         if kind == "lab":
             study_json = _json(directory, "study.json", MAX_STUDY_JSON)
             eq_info, frames_info = extract_lab_study_seed_info(study_json, cond_idx, seed)
+            example_outlier = extract_lab_example_outliers(study_json, [cond_idx])[cond_idx]
+            example_seed = (
+                example_outlier["example_seed"]
+                if example_outlier is not None
+                else _lab_first_trial_seed(study_json, cond_idx)
+            )
             samples_count, metric_means = _read_lab_seed_means(directory, cond_idx, seed)
             return dict(
                 **base,
                 samples_count=samples_count,
                 equilibration=eq_info,
                 frames=frames_info,
+                example_outlier=example_outlier,
+                is_example_seed=example_seed is not None and seed == example_seed,
                 metric_means=metric_means,
             )
         raise ValueError("unsupported study_kind")

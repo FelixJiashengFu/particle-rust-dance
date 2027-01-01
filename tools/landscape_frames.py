@@ -148,21 +148,80 @@ def _pdb(lines, xyz, box, frame):
     return ("\n".join(records) + "\nEND\n").encode("ascii")
 
 
-def _snapshot(doc, lines, name, selection, reader, dcd, stage):
+def _element(line: str) -> str:
+    elem = line[76:78].strip() if len(line) >= 78 else ""
+    if elem and elem.isalpha():
+        return elem[0].upper() + elem[1:].lower()
+    name = "".join(ch for ch in line[12:16].strip() if ch.isalpha())
+    return (name[0].upper() + name[1:2].lower()) if name else "X"
+
+
+def _xyz(lines, xyz, box, frame):
+    atom_lines = [line for line in lines if line[:6] in ("ATOM  ", "HETATM")]
+    header = [str(len(atom_lines))]
+    if box is not None:
+        lx, ly, lz = (10.0 * float(v) for v in box[0])
+        header.append(
+            f'Lattice="{lx:.6f} 0.000000 0.000000 0.000000 {ly:.6f} 0.000000 0.000000 0.000000 {lz:.6f}" '
+            f'Properties=species:S:1:pos:R:3 pbc="T T T" frame={frame}'
+        )
+    else:
+        header.append(f'Properties=species:S:1:pos:R:3 pbc="F F F" frame={frame}')
+    for index, line in enumerate(atom_lines):
+        x, y, z = (10.0 * float(v) for v in xyz[0, index])
+        header.append(f"{_element(line)} {x:.6f} {y:.6f} {z:.6f}")
+    return ("\n".join(header) + "\n").encode("ascii")
+
+
+def _write_snapshot(doc, lines, region, prefix, frame, reader, dcd, stage):
     meta = doc["metadata"]
-    frame = _representative(doc["regions"], name, selection)
     frames = range(frame, frame + 1)
     atoms = list(range(reader.n_atoms))
     raw, _ = read_chunk(reader, dcd, frames, atoms, False)
     xyz, box = read_chunk(reader, dcd, frames, atoms, True) if meta["pbc"] else (raw, None)
-    xy = {key: _coordinate(doc, doc["regions"][name], key, xyz, box) for key in ("x", "y")}
-    payload = _pdb(lines, raw, box, frame)
-    filename = f"{name.upper()}.pdb"
-    (stage / filename).write_bytes(payload)
-    return dict(frame=frame, **xy, pdb=filename, sha256=hashlib.sha256(payload).hexdigest())
+    xy = {key: _coordinate(doc, region, key, xyz, box) for key in ("x", "y")}
+    pdb_payload = _pdb(lines, raw, box, frame)
+    pdb_name = f"{prefix}.pdb"
+    (stage / pdb_name).write_bytes(pdb_payload)
+    xyz_payload = _xyz(lines, raw, box, frame)
+    xyz_name = f"{prefix}.xyz"
+    (stage / xyz_name).write_bytes(xyz_payload)
+    return dict(
+        frame=frame,
+        **xy,
+        pdb=pdb_name,
+        sha256=hashlib.sha256(pdb_payload).hexdigest(),
+        xyz=xyz_name,
+        xyz_sha256=hashlib.sha256(xyz_payload).hexdigest(),
+    )
 
 
-def export_frames(topology: Path, trajectory: Path, profile: Path, out: Path):
+def _snapshot(doc, lines, name, selection, reader, dcd, stage):
+    frame = _representative(doc["regions"], name, selection)
+    return _write_snapshot(doc, lines, doc["regions"][name], name.upper(), frame, reader, dcd, stage)
+
+
+def _cell_snapshot(doc, lines, cell_x, cell_y, cell_frame, selection, reader, dcd, stage):
+    if type(cell_x) is not int or type(cell_y) is not int or type(cell_frame) is not int:
+        raise ValueError("cell target requires integer cell_x, cell_y, and cell_frame")
+    if cell_frame not in selection:
+        raise ValueError("cell frame outside selected trajectory range")
+    region = dict(x_start=cell_x, x_end=cell_x, y_start=cell_y, y_end=cell_y)
+    return _write_snapshot(doc, lines, region, f"cell_{cell_x}_{cell_y}", cell_frame, reader, dcd, stage)
+
+
+def export_frames(
+    topology: Path,
+    trajectory: Path,
+    profile: Path,
+    out: Path,
+    target: str = "ab",
+    cell_x: int | None = None,
+    cell_y: int | None = None,
+    cell_frame: int | None = None,
+):
+    if target not in ("ab", "a", "b", "cell"):
+        raise ValueError(f"unsupported frame export target: {target}")
     if out.exists() or out.is_symlink():
         raise FileExistsError("choose a new output directory")
     raw = _read(profile)
@@ -183,7 +242,15 @@ def export_frames(topology: Path, trajectory: Path, profile: Path, out: Path):
         with open_trajectory(trajectory) as (reader, dcd):
             if reader.n_atoms != meta["atoms"] or len(reader) != meta["trajectory_frames"]:
                 raise ValueError("trajectory size mismatch")
-            frames = {name: _snapshot(doc, lines, name, selection, reader, dcd, stage) for name in ("a", "b")}
+            if target == "cell":
+                frames = {
+                    "cell": _cell_snapshot(
+                        doc, lines, cell_x, cell_y, cell_frame, selection, reader, dcd, stage
+                    )
+                }
+            else:
+                names = ("a", "b") if target == "ab" else (target,)
+                frames = {name: _snapshot(doc, lines, name, selection, reader, dcd, stage) for name in names}
         current = trajectory.stat()
         if (current.st_ino, current.st_size, current.st_mtime_ns) != (
             original.st_ino,
@@ -193,6 +260,7 @@ def export_frames(topology: Path, trajectory: Path, profile: Path, out: Path):
             raise ValueError("trajectory changed during extraction")
         report = dict(
             schema="particle-landscape-frames/1",
+            target=target,
             profile_sha256=hashlib.sha256(raw).hexdigest(),
             topology_sha256=meta["topology_sha256"],
             trajectory_sha256=meta["trajectory_sha256"],
@@ -204,7 +272,7 @@ def export_frames(topology: Path, trajectory: Path, profile: Path, out: Path):
             x=meta["x"],
             y=meta["y"],
             frames=frames,
-            note="Original zero-based frames. Raw PDB coordinates rounded to 0.001 angstrom. CV values use original precision. No unwrapping or alignment.",
+            note="Original zero-based frames. Raw PDB coordinates rounded to 0.001 angstrom; Extended XYZ uses 6 decimals. CV values use original precision. No unwrapping or alignment.",
         )
         (stage / "frames.json").write_bytes((json.dumps(report, indent=2, allow_nan=False) + "\n").encode())
         stage.rename(out)
@@ -215,6 +283,10 @@ def main(argv: list[str] | None = None) -> None:
     cli = argparse.ArgumentParser(description=__doc__)
     for field in ("topology", "trajectory", "profile", "out"):
         cli.add_argument("--" + field, type=Path, required=True)
+    cli.add_argument("--target", choices=("ab", "a", "b", "cell"), default="ab")
+    cli.add_argument("--cell-x", type=int, default=None)
+    cli.add_argument("--cell-y", type=int, default=None)
+    cli.add_argument("--cell-frame", type=int, default=None)
     try:
         export_frames(**vars(cli.parse_args(argv)))
     except (

@@ -9,6 +9,9 @@ from typing import Any
 import bundle_contract as _contract
 
 _numeric = _contract.is_numeric
+_MAX_SPECIES = 256  # hive_core::MAX_SPECIES_COUNT
+_MAX_PAIR_RESULTS = 256
+_MAX_RDF_PAIRS = 32 * 33 // 2  # Upper triangle of RDF_MAX_PAIR_SPECIES.
 
 SERIES_STATS_FIELDS = ("n", "mean", "std", "sem", "inefficiency", "drift", "drift_err", "span", "min", "max")
 ORDER_PARAM_FIELDS = (
@@ -78,49 +81,6 @@ def _project_series_stats(raw: Any) -> dict[str, Any] | None:
     return None if raw is None else project_series_stats(raw)
 
 
-def project_materials_options(raw: Any) -> dict[str, Any] | None:
-    if raw is None:
-        return None
-    _require(isinstance(raw, dict))
-    return {
-        "species_a": _nonneg_int(raw["species_a"]),
-        "species_b": _nonneg_int(raw["species_b"]),
-        "cutoff": _req_num(raw["cutoff"]),
-        "axis": _nonneg_int(raw["axis"]),
-        "bins": _nonneg_int(raw["bins"]),
-    }
-
-
-def project_analytics_params(raw: Any) -> dict[str, Any] | None:
-    if raw is None:
-        return None
-    _require(isinstance(raw, dict))
-    for fk in ("stats_discard", "msd_fit_skip", "rdf_r_max", "dbscan_radius"):
-        _require(_numeric(raw[fk]))
-    sp_filter = raw.get("dbscan_species_filter")
-    if sp_filter is not None:
-        _require(isinstance(sp_filter, list) and len(sp_filter) <= 64)
-        sp_filter = [_nonneg_int(x) for x in sp_filter]
-    pairs_raw = raw.get("materials_pairs", [])
-    _require(isinstance(pairs_raw, list) and len(pairs_raw) <= 64)
-    return {
-        "stats_discard": raw["stats_discard"],
-        "msd_fit_skip": raw["msd_fit_skip"],
-        "rdf_r_max": raw["rdf_r_max"],
-        "rdf_bins": _nonneg_int(raw["rdf_bins"]),
-        "sq_q_points": _nonneg_int(raw["sq_q_points"]),
-        "density_axis": _nonneg_int(raw["density_axis"]),
-        "density_bins": _nonneg_int(raw["density_bins"]),
-        "velocity_bins": _nonneg_int(raw["velocity_bins"]),
-        "dbscan_radius": raw["dbscan_radius"],
-        "dbscan_min_points": _nonneg_int(raw["dbscan_min_points"]),
-        "dbscan_species_filter": sp_filter,
-        "max_heavy_particles": _nonneg_int(raw["max_heavy_particles"]),
-        "materials": project_materials_options(raw.get("materials")),
-        "materials_pairs": [project_materials_options(m) for m in pairs_raw],
-    }
-
-
 def project_peak(raw: Any) -> dict[str, int | float] | None:
     if raw is None:
         return None
@@ -131,8 +91,8 @@ def project_peak(raw: Any) -> dict[str, int | float] | None:
     return {"q": _req_num(raw.get("q")), "s": _req_num(raw.get("s"))}
 
 
-def _project_map(raw: Any, item_fn: Callable[[Any], Any]) -> dict[str, Any]:
-    _require(isinstance(raw, dict) and len(raw) <= 64)
+def _project_map(raw: Any, item_fn: Callable[[Any], Any], limit: int = _MAX_SPECIES) -> dict[str, Any]:
+    _require(isinstance(raw, dict) and len(raw) <= limit)
     out: dict[str, Any] = {}
     for key, val in raw.items():
         name = _short_str(key, 64)
@@ -186,12 +146,16 @@ def project_non_thermo_stats(stats_raw: dict[str, Any], projected: dict[str, Any
         projected["rdf_shells"] = _project_rdf_shells(stats_raw["rdf_shells"])
     if "pair_rdf_shells" in stats_raw:
         val = stats_raw["pair_rdf_shells"]
-        projected["pair_rdf_shells"] = None if val is None else _project_map(val, _project_rdf_shells)
+        projected["pair_rdf_shells"] = (
+            None if val is None else _project_map(val, _project_rdf_shells, _MAX_RDF_PAIRS)
+        )
     if "structure_factor_peak" in stats_raw:
         projected["structure_factor_peak"] = project_peak(stats_raw["structure_factor_peak"])
     if "pair_structure_factor_peaks" in stats_raw:
         val = stats_raw["pair_structure_factor_peaks"]
-        projected["pair_structure_factor_peaks"] = None if val is None else _project_map(val, project_peak)
+        projected["pair_structure_factor_peaks"] = (
+            None if val is None else _project_map(val, project_peak, _MAX_RDF_PAIRS)
+        )
 
 
 def project_order_parameters(raw: Any) -> dict[str, int | float] | None:
@@ -227,7 +191,7 @@ def project_structure_factor_summary(raw: Any) -> dict[str, Any] | None:
         "peak": project_peak(raw.get("peak")),
     }
     if "pair_peaks" in raw and raw["pair_peaks"] is not None:
-        out["pair_peaks"] = _project_map(raw["pair_peaks"], project_peak)
+        out["pair_peaks"] = _project_map(raw["pair_peaks"], project_peak, _MAX_RDF_PAIRS)
     return out
 
 
@@ -262,31 +226,106 @@ def _project_density_profile(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def _project_materials_entry(raw: Any) -> dict[str, Any]:
+    _require(isinstance(raw, dict))
+    out: dict[str, Any] = {
+        "axis_name": _short_str(raw.get("axis_name"), 16),
+        "species_a_name": _short_str(raw.get("species_a_name"), 64),
+        "species_b_name": _short_str(raw.get("species_b_name"), 64),
+    }
+    for k in (
+        "species_a_id",
+        "species_b_id",
+        "species_a",
+        "species_b",
+        "axis",
+        "bins",
+        "count_a",
+        "count_b",
+        "pair_count",
+    ):
+        out[k] = _nonneg_int(raw.get(k))
+    for k in ("cutoff", "axis_min", "axis_length"):
+        out[k] = _req_num(raw.get(k))
+    for k in ("coordination_a", "coordination_b", "overlap"):
+        out[k] = _opt_num(raw.get(k))
+    for k in ("aggregate_count", "largest_aggregate"):
+        out[k] = _opt_nonneg_int(raw.get(k))
+    return out
+
+
 def _project_materials(raw: Any) -> dict[str, Any] | None:
+    return None if raw is None else _project_materials_entry(raw)
+
+
+def _project_materials_pairs(raw: Any) -> list[dict[str, Any]]:
+    _require(isinstance(raw, list) and len(raw) <= 64)
+    return [_project_materials_entry(entry) for entry in raw]
+
+
+def _project_trajectory(raw: Any) -> dict[str, dict[str, int | float | None]]:
+    _require(isinstance(raw, dict) and len(raw) <= 32)
+    out: dict[str, dict[str, int | float | None]] = {}
+    for analysis_key, scalars in raw.items():
+        _require(isinstance(analysis_key, str) and bool(TRAJ_KEY_RE.fullmatch(analysis_key)))
+        _require(isinstance(scalars, dict) and len(scalars) <= 64)
+        projected_scalars: dict[str, int | float | None] = {}
+        for metric_key, value in scalars.items():
+            _require(isinstance(metric_key, str) and bool(TRAJ_KEY_RE.fullmatch(metric_key)))
+            projected_scalars[metric_key] = _opt_num(value)
+        out[analysis_key] = projected_scalars
+    return out
+
+
+def _project_pair_mix(raw: Any) -> dict[str, Any]:
+    _require(isinstance(raw, dict))
+    return {
+        "a": _nonneg_int(raw.get("a")),
+        "b": _nonneg_int(raw.get("b")),
+        "contacts": _nonneg_int(raw.get("contacts")),
+        "fraction": _opt_num(raw.get("fraction")),
+        "random_fraction": _opt_num(raw.get("random_fraction")),
+        "enrichment": _opt_num(raw.get("enrichment")),
+    }
+
+
+def _project_nonneg_int_list(raw: Any, max_len: int) -> list[int]:
+    _require(isinstance(raw, list) and len(raw) <= max_len)
+    return [_nonneg_int(v) for v in raw]
+
+
+def _project_mixing(raw: Any) -> dict[str, Any] | None:
     if raw is None:
         return None
     _require(isinstance(raw, dict))
+    counts = _project_nonneg_int_list(raw.get("species_counts"), _MAX_SPECIES)
+    largest = _project_nonneg_int_list(raw.get("largest_by_species"), _MAX_SPECIES)
+    n = len(counts)
+    _require(n > 0 and len(largest) == n)
+    pairs_raw = raw.get("pairs")
+    _require(isinstance(pairs_raw, list) and len(pairs_raw) <= n * (n + 1) // 2)
+    pairs: list[dict[str, Any]] = []
+    seen: set[tuple[int, int]] = set()
+    for entry in pairs_raw:
+        pair = _project_pair_mix(entry)
+        a, b = pair["a"], pair["b"]
+        _require(a <= b < n and (a, b) not in seen)
+        seen.add((a, b))
+        if len(pairs) < _MAX_PAIR_RESULTS:
+            pairs.append(pair)
     return {
-        "species_a_id": _nonneg_int(raw.get("species_a_id")),
-        "species_b_id": _nonneg_int(raw.get("species_b_id")),
-        "axis_name": _short_str(raw.get("axis_name"), 16),
-        "species_a": _nonneg_int(raw.get("species_a")),
-        "species_b": _nonneg_int(raw.get("species_b")),
-        "species_a_name": _short_str(raw.get("species_a_name"), 64),
-        "species_b_name": _short_str(raw.get("species_b_name"), 64),
         "cutoff": _req_num(raw.get("cutoff")),
-        "axis": _nonneg_int(raw.get("axis")),
-        "bins": _nonneg_int(raw.get("bins")),
-        "count_a": _nonneg_int(raw.get("count_a")),
-        "count_b": _nonneg_int(raw.get("count_b")),
-        "pair_count": _nonneg_int(raw.get("pair_count")),
-        "coordination_a": _opt_num(raw.get("coordination_a")),
-        "coordination_b": _opt_num(raw.get("coordination_b")),
-        "aggregate_count": _opt_nonneg_int(raw.get("aggregate_count")),
-        "largest_aggregate": _opt_nonneg_int(raw.get("largest_aggregate")),
-        "overlap": _opt_num(raw.get("overlap")),
-        "axis_min": _req_num(raw.get("axis_min")),
-        "axis_length": _req_num(raw.get("axis_length")),
+        "contacts": _nonneg_int(raw.get("contacts")),
+        "unlike": _nonneg_int(raw.get("unlike")),
+        "unlike_fraction": _opt_num(raw.get("unlike_fraction")),
+        "random_unlike": _opt_num(raw.get("random_unlike")),
+        "mixing_ratio": _opt_num(raw.get("mixing_ratio")),
+        "domains": _nonneg_int(raw.get("domains")),
+        "largest_domain": _nonneg_int(raw.get("largest_domain")),
+        "species_counts": counts,
+        "largest_by_species": largest,
+        "pairs": pairs,
+        **({"pairs_total": len(seen)} if len(seen) > len(pairs) else {}),
     }
 
 
@@ -332,7 +371,7 @@ def _project_msd_point(raw: Any) -> dict[str, Any] | None:
     for key in ("per_species_msd", "per_species_diffusion"):
         if key in raw and raw[key] is not None:
             arr = raw[key]
-            _require(isinstance(arr, list) and len(arr) <= 64)
+            _require(isinstance(arr, list) and len(arr) <= _MAX_SPECIES)
             out[key] = [_req_num(v) for v in arr]
     return out
 
@@ -360,7 +399,7 @@ def _project_rdf(raw: Any) -> dict[str, Any] | None:
         "bins": _nonneg_int(raw.get("bins")),
         "pair_count": _nonneg_int(raw.get("pair_count")),
         "shells": _project_rdf_shells(raw.get("shells")),
-        "pair_shells": None if raw_ps is None else _project_map(raw_ps, _project_rdf_shells),
+        "pair_shells": None if raw_ps is None else _project_map(raw_ps, _project_rdf_shells, _MAX_RDF_PAIRS),
     }
 
 
@@ -417,10 +456,13 @@ _TOP_LEVEL_PROJECTORS: tuple[tuple[str, Callable[[Any], Any]], ...] = (
     ("clusters", _project_clusters),
     ("density_profile", _project_density_profile),
     ("materials", _project_materials),
+    ("materials_pairs", _project_materials_pairs),
     ("bonds", _project_bonds),
     ("msd", _project_msd),
     ("rdf", _project_rdf),
     ("velocity_histogram", _project_velocity_histogram),
+    ("mixing", _project_mixing),
+    ("trajectory", _project_trajectory),
     ("minimization", _project_minimization),
 )
 
@@ -434,51 +476,3 @@ def project_seed_observables(raw: dict[str, Any], projected: dict[str, Any]) -> 
     for key, projector in _TOP_LEVEL_PROJECTORS:
         if key in raw:
             projected[key] = projector(raw[key])
-
-
-def _sanitize_traj_value(value: Any, depth: int = 0) -> Any:
-    _require(depth <= 4)
-    if value is None or type(value) is bool:
-        return value
-    if _numeric(value):
-        return value
-    if isinstance(value, str):
-        return _short_str(value, 128)
-    if isinstance(value, list):
-        _require(len(value) <= 64)
-        return [_sanitize_traj_value(item, depth + 1) for item in value]
-    if isinstance(value, dict):
-        _require(len(value) <= 64)
-        out: dict[str, Any] = {}
-        for k, v in value.items():
-            _require(isinstance(k, str) and bool(TRAJ_KEY_RE.fullmatch(k)))
-            out[k] = _sanitize_traj_value(v, depth + 1)
-        return out
-    raise ValueError("invalid trajectory_analyses value")
-
-
-def project_trajectory_analyses(raw: Any) -> dict[str, Any] | None:
-    """Validate and project ``provenance.trajectory_analyses`` with strict bounds."""
-    if raw is None:
-        return None
-    _require(isinstance(raw, dict) and len(raw) <= 32)
-    out: dict[str, Any] = {}
-    for key, val in raw.items():
-        _require(isinstance(key, str) and bool(TRAJ_KEY_RE.fullmatch(key)))
-        out[key] = _sanitize_traj_value(val, depth=1)
-    return out
-
-
-def combined_analysis_params(
-    analytics_params: dict[str, Any] | None,
-    trajectory_analyses: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    """Mirror ``crates/hive-app/src/experiment/trajectory_compat.rs::combined_analysis_params``."""
-    ta = trajectory_analyses if trajectory_analyses else None
-    if analytics_params is not None and ta is not None:
-        return {"analytics_params": analytics_params, "trajectory_analyses": ta}
-    if analytics_params is not None:
-        return analytics_params
-    if ta is not None:
-        return {"trajectory_analyses": ta}
-    return None

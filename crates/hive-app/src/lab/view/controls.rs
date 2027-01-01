@@ -101,9 +101,11 @@ impl Laboratory {
             match parse_yaml_config(p.yaml) {
                 Ok(cfg) => {
                     let studio_fp = self.studio_fingerprint.clone();
+                    let dismissed_fp = self.dismissed_studio_fingerprint.take();
                     let pending = self.pending_studio_sync.take();
                     *self = Self::new(cfg, Some(p.id.to_string()), None, None, self.seed);
                     self.studio_fingerprint = studio_fp;
+                    self.dismissed_studio_fingerprint = dismissed_fp;
                     self.pending_studio_sync = pending;
                     self.preview(ui.ctx(), l);
                 }
@@ -295,7 +297,7 @@ impl Laboratory {
     }
 
     pub(super) fn export_observables(&mut self, ui: &Ui) -> Result<()> {
-        if self.busy() {
+        if self.ui_busy() {
             return Ok(());
         }
         let input = self.build_observable_export_input()?;
@@ -312,7 +314,7 @@ impl Laboratory {
     }
 
     pub(super) fn save(&mut self, ui: &Ui, study: Option<Arc<Study>>) -> Result<()> {
-        if self.busy() {
+        if self.ui_busy() {
             return Ok(());
         }
         if let Some(study) = study {
@@ -391,9 +393,9 @@ impl Laboratory {
         let mut action = Action::Stay;
         ui.spacing_mut().item_spacing.y = 5.;
         ui.spacing_mut().slider_width = 105.;
-        let was_idle = !self.busy();
+        let was_idle = !self.ui_busy();
         self.choose(ui, l);
-        if was_idle && self.busy() {
+        if was_idle && self.ui_busy() {
             return Action::Stay;
         }
 
@@ -441,6 +443,7 @@ impl Laboratory {
             let scan = self.scan;
             let last = self.last.clone();
             let studio_fp = self.studio_fingerprint.clone();
+            let dismissed_fp = self.dismissed_studio_fingerprint.take();
             let pending = self.pending_studio_sync.take();
             *self = Self::new(
                 self.cfg.clone(),
@@ -450,6 +453,7 @@ impl Laboratory {
                 42,
             );
             self.studio_fingerprint = studio_fp;
+            self.dismissed_studio_fingerprint = dismissed_fp;
             self.pending_studio_sync = pending;
             self.scan = scan;
             self.last = last;

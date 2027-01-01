@@ -20,7 +20,15 @@ pub const REQUIRED_WARNING_ALIASES: &[(&str, &str)] = &[
 ];
 
 /// Section names validated uniformly in `reports.json`.
-pub const REPORT_SECTIONS: &[&str] = &["warnings", "lab", "mixing", "research", "sweep"];
+pub const REPORT_SECTIONS: &[&str] = &[
+    "warnings",
+    "lab",
+    "mixing",
+    "research",
+    "sweep",
+    "umbrella",
+    "landscape",
+];
 
 /// Validated and resolved report catalog data ready for Rust codegen or contract testing.
 #[derive(Debug, Clone)]
@@ -31,6 +39,8 @@ pub struct ResolvedReportCatalog {
     pub mixing: BTreeMap<String, Value>,
     pub research: BTreeMap<String, Value>,
     pub sweep: BTreeMap<String, Value>,
+    pub umbrella: BTreeMap<String, Value>,
+    pub landscape: BTreeMap<String, Value>,
 }
 
 /// Report entry IDs allowed to keep the English string verbatim in a given locale.
@@ -43,6 +53,7 @@ pub fn report_shared_terms(locale: &str) -> &'static [&'static str] {
             "lab.paint[3]",
             "lab.siteLabel",
             "lab.source",
+            "landscape.observations",
             "mixing.count",
             "mixing.species",
             "research.col_notes",
@@ -315,6 +326,16 @@ pub fn validate_report_catalog_value(
         studio_catalogs,
     )?;
     let sweep = resolve_section("sweep", require_object(root_obj, "sweep")?, studio_catalogs)?;
+    let umbrella = resolve_section(
+        "umbrella",
+        require_object(root_obj, "umbrella")?,
+        studio_catalogs,
+    )?;
+    let landscape = resolve_section(
+        "landscape",
+        require_object(root_obj, "landscape")?,
+        studio_catalogs,
+    )?;
 
     Ok(ResolvedReportCatalog {
         warnings,
@@ -323,6 +344,8 @@ pub fn validate_report_catalog_value(
         mixing,
         research,
         sweep,
+        umbrella,
+        landscape,
     })
 }
 
@@ -365,9 +388,19 @@ pub fn render_report_catalog_rs(
         .map_err(|e| format!("serialize mixing report translations: {e}"))?;
     let sweep_json = serde_json::to_string(&catalog.sweep)
         .map_err(|e| format!("serialize sweep report translations: {e}"))?;
+    let umbrella_json = serde_json::to_string(&catalog.umbrella)
+        .map_err(|e| format!("serialize umbrella report translations: {e}"))?;
+    let landscape_json = serde_json::to_string(&catalog.landscape)
+        .map_err(|e| format!("serialize landscape report translations: {e}"))?;
 
     let mut code = String::with_capacity(
-        lab_json.len() + mixing_json.len() + sweep_json.len() + tokens_css.len() + 512,
+        lab_json.len()
+            + mixing_json.len()
+            + sweep_json.len()
+            + umbrella_json.len()
+            + landscape_json.len()
+            + tokens_css.len()
+            + 768,
     );
     let _ = writeln!(
         code,
@@ -385,6 +418,14 @@ pub fn render_report_catalog_rs(
     let _ = writeln!(
         code,
         "pub const SWEEP_TRANSLATIONS_JSON: &str = {sweep_json:?};"
+    );
+    let _ = writeln!(
+        code,
+        "pub const UMBRELLA_TRANSLATIONS_JSON: &str = {umbrella_json:?};"
+    );
+    let _ = writeln!(
+        code,
+        "pub const LANDSCAPE_TRANSLATIONS_JSON: &str = {landscape_json:?};"
     );
     Ok(code)
 }

@@ -98,7 +98,21 @@ pub fn structure_factor(
     is_3d: bool,
     q_points: usize,
 ) -> Option<StructureFactor> {
-    if !rho.is_finite() || rho <= 0.0 || q_points < 8 {
+    structure_factor_with_self_term(r, g, rho, is_3d, q_points, 1.0)
+}
+
+/// Computes the Ashcroft-Langreth partial static structure factor from `g_ab(r)` by Fourier
+/// transform with an explicit Kronecker delta `self_term` (`1.0` for same-species pairs, `0.0`
+/// for cross-species pairs).
+pub(crate) fn structure_factor_with_self_term(
+    r: &[f32],
+    g: &[f32],
+    rho: f64,
+    is_3d: bool,
+    q_points: usize,
+    self_term: f64,
+) -> Option<StructureFactor> {
+    if !rho.is_finite() || rho <= 0.0 || !self_term.is_finite() || q_points < 8 {
         return None;
     }
     let pts: Vec<(f64, f64)> = r
@@ -150,7 +164,7 @@ pub fn structure_factor(
             }
         }
         let pref = if is_3d { 4.0 * PI } else { 2.0 * PI };
-        let sq_val = 1.0 + pref * rho * sum;
+        let sq_val = self_term + pref * rho * sum;
         if !sq_val.is_finite() {
             return None;
         }

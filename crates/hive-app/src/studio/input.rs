@@ -218,8 +218,8 @@ pub fn step_once(
         return;
     }
     let stepped = sim.step_once_with_snapshot(state.tool.selected_orig_id.is_some());
-    // A failed readback keeps the last cached snapshot and statistics.
     if let Some((stats, snap)) = readback_or_report(state, sim, stepped) {
+        analytics.cache.detach_analytics_only_bundle();
         let snap = Arc::new(snap);
         analytics.history.push(Arc::clone(&snap));
         analytics.last_stats = stats;
@@ -998,7 +998,7 @@ pub fn apply_panel_events<B: SimulationBackend>(
         other => {
             if let Some(kind) = analytics.handle_analytics_action(state, sim, other) {
                 if io.open_dialog(kind, ctx, state.chrome.lang) {
-                    io.stage_export_snapshot(kind, &analytics.cache, state);
+                    io.stage_export_snapshot(kind, ctx, &analytics.cache, state);
                 }
             }
         }

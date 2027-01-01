@@ -10,6 +10,7 @@ pub(crate) fn open_or_sync_from_studio<S: SimulationBackend>(
     session: &mut StudioSession<S>,
     ctx: &egui::Context,
     demo: bool,
+    skip_prepare: bool,
 ) {
     if session.state.runtime.is_recording() {
         session.io.stop_recording(&mut session.state);
@@ -36,7 +37,9 @@ pub(crate) fn open_or_sync_from_studio<S: SimulationBackend>(
         lab.sync_from_studio(cfg, preset_id, live, reference, seed);
     } else {
         let mut lab = Laboratory::new(cfg, preset_id, live, reference, seed);
-        lab.prepare(ctx, session.state.chrome.lang, demo);
+        if !skip_prepare {
+            lab.prepare(ctx, session.state.chrome.lang, demo);
+        }
         *laboratory = Some(lab);
     }
 }
@@ -44,6 +47,8 @@ pub(crate) fn open_or_sync_from_studio<S: SimulationBackend>(
 pub(super) struct PendingStudioSync {
     pub cfg: SimulationConfig,
     pub id: Option<String>,
+    pub live: Option<Arc<ParticleSnapshot>>,
+    pub reference: Option<Arc<ParticleSnapshot>>,
     pub seed: u64,
     pub fingerprint: String,
 }
@@ -66,18 +71,23 @@ impl Laboratory {
         reference: Option<Arc<ParticleSnapshot>>,
         seed: u64,
     ) {
-        self.live = live;
-        self.reference = reference;
         let fp = studio_fingerprint(&cfg, id.as_deref());
-        if fp != self.studio_fingerprint {
+        if fp == self.studio_fingerprint {
+            self.live = live;
+            self.reference = reference;
+            self.pending_studio_sync = None;
+            self.dismissed_studio_fingerprint = None;
+        } else if self.dismissed_studio_fingerprint.as_deref() == Some(fp.as_str()) {
+            self.pending_studio_sync = None;
+        } else {
             self.pending_studio_sync = Some(PendingStudioSync {
                 cfg,
                 id,
+                live,
+                reference,
                 seed,
                 fingerprint: fp,
             });
-        } else {
-            self.pending_studio_sync = None;
         }
     }
 
@@ -85,6 +95,7 @@ impl Laboratory {
     pub fn mark_studio_synced(&mut self, cfg: &SimulationConfig, id: Option<&str>) {
         self.studio_fingerprint = studio_fingerprint(cfg, id);
         self.pending_studio_sync = None;
+        self.dismissed_studio_fingerprint = None;
     }
 
     pub(super) fn show_sync_banner(&mut self, ui: &mut Ui, l: UiLang, busy: bool) {
@@ -113,20 +124,24 @@ impl Laboratory {
             });
         if keep {
             if let Some(pending) = self.pending_studio_sync.take() {
-                self.studio_fingerprint = pending.fingerprint;
+                self.dismissed_studio_fingerprint = Some(pending.fingerprint);
             }
         } else if sync {
             if let Some(pending) = self.pending_studio_sync.take() {
-                let live = self.live.clone();
-                let reference = self.reference.clone();
-                *self = Self::new(pending.cfg, pending.id, live, reference, pending.seed);
+                *self = Self::new(
+                    pending.cfg,
+                    pending.id,
+                    pending.live,
+                    pending.reference,
+                    pending.seed,
+                );
                 self.prepare(ui.ctx(), l, false);
             }
         }
     }
 
     pub(super) fn open_yaml_dialog(&mut self, ctx: &egui::Context) {
-        if self.busy() {
+        if self.ui_busy() {
             return;
         }
         let spec = FileDialogSpec::pick_file().with_filter("YAML", &["yml", "yaml"]);
@@ -137,7 +152,7 @@ impl Laboratory {
     }
 
     pub(super) fn open_trajectory_dialog(&mut self, ctx: &egui::Context) {
-        if self.busy() {
+        if self.ui_busy() {
             return;
         }
         let spec =
@@ -149,7 +164,7 @@ impl Laboratory {
     }
 
     pub(super) fn open_study_dialog(&mut self, ctx: &egui::Context) {
-        if self.busy() {
+        if self.ui_busy() {
             return;
         }
         if self
@@ -198,10 +213,6 @@ impl Laboratory {
     ) {
         match key {
             LabDialog::ExportStudy => {
-                if self.job.is_some() {
-                    self.error = Some("A job is already active".to_owned());
-                    return;
-                }
                 let Some((study, target)) = self.pending_study_export.as_ref() else {
                     return;
                 };
@@ -219,14 +230,14 @@ impl Laboratory {
                 }
             }
             LabDialog::ExportObservables => {
-                if self.job.is_some() {
+                if self.has_blocking_job() {
                     self.error = Some("A job is already active".to_owned());
                     return;
                 }
                 let Some(input) = self.pending_observable_export.take() else {
                     return;
                 };
-                let spawned = self.spawn_worker_job(ctx, Work::Save, move |progress| {
+                let _ = self.spawn_worker_job(ctx, Work::Save, move |progress| {
                     let now = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)?
                         .as_millis();
@@ -234,15 +245,8 @@ impl Laboratory {
                     super::super::export::write_trajectory_bundle(&input, &dir, progress)?;
                     Ok(Output::Saved(Some(dir)))
                 });
-                if !spawned {
-                    self.error = Some("Failed to start observable export".to_owned());
-                }
             }
             LabDialog::SaveYaml => {
-                if self.job.is_some() {
-                    self.error = Some("A job is already active".to_owned());
-                    return;
-                }
                 let Some(yaml) = self.pending_yaml_save.clone() else {
                     return;
                 };
@@ -301,9 +305,11 @@ impl Laboratory {
 
     pub(super) fn apply_loaded_yaml(&mut self, loaded: LoadedYaml) {
         let studio_fp = self.studio_fingerprint.clone();
+        let dismissed_fp = self.dismissed_studio_fingerprint.take();
         let pending = self.pending_studio_sync.take();
         *self = Self::new(*loaded.cfg, None, None, None, self.seed);
         self.studio_fingerprint = studio_fp;
+        self.dismissed_studio_fingerprint = dismissed_fp;
         self.pending_studio_sync = pending;
         self.plan = loaded.plan;
         self.frame = Some(loaded.obs);
@@ -364,9 +370,11 @@ impl Laboratory {
 
     pub(super) fn apply_loaded_trajectory(&mut self, loaded: LoadedTrajectory) {
         let studio_fp = self.studio_fingerprint.clone();
+        let dismissed_fp = self.dismissed_studio_fingerprint.take();
         let pending = self.pending_studio_sync.take();
         *self = Self::new(*loaded.cfg, None, None, None, self.seed);
         self.studio_fingerprint = studio_fp;
+        self.dismissed_studio_fingerprint = dismissed_fp;
         self.pending_studio_sync = pending;
         self.plan = loaded.plan;
         self.trajectory.load(
@@ -382,6 +390,7 @@ impl Laboratory {
 
     pub(super) fn apply_loaded_study(&mut self, loaded: LoadedStudy) {
         let studio_fp = self.studio_fingerprint.clone();
+        let dismissed_fp = self.dismissed_studio_fingerprint.take();
         let pending = self.pending_studio_sync.take();
         let preset_id = loaded.study.provenance.source_preset.clone();
         let seed = loaded
@@ -392,6 +401,7 @@ impl Laboratory {
             .map_or(self.seed, |t| t.seed);
         *self = Self::new(*loaded.cfg, preset_id, None, None, seed);
         self.studio_fingerprint = studio_fp;
+        self.dismissed_studio_fingerprint = dismissed_fp;
         self.pending_studio_sync = pending;
         self.plan = loaded.study.plan.clone();
         self.seeds = loaded

@@ -3,6 +3,7 @@ mod barostat_validation;
 mod electrostatics_validation;
 mod ensemble_validation;
 mod force_suggestions;
+mod interaction_validation;
 mod magnetic;
 mod metal_validation;
 mod neighbor_validation;
@@ -11,6 +12,7 @@ mod parser;
 mod serializer;
 mod sw_validation;
 mod validation;
+mod validation_types;
 
 /// Maximum allowed YAML input size (1 MiB) to prevent memory exhaustion on untrusted configs.
 pub const MAX_YAML_BYTES: usize = 1024 * 1024;

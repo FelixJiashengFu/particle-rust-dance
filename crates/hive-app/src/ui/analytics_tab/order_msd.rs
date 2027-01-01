@@ -340,8 +340,17 @@ pub(super) fn order_msd_section(
     action: &mut AnalyticsAction,
 ) {
     let cfg = sim.effective_config();
-    let is_3d = cfg.simulation.three_dimensions;
-    let species_names: Vec<String> = cfg.particles.iter().map(|p| p.name.clone()).collect();
+    let is_3d = cache.saved_is_3d.unwrap_or(cfg.simulation.three_dimensions);
+    let species_names = if cache.is_analytics_only_bundle() {
+        cache
+            .velocity_hist
+            .iter()
+            .flat_map(|hist| &hist.per_species)
+            .map(|hist| hist.species_name.clone())
+            .collect()
+    } else {
+        cfg.species_names()
+    };
     if section_header_with_csv(
         ui,
         lang.tr(Msg::N4OrderParametersAndMsd),

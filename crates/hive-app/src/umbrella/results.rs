@@ -1,14 +1,50 @@
 //! Native inspection of a validated WHAM profile and optional checks for the same data.
+pub(super) mod baseline;
 mod chart;
+mod chart_input;
 mod checks;
+mod inspect;
 mod tables;
 #[cfg(test)]
 mod tests;
+mod window_table;
 
-use super::tr;
-use crate::ui::{i18n::UiLang, theme};
-use egui::{RichText, Ui};
+use crate::ui::{
+    i18n::{Msg, UiLang},
+    theme,
+};
+use baseline::Baseline;
+use egui::{Pos2, RichText, Ui};
+use hive_analytics::umbrella::WindowHistogram;
 use serde_json::Value;
+use std::collections::BTreeSet;
+
+pub(super) struct ResultsInput<'a> {
+    pub profile: &'a Value,
+    pub histograms: &'a [WindowHistogram],
+    pub mbar: Option<&'a Value>,
+    pub analytic: Option<&'a Value>,
+    pub baseline: Option<&'a Baseline>,
+    pub all_windows: &'a [String],
+    pub excluded: &'a BTreeSet<String>,
+}
+
+impl<'a> ResultsInput<'a> {
+    fn comparable_baseline(&self) -> Option<&'a Baseline> {
+        let unit = self.profile["unit"]
+            .as_str()
+            .filter(|unit| !unit.is_empty())?;
+        self.baseline
+            .filter(|base| base.unit.as_deref() == Some(unit))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ResultsAction {
+    pub pin_baseline: bool,
+    pub clear_baseline: bool,
+    pub toggle_window: Option<String>,
+}
 
 #[derive(Clone, Copy, Default)]
 struct Bin {
@@ -78,8 +114,6 @@ fn collect_bins(profile: &Value, mbar: &Value, analytic: &Value) -> Vec<Bin> {
             }
         })
         .collect();
-    // Benchmarks store a subset of the grid in a different gauge. Undo
-    // the fitted subtraction to place their reference on the WHAM scale.
     if let Some(offset) = num(&analytic["subtracted_offset_kbt"]) {
         for row in rows(&analytic["bins"]) {
             let Some((x, y)) = num(&row["center_nm"]).zip(num(&row["reference_kbt"])) else {
@@ -95,13 +129,29 @@ fn collect_bins(profile: &Value, mbar: &Value, analytic: &Value) -> Vec<Bin> {
     bins
 }
 
+fn nearest_bin_by_cv(bins: &[Value], cv: f64, require_occupied: bool) -> Option<usize> {
+    bins.iter()
+        .enumerate()
+        .filter(|(_, row)| !require_occupied || row["count"].as_u64().unwrap_or_default() > 0)
+        .filter_map(|(i, row)| num(&row["center"]).map(|c| (i, (c - cv).abs())))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
 pub(super) struct Results {
     probability: bool,
     band: bool,
     mbar: bool,
     analytic: bool,
+    show_baseline: bool,
+    window_histograms: bool,
+    selected_window: Option<String>,
     cursor: usize,
     anchor: Option<usize>,
+    zoom_x: Option<(f64, f64)>,
+    zoom_y: Option<(f64, f64)>,
+    drag_start: Option<Pos2>,
+    table: tables::TableState,
 }
 
 impl Results {
@@ -111,9 +161,80 @@ impl Results {
             band: true,
             mbar: true,
             analytic: true,
+            show_baseline: true,
+            window_histograms: false,
+            selected_window: None,
             cursor: 0,
             anchor: None,
+            zoom_x: None,
+            zoom_y: None,
+            drag_start: None,
+            table: tables::TableState::default(),
         }
+    }
+
+    pub(super) fn reset_for_new_dataset(&mut self) {
+        let show_baseline = self.show_baseline;
+        *self = Self::new();
+        self.show_baseline = show_baseline;
+    }
+
+    pub(super) fn is_zoomed(&self) -> bool {
+        self.zoom_x.is_some() || self.zoom_y.is_some()
+    }
+
+    pub(super) fn reset_view(&mut self) {
+        self.zoom_x = None;
+        self.zoom_y = None;
+        self.drag_start = None;
+    }
+
+    pub(super) fn ensure_cv_visible(&mut self, cv: f64, domain: (f64, f64)) {
+        let Some((lo, hi)) = self.zoom_x else { return };
+        if cv >= lo && cv <= hi {
+            return;
+        }
+        let span = (hi - lo).min(domain.1 - domain.0);
+        let new_lo = (cv - span * 0.5).clamp(domain.0, (domain.1 - span).max(domain.0));
+        self.zoom_x = Some((new_lo, new_lo + span));
+    }
+
+    pub(super) fn reconcile(&mut self, old: Option<&Value>, new: &Value) {
+        let new_bins = rows(&new["bins"]);
+        if new_bins.is_empty() {
+            return;
+        }
+        let old_bins = old.map(|p| rows(&p["bins"])).unwrap_or_default();
+        let old_cursor_cv = old_bins.get(self.cursor).and_then(|r| num(&r["center"]));
+        let old_anchor_cv = self
+            .anchor
+            .and_then(|i| old_bins.get(i))
+            .and_then(|r| num(&r["center"]));
+        if let Some(cv) = old_cursor_cv {
+            if let Some(i) = nearest_bin_by_cv(new_bins, cv, false) {
+                self.cursor = i;
+            }
+        } else {
+            self.cursor = self.cursor.min(new_bins.len() - 1);
+        }
+        if let Some(cv) = old_anchor_cv {
+            self.anchor = nearest_bin_by_cv(new_bins, cv, true);
+        } else if self.anchor.is_some_and(|i| {
+            new_bins
+                .get(i)
+                .is_none_or(|b| b["count"].as_u64().unwrap_or(0) == 0)
+        }) {
+            self.anchor = None;
+        }
+        if let Some(sel) = &self.selected_window {
+            let still_present = rows(&new["windows"])
+                .iter()
+                .any(|w| w["label"].as_str() == Some(sel.as_str()));
+            if !still_present {
+                self.selected_window = None;
+            }
+        }
+        self.drag_start = None;
     }
 
     fn initialize(&mut self, bins: &[Bin], profile: &Value) {
@@ -140,66 +261,56 @@ impl Results {
         &mut self,
         ui: &mut Ui,
         lang: UiLang,
-        profile: &Value,
-        mbar: Option<&Value>,
-        analytic: Option<&Value>,
-    ) {
+        input: &ResultsInput<'_>,
+    ) -> ResultsAction {
+        let mut action = ResultsAction::default();
         let bins = collect_bins(
-            profile,
-            mbar.unwrap_or(&Value::Null),
-            analytic.unwrap_or(&Value::Null),
+            input.profile,
+            input.mbar.unwrap_or(&Value::Null),
+            input.analytic.unwrap_or(&Value::Null),
         );
         if bins.is_empty() {
-            return;
+            return action;
         }
-        self.initialize(&bins, profile);
-        let unit = match profile["unit"].as_str() {
+        self.initialize(&bins, input.profile);
+        let unit = match input.profile["unit"].as_str() {
             Some("angstrom") => "Å",
             Some("1") => "",
             other => other.unwrap_or(""),
         };
         theme::card_frame(false).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            self.controls(ui, lang, &bins);
-            chart::show(ui, self, profile, &bins, unit);
-            self.inspect(ui, lang, &bins, unit);
-            checks::bootstrap(ui, lang, profile, &bins);
+            self.controls(ui, lang, &bins, input, &mut action);
+            chart::show(ui, lang, self, input, &bins, unit);
+            self.inspect(ui, lang, &bins, input.comparable_baseline(), unit);
+            checks::bootstrap(ui, lang, input.profile, &bins);
         });
-        checks::warnings(ui, lang, profile);
-        if let Some(mb) = mbar {
+        checks::warnings(ui, lang, input.profile);
+        if let Some(mb) = input.mbar {
             checks::mbar(ui, lang, mb);
         }
-        if let Some(reference) = analytic {
+        if let Some(reference) = input.analytic {
             checks::analytic(ui, lang, reference);
         }
-        tables::show(ui, lang, profile, &bins, self);
+        tables::show(ui, lang, input, &bins, self, &mut action);
+        action
     }
 
-    fn controls(&mut self, ui: &mut Ui, l: UiLang, bins: &[Bin]) {
+    fn controls(
+        &mut self,
+        ui: &mut Ui,
+        l: UiLang,
+        bins: &[Bin],
+        input: &ResultsInput<'_>,
+        action: &mut ResultsAction,
+    ) {
+        let prev_prob = self.probability;
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
-                &mut self.probability,
-                false,
-                tr(
-                    l,
-                    "Free energy",
-                    "自由能",
-                    "Énergie libre",
-                    "Freie Energie",
-                    "Вільна енергія",
-                ),
-            );
+            ui.selectable_value(&mut self.probability, false, l.tr(Msg::UmbrellaFreeEnergy));
             ui.selectable_value(
                 &mut self.probability,
                 true,
-                tr(
-                    l,
-                    "Probability mass",
-                    "概率质量",
-                    "Masse de probabilité",
-                    "Wahrscheinlichkeit",
-                    "Імовірність",
-                ),
+                l.tr(Msg::UmbrellaProbabilityMass),
             );
             ui.add_space(6.);
             ui.colored_label(
@@ -214,6 +325,12 @@ impl Results {
             if !self.probability && bins.iter().any(|b| b.interval.is_some()) {
                 ui.checkbox(&mut self.band, "95%");
             }
+            if !input.histograms.is_empty() {
+                ui.checkbox(
+                    &mut self.window_histograms,
+                    l.tr(Msg::UmbrellaWindowHistograms),
+                );
+            }
             if bins.iter().any(|b| b.mbar.is_some()) {
                 ui.checkbox(
                     &mut self.mbar,
@@ -221,127 +338,47 @@ impl Results {
                 );
             }
             if !self.probability && bins.iter().any(|b| b.analytic.is_some()) {
-                let name = tr(
-                    l,
-                    "Analytic",
-                    "解析参考",
-                    "Analytique",
-                    "Analytisch",
-                    "Аналітично",
-                );
+                let name = l.tr(Msg::UmbrellaAnalytic);
                 ui.checkbox(
                     &mut self.analytic,
                     RichText::new(name).color(theme::plot_series(2)),
                 );
             }
-        });
-    }
-
-    fn inspect(&mut self, ui: &mut Ui, l: UiLang, bins: &[Bin], unit: &str) {
-        let name = tr(l, "Bin", "分箱", "Classe", "Intervall", "Інтервал");
-        ui.horizontal(|ui| {
-            let label = ui.label(name);
-            let mut position = self.cursor + 1;
-            ui.spacing_mut().slider_width = (ui.available_width() - 96.).clamp(70., 460.);
-            ui.add(egui::Slider::new(&mut position, 1..=bins.len()).integer())
-                .labelled_by(label.id);
-            self.cursor = position.saturating_sub(1).min(bins.len() - 1);
-        });
-        let b = bins[self.cursor];
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("CV   {} {unit}", display(Some(b.center))));
-            if b.count == 0 {
-                ui.weak(tr(
-                    l,
-                    "Unsampled",
-                    "未采样",
-                    "Non échantillonné",
-                    "Keine Daten",
-                    "Немає даних",
-                ));
-                return;
+            if let Some(base) = input.comparable_baseline() {
+                ui.checkbox(
+                    &mut self.show_baseline,
+                    RichText::new(&base.label).color(theme::plot_series(3)),
+                );
+            } else if let Some(base) = input.baseline {
+                let pinned = base.unit.as_deref().unwrap_or("?");
+                let current = input.profile["unit"].as_str().unwrap_or("?");
+                ui.colored_label(
+                    theme::amber(),
+                    format!("{} [{pinned}] ≠ CV [{current}]", base.label),
+                );
             }
-            ui.colored_label(
-                theme::plot_series(0),
-                RichText::new(format!("F   {} kBT", display(b.energy))).strong(),
-            );
-            ui.monospace(format!("P  {}", display(b.probability)));
-            ui.monospace(format!("N  {}", b.count));
-            let windows = tr(l, "Windows", "窗口", "Fenêtres", "Fenster", "Вікна");
-            ui.label(format!("{windows}  {}", b.windows));
-            if let Some((lo, hi)) = b.interval {
-                ui.monospace(format!(
-                    "95%  [{} … {}] kBT",
-                    display(Some(lo)),
-                    display(Some(hi))
-                ));
-            }
+            self.action_buttons(ui, l, input.baseline.is_some(), action);
         });
-        self.comparison(ui, l, bins, unit);
-        if b.mbar.is_some() || b.analytic.is_some() {
-            ui.horizontal_wrapped(|ui| {
-                if b.mbar.is_some() {
-                    let val = if self.probability {
-                        display(b.mbar_probability)
-                    } else {
-                        format!("{} kBT", display(b.mbar))
-                    };
-                    ui.colored_label(theme::plot_series(1), format!("PyMBAR  {val}"));
-                    let c = if b.ess.is_some_and(|e| e < 20.) {
-                        theme::amber()
-                    } else {
-                        theme::text_secondary()
-                    };
-                    ui.colored_label(c, format!("Kish ESS   {}", display(b.ess)));
-                }
-                if let Some((f, r)) = b.energy.zip(b.analytic) {
-                    let reference = tr(
-                        l,
-                        "Analytic",
-                        "解析参考",
-                        "Analytique",
-                        "Analytisch",
-                        "Аналітично",
-                    );
-                    ui.colored_label(
-                        theme::plot_series(2),
-                        format!("{reference}  {} kBT", display(Some(r))),
-                    );
-                    ui.monospace(format!("WHAM − {reference}   {} kBT", display(Some(f - r))));
-                }
-            });
+        if self.probability != prev_prob {
+            self.zoom_y = None;
         }
     }
 
-    fn comparison(&mut self, ui: &mut Ui, l: UiLang, bins: &[Bin], unit: &str) {
-        let b = bins[self.cursor];
-        ui.horizontal_wrapped(|ui| {
-            let use_here = tr(
-                l,
-                "Set reference",
-                "设为基准",
-                "Définir la référence",
-                "Als Referenz",
-                "Задати опору",
-            );
-            if ui
-                .add_enabled(b.count > 0, egui::Button::new(use_here))
-                .clicked()
-            {
-                self.anchor = Some(self.cursor);
-            }
-            let Some(i) = self.anchor else { return };
-            let a = bins[i];
-            let name = tr(l, "Reference", "基准", "Référence", "Referenz", "Опора");
-            let text = format!("{name}   {} {unit}", display(Some(a.center)));
-            if ui.button(text).clicked() {
-                self.cursor = i;
-            }
-            let delta = b.energy.zip(a.energy).map(|(f, f0)| f - f0);
-            ui.colored_label(
-                theme::accent(),
-                RichText::new(format!("ΔF   {} kBT", display(delta))).strong(),
-            );
-        });
+    fn action_buttons(
+        &mut self,
+        ui: &mut Ui,
+        l: UiLang,
+        has_baseline: bool,
+        action: &mut ResultsAction,
+    ) {
+        if ui.small_button(l.tr(Msg::UmbrellaPinBaseline)).clicked() {
+            action.pin_baseline = true;
+        }
+        if has_baseline && ui.small_button(l.tr(Msg::UmbrellaClearBaseline)).clicked() {
+            action.clear_baseline = true;
+        }
+        if self.is_zoomed() && ui.small_button(l.tr(Msg::ZaoReset)).clicked() {
+            self.reset_view();
+        }
     }
 }

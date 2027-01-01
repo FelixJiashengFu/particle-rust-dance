@@ -1,9 +1,12 @@
-"""Unit tests for native hive-study/2 sweep parity in Research MCP adapters."""
+"""Unit and schema-drift tests for native hive-study/2 sweep parity in Research MCP adapters."""
 
 from __future__ import annotations
 
+import copy
 import json
 import os
+import re
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,320 +21,50 @@ from research_mcp import (
     seed_summary_data,
     structure_factor_data,
 )
-
-SEEDS = [17, 42]
-
-ANALYTICS_PARAMS: dict[str, Any] = {
-    "stats_discard": 0.2,
-    "msd_fit_skip": 0.3,
-    "rdf_r_max": 4.0,
-    "rdf_bins": 32,
-    "sq_q_points": 16,
-    "density_axis": 2,
-    "density_bins": 8,
-    "velocity_bins": 16,
-    "dbscan_radius": 1.5,
-    "dbscan_min_points": 4,
-    "dbscan_species_filter": None,
-    "max_heavy_particles": 5000,
-    "materials": None,
-    "materials_pairs": [],
-}
-SERIES_STATS: dict[str, Any] = dict(
-    zip(
-        "n mean std sem inefficiency drift drift_err span min max".split(),
-        [10, 0.5, 0.05, 0.015, 1.2, 0.001, 0.01, 0.2, 0.4, 0.6],
-    )
+from research_mcp_pkg.projections import _project_runtime_overrides, _project_seed_summary
+from research_mcp_pkg.provenance import (
+    SIM_OVERRIDE_INT_FIELDS,
+    SIM_OVERRIDE_NUM_FIELDS,
+    SIM_OVERRIDE_STR_FIELDS,
 )
-DIFFUSION_FIT: dict[str, Any] = dict(
-    d=0.125, slope=0.75, intercept=0.02, r2=0.99, alpha=1.01, t_from=0.02, t_to=0.08, n=8
+from research_mcp_projections import (
+    _TOP_LEVEL_PROJECTORS,
+    _project_materials_pairs,
+    _project_mixing,
+    _project_pair_mix,
+    _project_trajectory,
 )
-RDF_SHELLS: dict[str, Any] = dict(first_peak_r=1.12, first_peak_g=2.45, first_min_r=1.58, coordination=11.4)
+
+_RESEARCH_MCP_TESTS_DIR = str(Path(__file__).resolve().parent / "research_mcp")
+if _RESEARCH_MCP_TESTS_DIR not in sys.path:
+    sys.path.insert(0, _RESEARCH_MCP_TESTS_DIR)
+
+from fixtures_parity import (  # noqa: E402
+    ANALYTICS_PARAMS,
+    SAMPLE_MATERIALS_PAIR,
+    SAMPLE_MIXING,
+    SAMPLE_SIM_OVERRIDES,
+    SAMPLE_TRAJECTORY,
+    _build_native_sweep,
+    _make_run_doc,
+)
+
+__all__ = ["_make_run_doc"]
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _make_run_doc(
-    *,
-    seed: int,
-    cond_idx: int,
-    params: dict[str, float],
-    include_curves: bool,
-    trajectory_analyses: dict[str, Any] | None,
-) -> dict[str, Any]:
-    pval = -2.0 - cond_idx * 0.5 - seed * 0.01
-    q6_val = 0.42 + cond_idx * 0.15 + seed * 0.001
-    pk = {"q": 6.28, "s": 2.1 + cond_idx * 0.2}
-    prov: dict[str, Any] = dict(
-        schema_version="2.0.0",
-        app_version="0.12.1",
-        seed=seed,
-        dt=0.002,
-        backend="cpu",
-        annealing=False,
-        config_path="/secret/private/config.yml",
-        overrides={"params": {"simulation.count": 32, **params}},
-        analytics_params=ANALYTICS_PARAMS,
+def _rust_struct_fields(rel_path: str, struct_name: str) -> set[str]:
+    """Parse ``pub <field>:`` names from a Rust struct definition."""
+    text = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+    pattern = re.compile(
+        rf"pub(?:\(super\))?\s+struct\s+{re.escape(struct_name)}(?:<[^>]*>)?\s*\{{(.*?)\n\}}",
+        re.DOTALL,
     )
-    if trajectory_analyses is not None:
-        prov["trajectory_analyses"] = trajectory_analyses
-
-    doc: dict[str, Any] = dict(
-        schema_version="2.0.0",
-        backend="cpu",
-        step=40,
-        sim_time=0.08,
-        particle_count=32,
-        is_3d=True,
-        box_size=[10.0, 10.0, 10.0],
-        boundary="Periodic",
-        integrator="VelocityVerlet",
-        thermostat="Langevin",
-        wall_seconds=0.15,
-        extra_untrusted="must-not-leak",
-        provenance=prov,
-        caveats=dict(
-            canonical_fluctuations=True,
-            non_canonical_reason=None,
-            drift_significant=dict(
-                temperature=False, kinetic=False, potential=False, total=False, pressure=False
-            ),
-            omitted_reason=None,
-            omitted_observables=[],
-        ),
-        thermodynamics=dict(
-            kinetic_energy=1.0,
-            potential_energy=pval,
-            total_energy=1.0 + pval,
-            temperature=0.9,
-            msqv=1.8,
-            pressure=0.4,
-            samples_recorded=10,
-        ),
-        statistics=dict(
-            equilibration_discard=0.2,
-            msd_fit_skip=0.3,
-            number_density=0.032,
-            ensemble="Nvt",
-            canonical_fluctuations=True,
-            thermo=dict(
-                temperature=SERIES_STATS,
-                kinetic=SERIES_STATS,
-                potential={**SERIES_STATS, "mean": pval},
-                total=SERIES_STATS,
-                pressure=SERIES_STATS,
-                ensemble="Nvt",
-                cv_per_particle=1.5,
-            ),
-            diffusion=DIFFUSION_FIT,
-            per_species_diffusion={"A": DIFFUSION_FIT},
-            rdf_shells=RDF_SHELLS,
-            pair_rdf_shells={"A-A": RDF_SHELLS},
-            structure_factor_peak=pk,
-            pair_structure_factor_peaks={"A-A": pk},
-        ),
-        order_parameters=dict(
-            psi4_local_mean=0.1,
-            psi6_local_mean=0.2,
-            q4_local_mean=0.15,
-            q6_local_mean=q6_val,
-            cutoff_used=1.5,
-            qualified_fraction=0.95,
-            mean_neighbors=10.5,
-            psi4_global=0.05,
-            psi6_global=0.12,
-            q4_global=0.08,
-            q6_global=q6_val * 0.8,
-        ),
-        order_history=dict(
-            metric="q6",
-            samples_recorded=5,
-            latest={"time": 0.08, "value": q6_val * 0.8},
-            stats={**SERIES_STATS, "mean": q6_val * 0.78},
-        ),
-        structure_factor=dict(q_points=4, peak=pk, pair_peaks={"A-A": pk}),
-        clusters=dict(
-            num_clusters=2,
-            noise_count=3,
-            mean_size=14.5,
-            largest_cluster=18,
-            size_histogram=[[11, 1], [18, 1]],
-        ),
-        density_profile=dict(axis=2, bins=8, segregation=0.04, species_count=1),
-        materials=dict(
-            species_a_id=0,
-            species_b_id=0,
-            axis_name="z",
-            species_a=0,
-            species_b=0,
-            species_a_name="A",
-            species_b_name="A",
-            cutoff=1.5,
-            axis=2,
-            bins=8,
-            count_a=32,
-            count_b=32,
-            pair_count=120,
-            coordination_a=7.5,
-            coordination_b=7.5,
-            aggregate_count=2,
-            largest_aggregate=18,
-            overlap=0.85,
-            axis_min=0.0,
-            axis_length=10.0,
-        ),
-        bonds=dict(
-            total_bonds=60,
-            periodic_wrapping_bonds=4,
-            mean_length=1.12,
-            min_length=0.98,
-            max_length=1.29,
-            std_length=0.06,
-            per_pair=[
-                dict(
-                    pair="A-A", count=60, mean_length=1.12, min_length=0.98, max_length=1.29, std_length=0.06
-                )
-            ],
-        ),
-        msd=dict(
-            samples_recorded=8,
-            latest=dict(
-                time=0.08,
-                msd=0.14,
-                diffusion_coeff=0.125,
-                per_species_msd=[0.14],
-                per_species_diffusion=[0.125],
-            ),
-            diffusion=DIFFUSION_FIT,
-            per_species_diffusion={"A": DIFFUSION_FIT},
-        ),
-        rdf=dict(r_max=4.0, bins=32, pair_count=1, shells=RDF_SHELLS, pair_shells={"A-A": RDF_SHELLS}),
-        velocity_histogram=dict(
-            mean_speed=1.2,
-            rms_speed=1.34,
-            bins=16,
-            per_species={"A": dict(count=32, mass=1.0, mean_speed=1.2, rms_speed=1.34)},
-        ),
-    )
-    if include_curves:
-        doc["curves"] = {
-            "order_history": [
-                [0.00, 0.20 + cond_idx * 0.1],
-                [0.02, 0.25 + cond_idx * 0.1],
-                [0.04, 0.30 + cond_idx * 0.1],
-                [0.06, 0.32 + cond_idx * 0.1],
-                [0.08, q6_val * 0.8],
-            ],
-            "structure_factor": {
-                "q": [1.5, 3.0, 6.28, 9.0],
-                "s": [0.4, 0.9, 2.1 + cond_idx * 0.2, 1.05],
-                "peak": [6.28, 2.1 + cond_idx * 0.2],
-            },
-        }
-    return doc
-
-
-def _build_native_sweep(
-    root: Path,
-    name: str,
-    *,
-    include_curves: bool = False,
-    with_xyz: bool = True,
-    traj_by_run: dict[tuple[int, int], dict[str, Any] | None] | None = None,
-) -> Path:
-    folder = root / name
-    folder.mkdir()
-    conditions_summary = []
-    conditions_manifest = []
-    runs = []
-    for idx, vel in enumerate((0.5, 1.0)):
-        params = {"simulation.targetVelocity": vel}
-        run_files = []
-        thermo_files = []
-        xyz_files = []
-        for seed in SEEDS:
-            rfile = f"run_c{idx:03}_s{seed}.json"
-            tfile = f"run_c{idx:03}_s{seed}_thermo.csv"
-            xfile = f"run_c{idx:03}_s{seed}.xyz.gz"
-            run_files.append(rfile)
-            thermo_files.append(tfile)
-            xyz_files.append(xfile)
-            ta = traj_by_run.get((idx, seed)) if traj_by_run is not None else None
-            doc = _make_run_doc(
-                seed=seed, cond_idx=idx, params=params, include_curves=include_curves, trajectory_analyses=ta
-            )
-            (folder / rfile).write_text(json.dumps(doc), encoding="utf-8")
-            (folder / tfile).write_text("step,time,potential_energy\n0,0,-2.0\n", encoding="utf-8")
-            if with_xyz:
-                (folder / xfile).write_bytes(b"xyz-frame")
-            runs.append(
-                dict(
-                    condition_index=idx,
-                    seed=seed,
-                    file=rfile,
-                    thermo_file=tfile,
-                    xyz_file=xfile if with_xyz else None,
-                    wall_seconds=0.15,
-                )
-            )
-        conditions_summary.append(
-            dict(
-                condition_index=idx,
-                params=params,
-                n_seeds=len(SEEDS),
-                run_files=run_files,
-                observables={
-                    "statistics.thermo.potential.mean": {"mean": -2.0 - idx * 0.5, "std": 0.1, "sem": 0.07},
-                    "order_parameters.q6_global": {"mean": 0.35 + idx * 0.12, "std": 0.02, "sem": 0.014},
-                    "order_history.latest.value": {"mean": 0.35 + idx * 0.12, "std": 0.02, "sem": 0.014},
-                },
-            )
-        )
-        c_manifest: dict[str, Any] = dict(
-            condition_index=idx, params=params, run_files=run_files, thermo_files=thermo_files
-        )
-        if with_xyz:
-            c_manifest["xyz_files"] = xyz_files
-        conditions_manifest.append(c_manifest)
-
-    summary_doc = dict(
-        name=name,
-        backend="cpu",
-        steps=40,
-        seeds=SEEDS,
-        fixed_overrides={"simulation.count": 32},
-        axes=[{"path": "simulation.targetVelocity", "values": [0.5, 1.0]}],
-        total_runs=len(runs),
-        wall_seconds=0.6,
-        analytics_params=ANALYTICS_PARAMS,
-        conditions=conditions_summary,
-        runs=runs,
-    )
-    (folder / "sweep_summary.json").write_text(json.dumps(summary_doc), encoding="utf-8")
-    (folder / "sweep_table.csv").write_text("condition_index,n_seeds\n0,2\n1,2\n", encoding="utf-8")
-    (folder / "ro-crate-metadata.json").write_text(
-        json.dumps({"@context": "https://w3id.org/ro/crate/1.2/context", "@graph": []}), encoding="utf-8"
-    )
-    manifest_doc = dict(
-        schema="hive-study/2",
-        study_kind="sweep",
-        name=name,
-        backend="cpu",
-        seeds=SEEDS,
-        steps=40,
-        units="reduced",
-        binary_version="0.12.1",
-        parameter_axes=[{"path": "simulation.targetVelocity", "values": [0.5, 1.0]}],
-        conditions=conditions_manifest,
-        artifacts=dict(
-            sweep_summary="sweep_summary.json",
-            sweep_table="sweep_table.csv",
-            diagnostics=None,
-            ro_crate="ro-crate-metadata.json",
-        ),
-        diagnostics={"status": "unavailable", "file": None},
-        openmm_passed=None,
-    )
-    (folder / "manifest.json").write_text(json.dumps(manifest_doc), encoding="utf-8")
-    return folder
+    match = pattern.search(text)
+    if match is None:
+        raise AssertionError(f"struct {struct_name} not found in {rel_path}")
+    return set(re.findall(r"^\s+pub\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*:", match.group(1), re.MULTILINE))
 
 
 @unittest.skipUnless(os.name == "posix", "requires POSIX directory descriptors and O_NOFOLLOW")
@@ -343,17 +76,34 @@ class ResearchMCPSweepParityTests(unittest.TestCase):
 
     def test_seed_summary_preserves_all_statistics_observables_and_trajectory_provenance(self) -> None:
         traj = {"contact_survival": {"cutoff": 1.6, "species": [0, 1], "stride": 2}}
+        sim_with_extra = {**SAMPLE_SIM_OVERRIDES, "untrusted_sim_key": "drop-me"}
         _build_native_sweep(
             self.root,
             "full-sweep",
-            include_curves=False,
+            include_curves=True,
             with_xyz=True,
             traj_by_run={(0, 17): traj, (0, 42): traj, (1, 17): traj, (1, 42): traj},
+            doc_kwargs=dict(
+                preset_id="lj-binary",
+                sim_overrides=sim_with_extra,
+                materials_pairs=[SAMPLE_MATERIALS_PAIR],
+                trajectory=SAMPLE_TRAJECTORY,
+                mixing=SAMPLE_MIXING,
+            ),
         )
         with _directory(self.root) as root_fd:
             res = seed_summary_data(root_fd, "full-sweep", 17, condition=1)
         self.assertNotIn("extra_untrusted", res)
+        self.assertNotIn("curves", res)
         self.assertNotIn("config_path", res["provenance"])
+        self.assertEqual(res["provenance"]["preset_id"], "lj-binary")
+        self.assertEqual(res["provenance"]["analytics_params"], ANALYTICS_PARAMS)
+        self.assertEqual(res["provenance"]["overrides"]["sim"], SAMPLE_SIM_OVERRIDES)
+        self.assertNotIn("untrusted_sim_key", res["provenance"]["overrides"]["sim"])
+        self.assertEqual(
+            res["provenance"]["overrides"]["params"],
+            {"simulation.count": 32, "simulation.targetVelocity": 1.0},
+        )
         self.assertEqual(res["provenance"]["trajectory_analyses"], traj)
         self.assertAlmostEqual(res["wall_seconds"], 0.15)
 
@@ -369,12 +119,197 @@ class ResearchMCPSweepParityTests(unittest.TestCase):
 
         expected_top = set(
             "order_parameters order_history structure_factor clusters density_profile "
-            "materials bonds msd rdf velocity_histogram".split()
+            "materials materials_pairs bonds msd rdf velocity_histogram mixing trajectory".split()
         )
         self.assertTrue(expected_top.issubset(res))
         self.assertEqual(res["clusters"]["largest_cluster"], 18)
         self.assertEqual(res["bonds"]["total_bonds"], 60)
         self.assertEqual(res["velocity_histogram"]["per_species"]["A"]["count"], 32)
+        self.assertEqual(res["materials_pairs"], [SAMPLE_MATERIALS_PAIR])
+        self.assertEqual(res["trajectory"], SAMPLE_TRAJECTORY)
+        self.assertEqual(res["mixing"], SAMPLE_MIXING)
+
+    def test_seed_summary_backward_compatible_when_optional_fields_absent(self) -> None:
+        folder = _build_native_sweep(self.root, "legacy-sweep", include_curves=False, with_xyz=False)
+        run_path = folder / "run_c000_s17.json"
+        doc = json.loads(run_path.read_text(encoding="utf-8"))
+        for key in ("preset_id", "analytics_params", "overrides"):
+            doc["provenance"].pop(key, None)
+        run_path.write_text(json.dumps(doc), encoding="utf-8")
+
+        with _directory(self.root) as root_fd:
+            res = seed_summary_data(root_fd, "legacy-sweep", 17, condition=0)
+        self.assertNotIn("config_path", res["provenance"])
+        for key in ("preset_id", "analytics_params", "overrides"):
+            self.assertNotIn(key, res["provenance"])
+        for key in ("materials_pairs", "trajectory", "mixing"):
+            self.assertNotIn(key, res)
+
+    def test_native_mixing_triangles_are_validated_before_truncation(self) -> None:
+        for n in (23, 256):
+            pairs = [{"a": a, "b": b, "contacts": 0} for a in range(n) for b in range(a, n)]
+            raw = {**SAMPLE_MIXING, "species_counts": [1] * n, "largest_by_species": [1] * n, "pairs": pairs}
+            projected = _project_mixing(raw)
+            assert projected is not None
+            self.assertEqual(projected["pairs_total"], n * (n + 1) // 2)
+            self.assertEqual(len(projected["pairs"]), 256)
+            self.assertEqual(len(projected["species_counts"]), n)
+            pairs[-1]["b"] = n
+            with self.assertRaises(ValueError):
+                _project_mixing(raw)
+        too_many = [1] * 257
+        with self.assertRaises(ValueError):
+            _project_mixing({**SAMPLE_MIXING, "species_counts": too_many, "largest_by_species": too_many})
+
+    def test_projectors_reject_oversized_and_mistyped_observables(self) -> None:
+        bad_materials_pairs: list[Any] = [
+            None,
+            {},
+            [SAMPLE_MATERIALS_PAIR] * 65,
+            [None],
+            ["bad"],
+            [{**SAMPLE_MATERIALS_PAIR, "species_a_id": "zero"}],
+        ]
+        for payload in bad_materials_pairs:
+            with self.assertRaises(ValueError):
+                _project_materials_pairs(payload)
+
+        bad_trajectories: list[Any] = [
+            None,
+            [],
+            {f"a{i}": {"m": 1.0} for i in range(33)},
+            {"bad key!": {"m": 1.0}},
+            {"ok": []},
+            {"ok": {f"m{i}": 1.0 for i in range(65)}},
+            {"ok": {"bad/key": 1.0}},
+            {"ok": {"m": True}},
+            {"ok": {"m": "1.0"}},
+            {"ok": {"m": float("nan")}},
+            {"ok": {"m": float("inf")}},
+        ]
+        for payload in bad_trajectories:
+            with self.assertRaises(ValueError):
+                _project_trajectory(payload)
+
+        bad_mixing: list[Any] = [
+            [],
+            {**SAMPLE_MIXING, "cutoff": "1.5"},
+            {**SAMPLE_MIXING, "contacts": -1},
+            {**SAMPLE_MIXING, "domains": True},
+            {**SAMPLE_MIXING, "mixing_ratio": float("nan")},
+            {**SAMPLE_MIXING, "species_counts": [1] * 65},
+            {**SAMPLE_MIXING, "largest_by_species": [1] * 65},
+            {**SAMPLE_MIXING, "pairs": [SAMPLE_MIXING["pairs"][0]] * 257},
+            {**SAMPLE_MIXING, "pairs": [{**SAMPLE_MIXING["pairs"][0], "fraction": True}]},
+            {**SAMPLE_MIXING, "pairs": [{**SAMPLE_MIXING["pairs"][0], "a": -1}]},
+        ]
+        for payload in bad_mixing:
+            with self.assertRaises(ValueError):
+                _project_mixing(payload)
+        self.assertIsNone(_project_mixing(None))
+
+    def test_projectors_reject_malformed_provenance_preset_id_and_overrides(self) -> None:
+        base = _make_run_doc(
+            seed=17,
+            cond_idx=0,
+            params={"simulation.targetVelocity": 0.5},
+            include_curves=False,
+            trajectory_analyses=None,
+            sim_overrides=SAMPLE_SIM_OVERRIDES,
+        )
+        for bad_preset in (123, "p" * 129, ["lj"]):
+            doc = copy.deepcopy(base)
+            doc["provenance"]["preset_id"] = bad_preset
+            with self.assertRaises(ValueError):
+                _project_seed_summary(doc, 17)
+
+        bad_overrides: list[Any] = [
+            [],
+            {"sim": []},
+            {"sim": {"dt": "fast"}},
+            {"sim": {"dt": True}},
+            {"sim": {"dt": float("nan")}},
+            {"sim": {"passes_per_frame": -1}},
+            {"sim": {"passes_per_frame": True}},
+            {"sim": {"boundary": 1}},
+            {"sim": {"boundary": "b" * 33}},
+            {"params": []},
+            {"params": {f"p{i}": 1.0 for i in range(65)}},
+            {"params": {"x" * 129: 1.0}},
+            {"params": {"a": "bad"}},
+            {"params": {"a": True}},
+            {"params": {"a": float("inf")}},
+        ]
+        for payload in bad_overrides:
+            with self.assertRaises(ValueError):
+                _project_runtime_overrides(payload)
+
+        cleaned = _project_runtime_overrides(
+            {"sim": {"dt": 0.001, "extra": 1}, "params": {"a": 2.0}, "leak": "no"}
+        )
+        self.assertEqual(cleaned, {"sim": {"dt": 0.001}, "params": {"a": 2.0}})
+
+    def test_rust_exporter_schema_drift_against_seed_summary_allowlist(self) -> None:
+        doc = _make_run_doc(
+            seed=17,
+            cond_idx=0,
+            params={"simulation.targetVelocity": 0.5},
+            include_curves=True,
+            trajectory_analyses={"contact_survival": {"cutoff": 1.6}},
+            preset_id="lj-binary",
+            sim_overrides=SAMPLE_SIM_OVERRIDES,
+            materials_pairs=[SAMPLE_MATERIALS_PAIR],
+            trajectory=SAMPLE_TRAJECTORY,
+            mixing=SAMPLE_MIXING,
+        )
+        doc["provenance"]["kinetic_only_pressure_through_step"] = None
+        doc["minimization"] = dict(
+            converged=True, stuck=False, max_force=1e-4, force_tolerance=1e-3, force_evaluations=12
+        )
+        projected = _project_seed_summary(doc, 17)
+
+        summary_fields = _rust_struct_fields(
+            "crates/hive-analytics/src/pipeline/summary_types.rs", "SummaryReport"
+        )
+        excluded_summary = {"curves", "name"}
+        projected_top = set(projected) | {k for k, _ in _TOP_LEVEL_PROJECTORS}
+        self.assertEqual(summary_fields - excluded_summary, projected_top - {"trajectory"})
+        self.assertIn("trajectory", dict(_TOP_LEVEL_PROJECTORS))
+        self.assertNotIn("curves", projected)
+
+        mixing_fields = _rust_struct_fields(
+            "crates/hive-analytics/src/pipeline/summary_types.rs", "SummaryMixing"
+        )
+        self.assertEqual(mixing_fields, set(_project_mixing(SAMPLE_MIXING) or {}))
+
+        pair_mix_fields = _rust_struct_fields("crates/hive-analytics/src/mixing/mod.rs", "PairMix")
+        self.assertEqual(pair_mix_fields, set(_project_pair_mix(SAMPLE_MIXING["pairs"][0])))
+
+        prov_fields = _rust_struct_fields("crates/hive-analytics/src/pipeline/config.rs", "RunProvenance")
+        excluded_prov = {"config_path", "selection", "start_frame"}
+        self.assertEqual(prov_fields - excluded_prov, set(projected["provenance"]))
+        self.assertNotIn("config_path", projected["provenance"])
+
+        overrides_fields = _rust_struct_fields(
+            "crates/hive-core/src/config/reflection.rs", "RuntimeOverrides"
+        )
+        self.assertEqual(overrides_fields, set(projected["provenance"]["overrides"]))
+
+        # SimSettingsOverrides is generated from the two overridable sections of the catalog.
+        catalog = (REPO_ROOT / "crates/hive-core/src/config/sim_field.rs").read_text(encoding="utf-8")
+        invocation = catalog.split("define_sim_fields!", 1)[1]
+        scalar_block = invocation.split("overridable_scalars:", 1)[1].split("]", 1)[0]
+        enum_block = invocation.split("enum_overrides:", 1)[1].split("]", 1)[0]
+        scalars = dict(re.findall(r"^\s*(\w+):\s*(\w+)\s*=>", scalar_block, re.MULTILINE))
+        enums = set(re.findall(r"^\s*(\w+):\s*\w+\s*;", enum_block, re.MULTILINE))
+        self.assertEqual(
+            scalars,
+            {
+                **dict.fromkeys(SIM_OVERRIDE_NUM_FIELDS, "f32"),
+                **dict.fromkeys(SIM_OVERRIDE_INT_FIELDS, "u32"),
+            },
+        )
+        self.assertEqual(enums, set(SIM_OVERRIDE_STR_FIELDS))
 
     def test_paired_comparison_flags_trajectory_analyses_mismatches(self) -> None:
         base_ta = {"contact_survival": {"cutoff": 1.6}}

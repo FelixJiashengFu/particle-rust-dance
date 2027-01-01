@@ -213,6 +213,15 @@ fn failed_reload_overrides_and_upload_preserve_gpu_state_and_spatial_hash() {
     let expected_cap = sim.particle_cap();
     let expected_gen = sim.buffer_generation();
 
+    let mut invalid = live_overrides.clone();
+    invalid.set_param("simulation.passesPerFrame", f32::NAN);
+    assert!(sim.update_overrides(&invalid).is_err());
+    assert!(sim
+        .reload_config_with_overrides(&lj_128, &invalid, 99)
+        .is_err());
+    assert_eq!(sim.overrides(), &live_overrides);
+    assert_eq!(sim.buffer_generation(), expected_gen);
+
     // 1. Failed reload_config with oversized SW config and DIFFERENT grid cell count.
     let sw_oversized = sw_config(20_000, 4.0);
     assert!(

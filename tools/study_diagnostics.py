@@ -139,6 +139,46 @@ def _extract_lab_paths(
     return paths
 
 
+def _file_column_complete(path: Path, col: str, start_step: int, stop_step: int | None) -> bool:
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = csv.reader((line for line in stream if not line.startswith("#")), strict=True)
+        header = next(rows, [])
+        if col not in header or "step" not in header:
+            return False
+        i_step, i_col = header.index("step"), header.index(col)
+        for row in rows:
+            if len(row) != len(header):
+                return False
+            try:
+                step = int(row[i_step])
+            except ValueError:
+                return False
+            in_window = step >= start_step and (stop_step is None or step <= stop_step)
+            if in_window and not _is_finite_str(row[i_col]):
+                return False
+    return True
+
+
+def _csv_column_complete(paths: list[Path], col: str, start_step: int, stop_step: int | None) -> bool:
+    return all(_file_column_complete(path, col, start_step, stop_step) for path in paths)
+
+
+def _skip_sweep_column(
+    col: str,
+    primary_column: str,
+    paths: list[Path],
+    common_header: set[str],
+    optional_cols: frozenset[str],
+    start_step: int,
+    stop_step: int | None,
+) -> bool:
+    if col == primary_column:
+        return False
+    if common_header and col not in common_header:
+        return True
+    return col in optional_cols and not _csv_column_complete(paths, col, start_step, stop_step)
+
+
 def diagnose_sweep_conditions(
     directory: Path,
     conditions: list[dict[str, Any]],
@@ -156,9 +196,10 @@ def diagnose_sweep_conditions(
         getattr(
             sampling,
             "THERMO_COLUMNS",
-            ("potential_energy", "temperature", "pressure", "kinetic_energy"),
+            ("potential_energy", "temperature", "pressure", "kinetic_energy", "volume"),
         )
     )
+    optional_cols = frozenset(getattr(sampling, "OPTIONAL_THERMO_COLUMNS", ("volume",)))
     target_cols = list(base_cols)
     if "potential_energy" not in target_cols:
         target_cols.insert(0, "potential_energy")
@@ -173,10 +214,11 @@ def diagnose_sweep_conditions(
         if len(thermo_files) != len(seeds):
             raise ValueError(f"condition {idx}: thermo_files count does not match seeds")
         paths = [safe_file(directory, name) for name in thermo_files]
-        header = set(_csv_header(paths[0]))
+        headers = [set(_csv_header(path)) for path in paths]
+        common_header = set.intersection(*headers) if headers else set()
         cond_obs: dict[str, dict[str, Any]] = {}
         for col in target_cols:
-            if col != column and header and col not in header:
+            if _skip_sweep_column(col, column, paths, common_header, optional_cols, start_step, stop_step):
                 continue
             diag = sampling.diagnose(
                 paths, column=col, start_step=start_step, stop_step=stop_step, detect=detect

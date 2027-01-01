@@ -2,17 +2,18 @@
 //! bound to its current settings. External checks never run on unapplied edits.
 mod controls;
 mod map;
+mod map_a11y;
+mod preview;
 mod summary;
 #[cfg(test)]
 mod tests;
-use super::{export, Series, Settings, Study};
-use crate::{
-    ui::{
-        file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
-        i18n::{Msg, UiLang},
-        theme,
-    },
-    umbrella::tr,
+mod timeseries;
+use super::{export, FrameTarget, Series, Settings, Study};
+use crate::ui::{
+    file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
+    glass,
+    i18n::{Msg, UiLang},
+    theme,
 };
 use anyhow::{ensure, Result};
 use egui::{Align, Layout, Ui};
@@ -30,7 +31,7 @@ use tempfile::TempDir;
 pub(crate) enum Action {
     Import,
     Benchmark,
-    Frames,
+    Frames(FrameTarget),
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Picker {
@@ -82,6 +83,7 @@ pub(crate) struct Page {
     active: Option<Arc<Active>>,
     check: Option<Arc<Value>>,
     chart: map::Map,
+    series_plot: timeseries::TimeSeries,
     jobs: Option<Worker>,
     dialogs: AsyncDialogRunner<Picker>,
     saved: Option<PathBuf>,
@@ -93,14 +95,7 @@ impl Page {
     pub(crate) fn tool_source(&self, ui: &mut Ui, l: UiLang) {
         if let Some(data) = &self.source {
             let source = data.metadata["source"].as_str().unwrap_or("CSV");
-            let title = tr(
-                l,
-                "2D input",
-                "二维数据源",
-                "Source 2D",
-                "2D-Daten",
-                "Дані 2D",
-            );
+            let title = l.tr(Msg::Landscape2dInput);
             ui.weak(format!(
                 "{title} · {source} · N = {}",
                 data.observations.len()
@@ -218,6 +213,7 @@ impl Page {
                 self.active = None;
                 self.check = None;
                 self.chart = map::Map::default();
+                self.series_plot = timeseries::TimeSeries::default();
                 self.analyze(ctx);
             }
             Ok(Outcome::Ready(a)) => {
@@ -279,6 +275,7 @@ impl Page {
         };
         let study = &active.study;
         let same_axes = study.settings.x == draft.x && study.settings.y == draft.y;
+        let applied = study.settings == *draft;
         let ready = self.jobs.is_none() && !self.dialogs.has_active();
         if ui.available_width() >= 755. {
             ui.horizontal_top(|ui| {
@@ -289,58 +286,69 @@ impl Page {
                     |ui| {
                         ui.set_width(map_width);
                         self.chart.draw(ui, l, study, draft, same_axes && ready);
+                        ui.add_space(7.);
+                        self.series_plot.draw(ui, l, &study.data, draft);
                     },
                 );
                 ui.add_space(5.);
                 ui.vertical(|ui| {
                     ui.set_width(ui.available_width());
-                    summary::show(ui, l, study, self.check.as_deref());
+                    summary::show(
+                        ui,
+                        l,
+                        study,
+                        draft,
+                        applied,
+                        same_axes,
+                        self.check.as_deref(),
+                    );
                 });
             });
         } else {
             self.chart.draw(ui, l, study, draft, same_axes && ready);
             ui.add_space(7.);
-            summary::show(ui, l, study, self.check.as_deref());
+            self.series_plot.draw(ui, l, &study.data, draft);
+            ui.add_space(7.);
+            summary::show(
+                ui,
+                l,
+                study,
+                draft,
+                applied,
+                same_axes,
+                self.check.as_deref(),
+            );
         }
     }
 
     pub fn show(&mut self, ui: &mut Ui, l: UiLang) -> Option<Action> {
+        let mut status_parts = Vec::new();
         if let Some(worker) = &self.jobs {
+            let processing = l.tr(Msg::LandscapeProcessingData);
+            status_parts.push(processing);
             ui.horizontal_wrapped(|ui| {
                 ui.spinner();
-                ui.label(tr(
-                    l,
-                    "Processing data…",
-                    "正在处理数据…",
-                    "Traitement…",
-                    "Berechnung…",
-                    "Обробка даних…",
-                ));
+                ui.label(processing);
                 if worker.cancellable && ui.button(l.tr(Msg::LabStop)).clicked() {
                     worker.cancel.store(true, Ordering::Relaxed);
                 }
             });
         }
         if let Some(e) = &self.error {
-            ui.colored_label(theme::rose(), e);
+            let resp = ui.colored_label(theme::rose(), e);
+            glass::a11y_live_region(&resp, true, e);
         }
         if self
             .active
             .as_ref()
             .is_some_and(|a| Some(a.study.settings) != self.draft)
         {
-            ui.colored_label(
-                theme::amber(),
-                tr(
-                    l,
-                    "Showing the last result. Run analysis to apply the selection.",
-                    "图中显示上次计算结果。点击“开始分析”应用新选区和参数。",
-                    "Dernier résultat affiché. Relancer pour appliquer les modifications.",
-                    "Letztes Ergebnis. Änderungen mit neuer Analyse übernehmen.",
-                    "Показано попередній результат. Запустіть аналіз для оновлення.",
-                ),
-            );
+            let stale = l.tr(Msg::LandscapeShowingTheLastResultRun);
+            status_parts.push(stale);
+            ui.colored_label(theme::amber(), stale);
         }
+        let status_msg = status_parts.join(" ");
+        glass::a11y_live_status(ui, ui.make_persistent_id("landscape-status"), &status_msg);
         let height = ui.available_height();
         if ui.available_width() >= 860. {
             ui.horizontal_top(|ui| {

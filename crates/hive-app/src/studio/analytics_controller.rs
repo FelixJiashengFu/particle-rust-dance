@@ -1,3 +1,5 @@
+mod readbacks;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -8,8 +10,6 @@ use crate::analytics_worker::{
     AnalyticsJob, AnalyticsJobOptions, AnalyticsWorker, AnalyticsWorkerPoll, DistributionDebouncer,
     TargetedFlags, SLIDER_DEBOUNCE_WINDOW,
 };
-use crate::ui::i18n::Msg;
-
 use crate::app_state::{RightTab, StudioState};
 use crate::choices::ColorModeChoice;
 #[cfg(test)]
@@ -20,6 +20,7 @@ use crate::studio::sim_backend::SimulationBackend;
 use crate::studio::viewport_controller::ViewportController;
 use crate::ui::analytics_tab::{heavy_analytics_paused, AnalyticsAction, AnalyticsCache};
 use crate::ui::dock::{Telemetry, TimelineInfo};
+use crate::ui::i18n::Msg;
 use crate::ui::visuals_tab::LegendRange;
 
 /// Cached CPU particle counts derived from `cached_snapshot` without GPU readbacks.
@@ -148,6 +149,7 @@ pub struct AnalyticsController {
     /// Latest targeted single-particle GPU readback for the selected particle.
     pub inspected_particle: Option<InspectedParticle>,
     pub last_stats: GpuStatsOut,
+    last_stats_step: u64,
     last_analytics_poll: Instant,
     last_inspect_poll: Instant,
     /// Bounded ring buffer of captured frames (live rewind) or a loaded trajectory.
@@ -189,6 +191,7 @@ impl AnalyticsController {
             cached_selection_counts: None,
             inspected_particle: None,
             last_stats: stats,
+            last_stats_step: initial_step,
             last_analytics_poll: Instant::now(),
             last_inspect_poll: Instant::now(),
             history,
@@ -225,24 +228,25 @@ impl AnalyticsController {
             return;
         }
         self.worker_fault_notified = Some(notice);
-        let msg = if unavailable {
-            let p = state
-                .chrome
-                .lang
-                .tr(Msg::AnalyticsWorkerUnavailableResetToRetry);
-            detail
-                .filter(|s| !s.is_empty())
-                .map_or_else(|| p.to_string(), |d| format!("{p} ({d})"))
+        let (key, parens) = if unavailable {
+            (Msg::AnalyticsWorkerUnavailableResetToRetry, true)
         } else {
-            let p = state.chrome.lang.tr(Msg::AnalyticsWorkerJobFailed);
-            detail
-                .filter(|s| !s.is_empty())
-                .map_or_else(|| p.to_string(), |d| format!("{p}: {d}"))
+            (Msg::AnalyticsWorkerJobFailed, false)
+        };
+        let p = state.chrome.lang.tr(key);
+        let msg = match detail.filter(|s| !s.is_empty()) {
+            Some(d) if parens => format!("{p} ({d})"),
+            Some(d) => format!("{p}: {d}"),
+            None => p.to_string(),
         };
         log::error!("Background analytics worker fault: {msg}");
         state.set_status(msg, true);
     }
 
+    /// Highest simulation step committed in the active live epoch.
+    pub fn last_committed_step(&self) -> Option<u64> {
+        self.last_committed_step
+    }
     /// Advances the active live epoch's committed step watermark monotonically.
     pub fn record_committed_step(&mut self, step: u64) {
         self.last_committed_step =
@@ -258,6 +262,7 @@ impl AnalyticsController {
     /// Points the worker at `sim_epoch`, using the cached snapshot as the MSD origin.
     pub fn attach_epoch(&mut self, sim_epoch: u64) {
         self.last_committed_step = self.cached_snapshot.as_ref().map(|s| s.step);
+        self.last_stats_step = self.last_committed_step.unwrap_or_default();
         if let (Some(worker), Some(snap)) = (&self.worker, &self.cached_snapshot) {
             worker.reset_for_epoch(sim_epoch, self.msd_gen, Arc::clone(snap));
         }
@@ -277,6 +282,7 @@ impl AnalyticsController {
         self.distribution_debouncer.clear();
         populate_initial_analytics(&mut self.cache, state, &snap, stats);
         self.last_stats = stats;
+        self.last_stats_step = snap.step;
         if self
             .worker
             .as_ref()
@@ -632,79 +638,23 @@ impl AnalyticsController {
         }
     }
 
-    pub(crate) fn ingest_async_readbacks(
-        &mut self,
-        state: &StudioState,
-        polled: crate::studio::sim_backend::AsyncReadbacks,
-    ) {
-        let current_buf_gen = polled.buffer_generation;
-        let current_epoch = polled.sim_epoch;
-        if self
-            .cache
-            .materials_pending
-            .is_some_and(|epoch| epoch != current_epoch)
-        {
-            self.cache.materials_pending = None;
-        }
-
-        if let Some(lp) = polled.particle {
-            if lp.buffer_generation == current_buf_gen
-                && Some(lp.orig_id) == state.tool.selected_orig_id
-            {
-                self.inspected_particle = Some(lp);
-            }
-        }
-
-        if let Some(raw) = polled.snapshot {
-            let stale_step = self
-                .last_committed_step
-                .is_some_and(|committed| raw.step <= committed);
-            if raw.buffer_generation == current_buf_gen && !stale_step {
-                self.last_stats = raw.stats;
-                if let Some(worker) = self.worker.as_ref().filter(|w| !w.is_disconnected()) {
-                    let job_options = AnalyticsJobOptions {
-                        order_cutoff: self.cache.rdf_order_cutoff(),
-                        ..Self::build_analytics_options(state)
-                    };
-                    let extra_targets = TargetedFlags {
-                        materials: (job_options.analytics_visible
-                            && !heavy_analytics_paused(raw.particles.len()))
-                        .then_some(state.analytics_sim.materials),
-                        ..Default::default()
-                    };
-                    worker.submit(AnalyticsJob::FullSnapshot {
-                        sim_epoch: current_epoch,
-                        step: raw.step,
-                        sim_time: raw.sim_time,
-                        stats: raw.stats,
-                        particles: raw.particles,
-                        aux: raw.aux,
-                        config: state.sim.config_in_box(raw.box_size),
-                        options: job_options,
-                        extra_targets,
-                    });
-                }
-            }
-        }
-    }
-
-    fn apply_worker_result(
+    pub(crate) fn apply_worker_result(
         &mut self,
         state: &mut StudioState,
         sim: &dyn SimulationBackend,
         res: crate::analytics_worker::AnalyticsWorkerResult,
     ) {
-        if let Some(snap) = &res.snapshot {
-            if Self::is_live(state)
+        let stale_step = res.snapshot.as_ref().is_some_and(|snap| {
+            Self::is_live(state)
                 && self
                     .last_committed_step
                     .is_some_and(|committed| snap.step <= committed)
-            {
-                if res.materials.is_some() && self.cache.materials_pending == Some(res.sim_epoch) {
-                    self.cache.materials_pending = None;
-                }
-                return;
+        });
+        if self.cache.is_analytics_only_bundle() || stale_step {
+            if res.materials.is_some() && self.cache.materials_pending == Some(res.sim_epoch) {
+                self.cache.materials_pending = None;
             }
+            return;
         }
         if let Some(snap) = res.snapshot {
             if Self::is_live(state) {
@@ -963,48 +913,47 @@ impl AnalyticsController {
         state: &StudioState,
         action: AnalyticsAction,
     ) -> Option<DialogKind> {
+        let c = &self.cache;
         match action {
-            AnalyticsAction::SaveMaterialsCsv => self
-                .cache
+            AnalyticsAction::SaveMaterialsCsv => c
                 .materials
                 .as_ref()
                 .filter(|r| r.options == state.analytics_sim.materials)
                 .map(|_| DialogKind::ExportMaterialsCsv),
-            AnalyticsAction::SaveMixingCsv => (!self.cache.mixing_history.is_empty()
-                || matches!(&self.cache.mixing, Some(Ok(_))))
+            AnalyticsAction::SaveMixingCsv => (!c.mixing_history.is_empty()
+                || matches!(&c.mixing, Some(Ok(_))))
             .then_some(DialogKind::ExportMixingCsv),
-            AnalyticsAction::SaveClustersCsv => self
-                .cache
+            AnalyticsAction::SaveClustersCsv => c
                 .clusters
                 .is_some()
                 .then_some(DialogKind::ExportClustersCsv),
             AnalyticsAction::SaveThermoCsv => {
-                (!self.cache.thermo_history.is_empty()).then_some(DialogKind::ExportCsv)
+                (!c.thermo_history.is_empty()).then_some(DialogKind::ExportCsv)
             }
-            AnalyticsAction::SaveSpeedsCsv => self
-                .cache
+            AnalyticsAction::SaveSpeedsCsv => c
                 .velocity_hist
                 .is_some()
                 .then_some(DialogKind::ExportSpeedsCsv),
-            AnalyticsAction::SaveRdfCsv => {
-                self.cache.rdf.is_some().then_some(DialogKind::ExportRdfCsv)
-            }
+            AnalyticsAction::SaveRdfCsv => c.rdf.is_some().then_some(DialogKind::ExportRdfCsv),
             AnalyticsAction::SaveMsdCsv => {
-                (!self.cache.msd_tracker.history().is_empty()).then_some(DialogKind::ExportMsdCsv)
+                (!c.msd_tracker.history().is_empty()).then_some(DialogKind::ExportMsdCsv)
             }
             AnalyticsAction::SaveOrderHistoryCsv => {
-                (!self.cache.order_history.is_empty()).then_some(DialogKind::ExportOrderHistoryCsv)
+                (!c.order_history.is_empty()).then_some(DialogKind::ExportOrderHistoryCsv)
             }
-            AnalyticsAction::SaveStructureFactorCsv => self
-                .cache
+            AnalyticsAction::SaveStructureFactorCsv => c
                 .structure
                 .is_some()
                 .then_some(DialogKind::ExportStructureFactorCsv),
-            AnalyticsAction::SaveDensityProfileCsv => self
-                .cache
+            AnalyticsAction::SaveDensityProfileCsv => c
                 .density
                 .is_some()
                 .then_some(DialogKind::ExportDensityProfileCsv),
+            AnalyticsAction::SaveSweepSummaryCsv => c
+                .bundle
+                .as_deref()
+                .is_some_and(|b| !b.sweep_rows.is_empty())
+                .then_some(DialogKind::ExportSweepSummaryCsv),
             _ => None,
         }
     }
@@ -1150,11 +1099,7 @@ impl AnalyticsController {
             } else {
                 self.replay_temperature
             },
-            energy_drift: if nve && live {
-                self.cache.energy_drift()
-            } else {
-                None
-            },
+            energy_drift: (nve && live).then(|| self.cache.energy_drift()).flatten(),
             timeline: TimelineInfo {
                 mode: state.sim.playback_mode(),
                 frame_index: self.history.cursor(),
@@ -1162,6 +1107,7 @@ impl AnalyticsController {
                 bytes_used: self.history.bytes_used(),
                 max_bytes: self.history.max_bytes(),
                 capture_stride: self.history.stride(),
+                analytics_only_bundle: self.cache.is_analytics_only_bundle(),
             },
         }
     }

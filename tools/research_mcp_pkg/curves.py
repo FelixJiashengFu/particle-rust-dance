@@ -25,9 +25,10 @@ from research_mcp_pkg.io import (
     COLUMN_RE,
     LAB_MODES,
     MAX_CSV,
+    MAX_STUDY_JSON,
+    MD_STUDY_KINDS,
     ORDER,
     SCHEMA_V1,
-    SIGNED_INT_RE,
     SPECTRUM,
     THERMO,
     THERMO_SPECIES_COL_RE,
@@ -42,17 +43,21 @@ from research_mcp_pkg.io import (
     _resolve_condition,
     _unavailable_curve,
 )
+from research_mcp_pkg.lab_examples import extract_lab_example_outliers, modes_match_outlier_example
 from research_mcp_pkg.query import (
     CurveQuery,
-    lab_modes_stream,
     paginate_curve_items,
-    parse_lab_key_int,
     project_row,
-    sk_stream,
-    step_time_stream,
     validate_columns_against_header,
     validate_sf_query,
     validate_time_curve_query,
+)
+from research_mcp_pkg.query_streams import (
+    _parse_lab_mode_row,
+    lab_modes_stream,
+    parse_lab_key_int,
+    sk_stream,
+    step_time_stream,
 )
 from research_mcp_sweep import sweep_order_curve, sweep_structure_factor
 
@@ -208,12 +213,12 @@ def _thermo_curve(
     )
     with _bundle_context(root, study) as (directory, meta, conditions):
         kind = meta["study_kind"]
-        if kind == "zao":
+        if kind not in MD_STUDY_KINDS:
             return _unavailable_curve(
                 study,
-                "zao",
+                kind,
                 "not_applicable",
-                "ZAO conformer bundles do not contain thermodynamic time series.",
+                f"{kind!r} bundles do not contain thermodynamic time series.",
             )
         _require(seed in meta["seeds"])
         if meta["schema"] == SCHEMA_V1 or kind == "research":
@@ -313,23 +318,6 @@ def _curve(
             return _curve_payload(study, offset, (rows, next_offset, total_rows, matched_rows), seed=seed)
 
 
-def _parse_lab_mode_row(record: list[str]) -> dict[str, int | float]:
-    row: dict[str, int | float] = {}
-    for key, value in zip(LAB_MODES, record, strict=True):
-        _require(len(value) <= 64)
-        if key in ("condition", "seed", "step"):
-            _require(value.isascii() and value.isdigit())
-            row[key] = int(value)
-        elif key in ("h", "k", "l"):
-            _require(SIGNED_INT_RE.fullmatch(value))
-            row[key] = int(value)
-        else:
-            x = float(value)
-            _require(_numeric(x))
-            row[key] = x
-    return row
-
-
 def _read_lab_modes_csv(
     directory: int,
     condition: int | None,
@@ -337,8 +325,10 @@ def _read_lab_modes_csv(
     offset: int,
     limit: int,
     query: CurveQuery | None = None,
-) -> tuple[list[dict[str, int | float]], int | None, int, int]:
+    outliers: dict[int, dict[str, Any] | None] | None = None,
+) -> tuple[tuple[list[dict[str, int | float]], int | None, int, int], list[int], bool]:
     active = query or CurveQuery()
+    seen_seeds: set[int] = set()
     with _read(directory, "modes.csv", MAX_CSV) as src:
         records = csv.reader(src, strict=True)
         keys = tuple(next(records, ()))
@@ -346,10 +336,57 @@ def _read_lab_modes_csv(
         cols = validate_columns_against_header(active.columns, keys)
         need_step = active.min_step is not None or active.max_step is not None
         need_k = active.min_k is not None or active.max_k is not None
-        stream = lab_modes_stream(records, condition, seed, need_step, need_k)
+        stream = lab_modes_stream(records, condition, seed, need_step, need_k, seen_seeds)
         page_recs, total_rows, matched_rows, next_offset = paginate_curve_items(stream, active, offset, limit)
-        rows = [project_row(_parse_lab_mode_row(rec), cols) for rec in page_recs]
-        return rows, next_offset, total_rows, matched_rows
+        full_rows = [_parse_lab_mode_row(rec) for rec in page_recs]
+        matches = modes_match_outlier_example(full_rows, outliers or {})
+        rows = [project_row(row, cols) for row in full_rows]
+        return (rows, next_offset, total_rows, matched_rows), sorted(seen_seeds), matches
+
+
+def _lab_structure_factor(
+    directory: int,
+    meta: dict[str, Any],
+    conditions: list[dict[str, Any]],
+    study: str,
+    condition: int | None,
+    seed: int | None,
+    offset: int,
+    limit: int,
+    query: CurveQuery,
+) -> dict[str, Any]:
+    if condition is not None:
+        _resolve_condition(meta, conditions, condition)
+    if seed is not None:
+        _require(seed in meta["seeds"])
+    extra: dict[str, Any] = dict(condition=condition, seed=seed)
+    try:
+        os.stat("modes.csv", dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        msg = "This lab bundle does not contain modes.csv."
+        return _unavailable_curve(study, "lab", "modes_csv_missing", msg, available_seeds=[], **extra)
+    target = [condition] if condition is not None else [c["condition_index"] for c in conditions]
+    outliers = extract_lab_example_outliers(_json(directory, "study.json", MAX_STUDY_JSON), target)
+    extra["example_outlier"] = (
+        outliers[condition]
+        if condition is not None
+        else {str(k): v for k, v in outliers.items()}
+        if any(outliers.values())
+        else None
+    )
+    res, avail, matches = _read_lab_modes_csv(directory, condition, seed, offset, limit, query, outliers)
+    extra["matches_outlier_example"] = matches
+    if not avail:
+        scope = f" for condition {condition}" if condition is not None else ""
+        msg = f"No reciprocal-space modes were exported in modes.csv{scope}."
+        return _unavailable_curve(study, "lab", "modes_not_exported", msg, available_seeds=[], **extra)
+    if seed is not None and seed not in avail:
+        shown = ", ".join(map(str, avail[:10])) + (", ..." if len(avail) > 10 else "")
+        msg = f"Seed {seed} was not exported to modes.csv; query an exported seed ({shown})."
+        return _unavailable_curve(study, "lab", "seed_not_exported", msg, available_seeds=avail, **extra)
+    return _curve_payload(
+        study, offset, res, study_kind="lab", status="available", available_seeds=avail, **extra
+    )
 
 
 def structure_factor_data(
@@ -385,18 +422,9 @@ def structure_factor_data(
             assert seed is not None
             return _curve(root, study, seed, "sk", offset, limit, query=query)
         if kind == "lab":
-            if condition is not None:
-                _resolve_condition(meta, conditions, condition)
-            if seed is not None:
-                _require(seed in meta["seeds"])
-            try:
-                os.stat("modes.csv", dir_fd=directory, follow_symlinks=False)
-            except FileNotFoundError:
-                return _unavailable_curve(
-                    study, "lab", "modes_csv_missing", "This lab bundle does not contain modes.csv."
-                )
-            res = _read_lab_modes_csv(directory, condition, seed, offset, limit, query)
-            return _curve_payload(study, offset, res, study_kind="lab", condition=condition, seed=seed)
+            return _lab_structure_factor(
+                directory, meta, conditions, study, condition, seed, offset, limit, query
+            )
         if kind == "sweep":
             cond = _resolve_condition(meta, conditions, condition)
             return sweep_structure_factor(

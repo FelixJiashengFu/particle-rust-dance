@@ -90,10 +90,30 @@ def _parse_observables_map(raw_obs: dict[str, Any], seeds: list[int]) -> dict[st
     return observables
 
 
+def _require_available_column(
+    column: str, primary: str, raw_obs: dict[str, Any] | None, conditions: list[Any] | None = None
+) -> None:
+    if column == primary:
+        return
+    cols = {primary}
+    if raw_obs is not None:
+        cols.update(k for k in raw_obs if isinstance(k, str) and COLUMN_RE.fullmatch(k))
+    for cond in conditions or ():
+        if isinstance(cond, dict) and isinstance(obs := cond.get("observables"), dict):
+            cols.update(k for k in obs if isinstance(k, str) and COLUMN_RE.fullmatch(k))
+    listed = ", ".join(sorted(cols)[:MAX_LISTED])
+    raise QueryValidationError(
+        f"observable column {column!r} is not available in diagnostics; available columns: {listed}"
+    )
+
+
 def _sampling_diagnostics_v1(
     directory: int, study: str, meta: dict[str, Any], column: str | None
 ) -> dict[str, Any]:
     data = _json(directory, "diagnostics.json", MAX_STUDY_JSON)
+    primary_col = data.get("column")
+    _require(isinstance(primary_col, str) and COLUMN_RE.fullmatch(primary_col))
+    assert isinstance(primary_col, str)
     sk_start = data.get("sk_start_step")
     _require(sk_start is None or (type(sk_start) is int and 0 <= sk_start < 2**64))
     sk_mode = data.get("sk_window_mode")
@@ -106,7 +126,7 @@ def _sampling_diagnostics_v1(
         if raw_obs is not None and column in raw_obs:
             _, parsed = _parse_observable_entry(raw_obs[column], meta["seeds"])
         else:
-            _require(column == data.get("column"))
+            _require_available_column(column, primary_col, raw_obs)
             parsed = _parse_observable_diag(data, meta["seeds"], ".csv")
         return dict(
             study=study,
@@ -170,25 +190,27 @@ def _parse_condition_observables(raw_obs: Any, seeds: list[int]) -> dict[str, di
     return parsed
 
 
-def _project_condition_observable(
-    conditions: list[dict[str, Any]], column: str
-) -> list[dict[str, Any]] | None:
-    if not conditions:
-        return None
-    if not all(isinstance(c.get("observables"), dict) and column in c["observables"] for c in conditions):
-        return None
-    return [
-        dict(
-            condition_index=c["condition_index"],
-            params=c["params"],
-            runs=c["observables"][column]["runs"],
-            replicas=c["observables"][column]["replicas"],
-            ensemble_mean=c["observables"][column]["ensemble_mean"],
-            ensemble_sem=c["observables"][column]["ensemble_sem"],
-            within_chain_sem=c["observables"][column]["within_chain_sem"],
-        )
+def _has_condition_observable(conditions: list[Any], column: str) -> bool:
+    return any(
+        isinstance(c, dict) and isinstance(c.get("observables"), dict) and column in c["observables"]
         for c in conditions
-    ]
+    )
+
+
+def _project_condition_observable(cond: dict[str, Any], column: str) -> dict[str, Any]:
+    entry = cond.get("observables", {}).get(column)
+    if entry is None:
+        entry = dict(
+            available=False,
+            status="unavailable",
+            reason="skipped_incomplete_metric",
+            runs=[],
+            replicas=None,
+            ensemble_mean=None,
+            ensemble_sem=None,
+            within_chain_sem=None,
+        )
+    return dict(condition_index=cond["condition_index"], params=cond["params"], **entry)
 
 
 def _cut_runs(entry: dict[str, Any]) -> dict[str, Any]:
@@ -254,9 +276,18 @@ def _parse_v2_diag_meta(data: dict[str, Any]) -> tuple[str | None, dict[str, Any
     return engine, extra_meta
 
 
+def _failed_runs_meta(meta: dict[str, Any]) -> dict[str, Any]:
+    if "failed_runs" not in meta:
+        return {}
+    out: dict[str, Any] = {"failed_runs": list(meta["failed_runs"])}
+    _cut_list(out, "failed_runs")
+    return out
+
+
 def _sampling_diagnostics_v2(
     directory: int, study: str, meta: dict[str, Any], column: str | None, offset: int, limit: int
 ) -> dict[str, Any]:
+    failed_meta = _failed_runs_meta(meta)
     if not meta["diagnostics_available"]:
         return _unavailable(
             study,
@@ -264,6 +295,7 @@ def _sampling_diagnostics_v2(
             "diagnostics_not_run",
             "Run `python tools/research.py diagnose <study_dir>` to attach PyMBAR and R-hat diagnostics.",
             conditions=[],
+            **failed_meta,
         )
 
     data = _json(directory, "diagnostics.json", MAX_STUDY_JSON)
@@ -283,6 +315,7 @@ def _sampling_diagnostics_v2(
     engine, extra_meta = _parse_v2_diag_meta(data)
     extra_meta["total_conditions"] = total
     extra_meta["next_offset"] = offset + limit if offset + limit < total else None
+    extra_meta.update(failed_meta)
 
     if column is not None:
         if raw_obs is not None and column in raw_obs:
@@ -306,8 +339,8 @@ def _sampling_diagnostics_v2(
                 ],
                 **extra_meta,
             )
-        projected = _project_condition_observable(conditions, column)
-        if projected is not None:
+        if _has_condition_observable(raw_conds, column):
+            projected = [_project_condition_observable(c, column) for c in conditions]
             return dict(
                 study=study,
                 study_kind=meta["study_kind"],
@@ -318,7 +351,7 @@ def _sampling_diagnostics_v2(
                 conditions=[_cut_condition(c) for c in projected],
                 **extra_meta,
             )
-        _require(column == data.get("column"))
+        _require_available_column(column, data["column"], raw_obs, raw_conds)
         return dict(
             study=study,
             study_kind=meta["study_kind"],

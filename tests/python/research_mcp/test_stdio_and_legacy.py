@@ -39,6 +39,11 @@ EXPECTED_TOOLS = {
     "order_summary",
     "qm_results",
     "zao_conformer_summary",
+    "energy_summary",
+    "deepmd_summary",
+    "umbrella_summary",
+    "landscape_summary",
+    "fluid_summary",
 }
 
 

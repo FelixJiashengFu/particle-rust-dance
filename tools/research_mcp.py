@@ -27,6 +27,10 @@ from research_mcp_pkg import (  # noqa: E402
     _curve,
     _directory,
     _thermo_curve,
+    deepmd_summary_data,
+    energy_summary_data,
+    fluid_summary_data,
+    landscape_summary_data,
     list_studies_data,
     main,
     order_curve_data,
@@ -38,6 +42,7 @@ from research_mcp_pkg import (  # noqa: E402
     server,
     structure_factor_data,
     study_conditions_data,
+    umbrella_summary_data,
     zao_conformer_summary_data,
 )
 
@@ -59,6 +64,10 @@ __all__ = [
     "_curve",
     "_directory",
     "_thermo_curve",
+    "deepmd_summary_data",
+    "energy_summary_data",
+    "fluid_summary_data",
+    "landscape_summary_data",
     "list_studies_data",
     "main",
     "order_curve_data",
@@ -70,6 +79,7 @@ __all__ = [
     "server",
     "structure_factor_data",
     "study_conditions_data",
+    "umbrella_summary_data",
     "zao_conformer_summary_data",
 ]
 

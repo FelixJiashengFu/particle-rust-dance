@@ -137,3 +137,124 @@ fn b2_odd_reflection_cancels_for_equal_weights_but_not_one_sublattice() {
     assert!((peak(Some(0), 6) - 216.).abs() < 1e-9);
     assert!((peak(None, 12) - 432.).abs() < 1e-9);
 }
+
+fn opt_f64_bits(v: Option<f64>) -> Option<u64> {
+    v.map(f64::to_bits)
+}
+
+fn assert_local_map_bit_identical(
+    a: &hive_analytics::local::LocalMap,
+    b: &hive_analytics::local::LocalMap,
+) {
+    assert_eq!(a.step, b.step);
+    assert_eq!(a.reference_step, b.reference_step);
+    assert_eq!(a.lengths.map(f32::to_bits), b.lengths.map(f32::to_bits));
+    assert_eq!(a.is_3d, b.is_3d);
+    assert_eq!(a.periodic, b.periodic);
+    assert_eq!(a.species, b.species);
+    assert_eq!(a.probe, b.probe);
+    assert_eq!(a.sites.len(), b.sites.len());
+    for (sa, sb) in a.sites.iter().zip(&b.sites) {
+        assert_eq!(sa.id, sb.id);
+        assert_eq!(sa.kind, sb.kind);
+        assert_eq!(sa.position.map(f32::to_bits), sb.position.map(f32::to_bits));
+        assert_eq!(sa.neighbors, sb.neighbors);
+        assert_eq!(
+            opt_f64_bits(sa.mean_distance),
+            opt_f64_bits(sb.mean_distance)
+        );
+        assert_eq!(opt_f64_bits(sa.shift), opt_f64_bits(sb.shift));
+        assert_eq!(opt_f64_bits(sa.d2_min), opt_f64_bits(sb.d2_min));
+        assert_eq!(opt_f64_bits(sa.dilation), opt_f64_bits(sb.dilation));
+        assert_eq!(sa.lost, sb.lost);
+    }
+    assert_eq!(a.stats.centers, b.stats.centers);
+    assert_eq!(
+        a.stats.mean_coordination.to_bits(),
+        b.stats.mean_coordination.to_bits()
+    );
+    assert_eq!(a.stats.mismatches, b.stats.mismatches);
+    assert_eq!(
+        opt_f64_bits(a.stats.mean_distance),
+        opt_f64_bits(b.stats.mean_distance)
+    );
+    assert_eq!(
+        opt_f64_bits(a.stats.distance_sd),
+        opt_f64_bits(b.stats.distance_sd)
+    );
+    assert_eq!(
+        opt_f64_bits(a.stats.angle_rms_deg),
+        opt_f64_bits(b.stats.angle_rms_deg)
+    );
+    assert_eq!(
+        opt_f64_bits(a.stats.rms_shift),
+        opt_f64_bits(b.stats.rms_shift)
+    );
+    assert_eq!(a.stats.fitted, b.stats.fitted);
+    assert_eq!(
+        opt_f64_bits(a.stats.mean_d2_min),
+        opt_f64_bits(b.stats.mean_d2_min)
+    );
+    assert_eq!(a.stats.histogram, b.stats.histogram);
+}
+
+#[test]
+fn local_map_is_bit_identical_between_single_and_multi_thread_rayon_pools() {
+    use rayon::prelude::*;
+
+    let cfg = parse_yaml_config(find_preset("22").unwrap().yaml).unwrap();
+    let mut sim = CpuSimulation::new(&cfg, 42);
+    let reference = sim.snapshot();
+    assert!(reference.is_3d);
+    sim.step(25);
+    let now = sim.snapshot();
+
+    let species = |name: &str| now.species_names.iter().position(|x| x == name);
+    let probes = [
+        Probe {
+            center: species("Mo"),
+            neighbor: species("S"),
+            cutoff: 2.35,
+            target: Some(6),
+            angle_deg: Some(81.0),
+        },
+        Probe {
+            center: None,
+            neighbor: None,
+            cutoff: 2.5,
+            target: Some(6),
+            angle_deg: Some(90.0),
+        },
+    ];
+
+    let single_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+    let multi_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+
+    for probe in probes {
+        let single = single_pool.install(|| local_map(&now, Some(&reference), probe).unwrap());
+        let multi = multi_pool.install(|| local_map(&now, Some(&reference), probe).unwrap());
+        assert!(single.stats.centers > 0);
+        assert!(single.stats.fitted > 0);
+        assert!(single.stats.angle_rms_deg.is_some());
+        assert!(single.stats.rms_shift.is_some());
+        assert_local_map_bit_identical(&single, &multi);
+
+        // Also verify nested par_iter execution on the multi-thread pool does not deadlock
+        // and stays bit-for-bit identical.
+        let nested: Vec<_> = multi_pool.install(|| {
+            (0..4)
+                .into_par_iter()
+                .map(|_| local_map(&now, Some(&reference), probe).unwrap())
+                .collect()
+        });
+        for item in &nested {
+            assert_local_map_bit_identical(&single, item);
+        }
+    }
+}

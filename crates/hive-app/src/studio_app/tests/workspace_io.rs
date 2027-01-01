@@ -148,9 +148,13 @@ fn clearing_lab_open_keeps_laboratory_cancels_job_and_queues_studio_sync() {
 
     // Open Materials Lab from preset 0 / seed 11.
     session.state.runtime.lab_open = true;
-    let lab = ensure_laboratory(&mut laboratory, &mut session, &ctx, &mut lab_demo);
+    let lab = ensure_laboratory(&mut laboratory, &mut session, &ctx, &mut lab_demo, false);
     assert_eq!(lab.test_seed(), 11);
     assert_eq!(lab.test_preset_id(), Some(builtin_presets()[0].id));
+    assert!(
+        lab.busy(),
+        "normal Lab open without a pending bundle must start lab.prepare"
+    );
 
     // Attach an active long-running lab::worker::Job that observes cancellation on Drop.
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -185,7 +189,7 @@ fn clearing_lab_open_keeps_laboratory_cancels_job_and_queues_studio_sync() {
         true,
     ));
     session.state.runtime.lab_open = true;
-    crate::lab::view::open_or_sync_from_studio(&mut laboratory, &mut session, &ctx, false);
+    crate::lab::view::open_or_sync_from_studio(&mut laboratory, &mut session, &ctx, false, false);
     let resumed = laboratory.as_ref().unwrap();
     // The persisted session is untouched until the user chooses to sync with Studio.
     assert_eq!(resumed.test_seed(), 11);
@@ -372,4 +376,103 @@ fn umbrella_startup_and_palette_restore_studio_focus() {
         session.state.runtime.close_umbrella(&ctx);
         assert!(!session.state.runtime.workspace_open());
     }
+}
+
+fn wait_for_lab_idle(lab: &mut crate::lab::view::Laboratory) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while lab.busy() && Instant::now() < deadline {
+        lab.test_poll(UiLang::En);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    lab.test_poll(UiLang::En);
+    assert!(!lab.busy(), "Lab worker job timed out");
+}
+
+#[test]
+fn first_lab_open_with_pending_study_bundle_skips_prepare_and_loads_study() {
+    let tmp = tempfile::tempdir().expect("create temp dir");
+    let bundle_dir = tmp.path().join("queued-study");
+    let expected_name = crate::lab::view::Laboratory::test_write_study_bundle(&bundle_dir);
+
+    let ctx = egui::Context::default();
+    let mut session = make_mock_session(0, 11);
+    let mut laboratory = None;
+    // Also exercise the edge case where demo mode and a startup bundle are both active.
+    let mut lab_demo = true;
+    let mut pending_lab_bundle = Some(bundle_dir);
+
+    let has_pending_bundle = pending_lab_bundle.is_some();
+    crate::lab::view::open_or_sync_from_studio(
+        &mut laboratory,
+        &mut session,
+        &ctx,
+        std::mem::take(&mut lab_demo),
+        has_pending_bundle,
+    );
+    let lab = ensure_laboratory(
+        &mut laboratory,
+        &mut session,
+        &ctx,
+        &mut lab_demo,
+        has_pending_bundle,
+    );
+    assert!(
+        !lab.busy(),
+        "first Lab open with a pending bundle must skip default prepare"
+    );
+    assert_eq!(lab.test_error(), None);
+
+    if let Some(path) = pending_lab_bundle.take() {
+        lab.start_load_study_path(path, &ctx);
+    }
+    assert_eq!(
+        lab.test_error(),
+        None,
+        "Work::Load must not be rejected with 'A job is already active'"
+    );
+    assert!(lab.busy(), "Work::Load should be running on worker thread");
+
+    wait_for_lab_idle(lab);
+    assert_eq!(lab.test_error(), None);
+    assert_eq!(lab.test_loaded_study_name(), Some(expected_name.as_str()));
+}
+
+#[test]
+fn first_lab_open_with_invalid_pending_study_bundle_reports_error_and_stays_idle() {
+    let tmp = tempfile::tempdir().expect("create temp dir");
+    let bad_dir = tmp.path().join("corrupt-study");
+    std::fs::create_dir_all(&bad_dir).expect("create corrupt study dir");
+    std::fs::write(bad_dir.join("study.json"), b"{not valid json").expect("write corrupt json");
+
+    let ctx = egui::Context::default();
+    let mut session = make_mock_session(0, 11);
+    let mut laboratory = None;
+    let mut lab_demo = false;
+    let mut pending_lab_bundle = Some(bad_dir);
+
+    let has_pending_bundle = pending_lab_bundle.is_some();
+    crate::lab::view::open_or_sync_from_studio(
+        &mut laboratory,
+        &mut session,
+        &ctx,
+        std::mem::take(&mut lab_demo),
+        has_pending_bundle,
+    );
+    let lab = ensure_laboratory(
+        &mut laboratory,
+        &mut session,
+        &ctx,
+        &mut lab_demo,
+        has_pending_bundle,
+    );
+    if let Some(path) = pending_lab_bundle.take() {
+        lab.start_load_study_path(path, &ctx);
+    }
+    wait_for_lab_idle(lab);
+    assert!(
+        lab.test_error().is_some(),
+        "corrupt study bundle must surface loader error"
+    );
+    assert_eq!(lab.test_loaded_study_name(), None);
+    assert!(!lab.busy());
 }

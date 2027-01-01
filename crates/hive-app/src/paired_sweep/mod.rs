@@ -87,6 +87,39 @@ struct ConditionData<'a> {
     runs: Vec<RunCaveatRecord>,
 }
 
+const EXTRACTED_OBSERVABLE_SECTIONS: &[&str] = &[
+    "thermodynamics",
+    "order_parameters",
+    "statistics",
+    "clusters",
+    "bonds",
+    "materials",
+    "materials_pairs",
+    "density_profile",
+    "velocity_histogram",
+    "order_history",
+    "trajectory",
+];
+
+fn lookup_explicit_metric(
+    data: &Value,
+    observables: &BTreeMap<String, f64>,
+    metric: &str,
+) -> Option<f64> {
+    if let Some(&value) = observables.get(metric) {
+        return Some(value);
+    }
+    let top_section = metric.split('.').next()?;
+    if EXTRACTED_OBSERVABLE_SECTIONS.contains(&top_section) {
+        return None;
+    }
+    metric
+        .split('.')
+        .try_fold(data, |v, key| v.get(key))
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite())
+}
+
 fn read_condition<'a>(
     args: &Args,
     manifest: &'a Manifest,
@@ -126,20 +159,17 @@ fn read_condition<'a>(
         let analytics_params =
             crate::experiment::trajectory_compat::combined_analysis_params(origin);
 
+        let observables = extract_numeric_observables(&data);
         let seed_metrics = if let Some(metrics) = explicit_metrics {
             let mut extracted = BTreeMap::new();
             for metric in metrics {
-                let value = metric
-                    .split('.')
-                    .try_fold(&data, |v, key| v.get(key))
-                    .and_then(Value::as_f64)
-                    .filter(|v| v.is_finite())
+                let value = lookup_explicit_metric(&data, &observables, metric)
                     .with_context(|| format!("expected finite numeric {metric} in {name}"))?;
                 extracted.insert(metric.clone(), value);
             }
             extracted
         } else {
-            extract_numeric_observables(&data)
+            observables
         };
         per_seed_values.insert(run.seed, seed_metrics);
 
@@ -453,5 +483,7 @@ pub fn run(args: Args) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod pair_metric_tests;
 #[cfg(test)]
 mod tests;

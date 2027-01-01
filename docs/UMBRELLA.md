@@ -8,9 +8,13 @@
 
 ## Studio · 自由能工作区
 
-Open **Workbench → Presets → Free Energy** or press **Ctrl+Shift+U** (**⇧⌘U** on macOS). Both samples are embedded, with the original OpenMM CSV and matching metadata. Studio reruns WHAM on opening each one. The small UI samples have 2,000 and 1,200 frames per window. The longer validation runs below are separate. Importing a CSV takes a private local snapshot. Export includes that snapshot, its metadata if present, checksums and any completed comparisons. A changed setting disables export until the displayed results match.
+Open **Workbench → Presets → Free Energy** or press **Ctrl+Shift+U** (**⇧⌘U** on macOS). Both samples are embedded, with the original OpenMM CSV and matching metadata. Studio reruns WHAM on opening each one. The small UI samples have 2,000 and 1,200 frames per window. The longer validation runs below are separate. Importing a CSV takes a private local snapshot. Export includes the rows used in the fit, checksums and compatible comparisons. A changed setting disables export until the displayed results match.
 
 在工作台的预设页打开 **自由能**。两个内置示例都不需要 Python。内置数据每个窗口分别有 2,000 和 1,200 个样本，下方的验证实验使用了更长的轨迹。表格中的弹簧常数以 kBT 为能量单位。输入数据没有配套 JSON 时，坐标默认标为约化单位，可切换。选择区间查看自由能差，检查每箱样本和窗口重叠后再导出。界面里的 95% 区间是逐箱区间，改变比较基准不会重新估计区间。
+
+On `main`, select **Window histograms** to inspect sampling and **Pin baseline** to keep a curve across reruns. You can discard the first rows or a percentage in every window and exclude individual windows. A pinned baseline remains available across reruns. Its overlay and differences are hidden when the CV units differ or are missing. Rerun WHAM before exporting. Studio includes the effective `windows.csv` and omits the original sidecar when the data has been subsetted. Both Studio and the CLI write a [Research MCP](RESEARCH-MCP.md) study bundle.
+
+在 `main` 构建中，可查看各窗口直方图、固定基线、按行数或比例丢弃各窗口的初始样本，也可排除单个窗口。坐标单位不同或缺失时，基线仍保留，但不叠加曲线或计算差值。重新计算后再导出。Studio 保存的是实际拟合所用的 `windows.csv`，如有裁剪就不再附带原始数据的元文件。Studio 和命令行导出的结果包都可用 `umbrella_summary` 查询。
 
 ### Optional tools · 可选科研工具
 
@@ -121,7 +125,7 @@ fᵢ = −ln Σⱼ Pⱼ exp(−Bᵢ(xⱼ))
 Fⱼ / kBT = −ln(Pⱼ / Pmax)
 ```
 
-- `profile.json`, `profile.csv`, `overlap.csv`, `index.html` and `SHA256SUMS.txt` form the native report. Empty bins have null F. No interpolation spans gaps. Counts are raw samples. Adjacent overlap sums the minima of two normalized histograms. A disconnected graph stops the calculation. Overlap below 0.10, an internal gap, or a minimum supported by fewer than 20 samples or two windows triggers a review flag. These are screening rules.
+- The native report includes `profile.json`, `profile.csv`, `overlap.csv`, `index.html`, `manifest.json`, `ro-crate-metadata.json` and `SHA256SUMS.txt`. Empty bins have null F. No interpolation spans gaps. Counts are raw samples. Adjacent overlap sums the minima of two normalized histograms. A disconnected graph stops the calculation. Overlap below 0.10, an internal gap, or a minimum supported by fewer than 20 samples or two windows triggers a review flag. These are screening rules.
 - The default solver stops at a maximum absolute offset change of 10⁻⁹ within 20,000 iterations. A small residual alone can conceal large errors. Compare bin widths and independent replicas. See [Zhu & Hummer](https://pmc.ncbi.nlm.nih.gov/articles/PMC3271861/) and [GROMACS WHAM guidance](https://manual.gromacs.org/current/onlinehelp/gmx-wham.html).
 - Optional bootstrap draws consecutive circular blocks independently within each window, preserving sample counts and solving WHAM again. Use 50–1000 replicates and at least four blocks per window. Choose block length in retained frames above relevant correlation scales and test sensitivity. Align replicate profiles to the original modal bin or, when weak, the highest raw-count bin. The reference is fixed at its original F. Report 2.5% and 97.5% pointwise percentiles only with ≥90% valid replicates for that bin. Selecting a different comparison point changes ΔF alone. These intervals cannot rule out unseen states.
 - [PyMBAR](https://pymbar.readthedocs.io/en/stable/mbar.html) evaluates bias energies at sample positions. Only the final display uses bins. The common reduced energy cancels. Comparison requires the identical CSV hash, windows, grid and counts. Global RMSE uses all occupied bins after independently zeroing the minima. Total variation is half the sum of absolute mass differences. The separate Kish ESS ≥20 check aligns offsets and reports retained mass without changing pass/fail. Kish ESS diagnoses weight concentration, not time correlation.

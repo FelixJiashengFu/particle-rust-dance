@@ -426,17 +426,16 @@ fn status_bar_renders_replay_timeline_and_dispatches_resume_live() {
             bytes_used: 2 * 1024 * 1024,
             max_bytes: 64 * 1024 * 1024,
             capture_stride: 50,
+            analytics_only_bundle: false,
         },
     };
 
     let mut bar_rect = Rect::NOTHING;
     let _ = run_frame(&ctx, screen, vec![], |c| {
-        let (_, r) = show_status_bar(c, &state, &layout, telemetry);
-        bar_rect = r;
+        bar_rect = show_status_bar(c, &state, &layout, telemetry).1;
     });
     let out = run_frame(&ctx, screen, vec![], |c| {
-        let (_, r) = show_status_bar(c, &state, &layout, telemetry);
-        bar_rect = r;
+        bar_rect = show_status_bar(c, &state, &layout, telemetry).1;
     });
     assert!(bar_rect.width() > 0.0 && bar_rect.height() > 0.0);
 
@@ -470,6 +469,7 @@ fn status_bar_timeline_settings_popover_opens_and_emits_actions() {
             bytes_used: 4 * 1024 * 1024,
             max_bytes: 256 * 1024 * 1024,
             capture_stride: 50,
+            analytics_only_bundle: false,
         },
     };
 

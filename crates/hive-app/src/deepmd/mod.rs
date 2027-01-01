@@ -1,7 +1,10 @@
 //! Small local neural-potential workspace. Its state is independent of the GPU scene.
 mod command;
 mod dynamics;
+mod files;
 mod network;
+mod plot;
+mod scene;
 #[cfg(test)]
 mod tests;
 mod view;

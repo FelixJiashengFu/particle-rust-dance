@@ -16,6 +16,10 @@ Open the workspace from Workbench → Presets or use Ctrl+Shift+D (⇧⌘D on ma
 
 The first six atoms are carbons in ring order. The next twelve are the two attached hydrogens for C1, then C2, through C6. A single-point input must have exactly one such XYZ frame in Å. The command rejects invalid coordinates and unexpected bonds. It cannot infer an arbitrary atom mapping. The GUI and CLI both use velocity Verlet at 0.5 fs. At most 4,000 steps or 2 ps are allowed per run. Exports contain coordinates and forces in Extended XYZ, frame observables in CSV and provenance in JSON. CLI output folders must be new.
 
+On `main`, **Load XYZ** opens a single geometry. **Load Run** reads `cyclohexane.xyz` from a run directory and reconstructs velocities from adjacent frames at 0.5 fs. This is a replay, with approximate velocities, so use the original `observables.csv` for precise energy comparisons. **Export XYZ + CSV** saves the whole trajectory by default. Enable **Export up to cursor** for a prefix. The [Research MCP](RESEARCH-MCP.md) summary includes the `chair` column when available.
+
+在 `main` 构建中，“加载 XYZ”读取单帧结构，“加载运行目录”读取 `cyclohexane.xyz`，按 0.5 fs 帧间隔从相邻坐标估算速度。精确比较能量时请使用原始 `observables.csv`。默认导出整条轨迹，勾选“仅导出至当前步”可只保存开头到所选帧。研究包若有 `chair` 列，MCP 会一并汇总。
+
 ## 物理范围
 
 本机计算环己烷的势能、原子受力和 NVE 轨迹。坐标单位为 Å，时间为 fs，势能为 eV，受力为 eV/Å。输入温度为初始动能温度，轨迹中没有恒温器。通过“预设”里的 DeePMD 入口或 Ctrl+Shift+D 打开。单点模式要求六个碳沿环排列，随后每两个氢按对应碳的顺序排列。超过几何范围时停止，限制条件只起保护作用，不能作为误差估计。

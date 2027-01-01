@@ -83,6 +83,58 @@ fn bundled_files_are_exclusive_and_have_index_time_only() {
 }
 
 #[test]
+fn frame_export_commands_support_single_region_and_single_cell_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("landscape.json");
+    std::fs::write(&profile, "{}").unwrap();
+
+    for (target, expected) in [
+        (FrameTarget::RegionA, vec!["--target", "a"]),
+        (FrameTarget::RegionB, vec!["--target", "b"]),
+        (
+            FrameTarget::Cell {
+                ix: 5,
+                iy: 12,
+                frame: 42,
+            },
+            vec![
+                "--target",
+                "cell",
+                "--cell-x",
+                "5",
+                "--cell-y",
+                "12",
+                "--cell-frame",
+                "42",
+            ],
+        ),
+    ] {
+        let sub = dir
+            .path()
+            .join(format!("run-{:?}", target).replace([' ', '{', '}', ':', ','], "_"));
+        std::fs::create_dir(&sub).unwrap();
+        let s = Surface {
+            bundled: true,
+            profile: Some(profile.clone()),
+            frame_target: target,
+            ..Surface::default()
+        };
+        let mut cmd = Command::new("unused");
+        s.command(Task::Frames, &mut cmd, &sub).unwrap();
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let expected: Vec<String> = expected.into_iter().map(str::to_owned).collect();
+        assert!(
+            args.windows(expected.len())
+                .any(|w| w == expected.as_slice()),
+            "missing {expected:?} in {args:?}"
+        );
+    }
+}
+
+#[test]
 fn python_bundled_rotors_if_configured() {
     let Ok(python) = std::env::var("HIVE_GUI_PYTHON") else {
         return;

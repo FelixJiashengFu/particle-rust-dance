@@ -48,6 +48,7 @@ pub(super) struct SummaryReportInputs<'a> {
     pub shells: Option<&'a RdfShells>,
     pub structure_factor: Option<&'a StructureFactor>,
     pub msd_history: &'a [MsdPoint],
+    pub msd_origin_time: Option<f64>,
     pub diffusion: Option<&'a DiffusionFit>,
     pub order: Option<&'a OrderMetrics>,
     pub order_history: &'a [[f64; 2]],
@@ -123,6 +124,7 @@ fn summarize_curves<'a>(ctx: &SummaryReportInputs<'a>) -> SummaryCurves<'a> {
         pair_structure_factors: (ctx.pair_structure_factors.len() > 1)
             .then_some(ctx.pair_structure_factors),
         msd: ctx.msd_history,
+        msd_origin_time: ctx.msd_origin_time,
         order_history: ctx.order_history,
         density_profile: ctx.density_profile,
         clusters: ctx.clusters.map(|c| SummaryClusterCurves {

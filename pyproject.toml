@@ -73,6 +73,7 @@ packages = ["_hive_report_locales", "research_mcp_pkg", "energy_lab"]
 package-dir = { "" = "tools", "_hive_report_locales" = "crates/hive-app/locales" }
 py-modules = [
     "bundle_contract",
+    "bundle_kinds",
     "bundle_runs",
     "bundle_staging",
     "energy",

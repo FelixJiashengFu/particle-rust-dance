@@ -10,11 +10,12 @@ mod tests;
 
 use std::{io::Read, path::PathBuf};
 
-use crate::ui::i18n::UiLang;
 use anyhow::{ensure, Context, Result};
 #[cfg(test)]
 use hive_analytics::umbrella::solve;
-use hive_analytics::umbrella::{solve_interruptible, Options, Window};
+use hive_analytics::umbrella::{
+    solve_interruptible, solve_with_histograms_interruptible, Options, Window, WindowHistogram,
+};
 use serde::Serialize;
 use std::sync::atomic::AtomicBool;
 
@@ -23,23 +24,6 @@ pub const SHORTCUT: &str = if cfg!(target_os = "macos") {
 } else {
     "Ctrl+Shift+U"
 };
-
-pub(crate) fn tr(
-    l: UiLang,
-    en: &'static str,
-    zh: &'static str,
-    fr: &'static str,
-    de: &'static str,
-    uk: &'static str,
-) -> &'static str {
-    match l {
-        UiLang::En => en,
-        UiLang::Zh => zh,
-        UiLang::Fr => fr,
-        UiLang::De => de,
-        UiLang::Uk => uk,
-    }
-}
 
 #[derive(Debug, clap::Args)]
 pub struct Args {
@@ -190,10 +174,15 @@ impl Input {
 }
 
 pub fn run(args: Args) -> Result<()> {
-    compute(&args, &AtomicBool::new(false), true)
+    compute(&args, &AtomicBool::new(false), Output::Command).map(|_| ())
 }
 
-fn compute(args: &Args, cancel: &AtomicBool, verbose: bool) -> Result<()> {
+enum Output {
+    Command,
+    Studio,
+}
+
+fn compute(args: &Args, cancel: &AtomicBool, output: Output) -> Result<Vec<WindowHistogram>> {
     ensure!(
         args.out.symlink_metadata().is_err(),
         "output already exists"
@@ -206,7 +195,13 @@ fn compute(args: &Args, cancel: &AtomicBool, verbose: bool) -> Result<()> {
         tolerance: args.tolerance,
         max_iterations: args.max_iterations,
     };
-    let profile = solve_interruptible(&input.windows, opt, cancel)?;
+    let (profile, histograms) = match output {
+        Output::Command => (
+            solve_interruptible(&input.windows, opt, cancel)?,
+            Vec::new(),
+        ),
+        Output::Studio => solve_with_histograms_interruptible(&input.windows, opt, cancel)?,
+    };
     let intervals = args
         .bootstrap
         .zip(args.block_size)
@@ -215,8 +210,8 @@ fn compute(args: &Args, cancel: &AtomicBool, verbose: bool) -> Result<()> {
         })
         .transpose()?;
     let warnings = export::write(args, &input, &profile, intervals.as_ref())?;
-    if !verbose {
-        return Ok(());
+    if matches!(output, Output::Studio) {
+        return Ok(histograms);
     }
     println!(
         "WHAM: {} windows, {} iterations, residual {:.3e}. Report: {}",
@@ -228,5 +223,5 @@ fn compute(args: &Args, cancel: &AtomicBool, verbose: bool) -> Result<()> {
     for note in warnings {
         eprintln!("Warning: {note}");
     }
-    Ok(())
+    Ok(histograms)
 }

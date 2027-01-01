@@ -223,6 +223,7 @@ impl CpuSimulation {
         if self.overrides == *overrides {
             return Ok(());
         }
+        overrides.validate_finite()?;
         let requested = updated_live_config(
             &self.base_config,
             &self.overrides,

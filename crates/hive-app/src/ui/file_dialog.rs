@@ -102,6 +102,8 @@ pub struct AsyncDialogRunner<K> {
     tx: mpsc::Sender<DialogResult<K>>,
     rx: mpsc::Receiver<DialogResult<K>>,
     active: HashSet<K>,
+    #[cfg(test)]
+    stub_open: bool,
 }
 
 impl<K: Copy + Eq + Hash + Send + 'static> Default for AsyncDialogRunner<K> {
@@ -117,6 +119,8 @@ impl<K: Copy + Eq + Hash + Send + 'static> AsyncDialogRunner<K> {
             tx,
             rx,
             active: HashSet::new(),
+            #[cfg(test)]
+            stub_open: false,
         }
     }
 
@@ -134,6 +138,11 @@ impl<K: Copy + Eq + Hash + Send + 'static> AsyncDialogRunner<K> {
     pub fn open(&mut self, key: K, spec: FileDialogSpec, ctx: &egui::Context) -> bool {
         if !self.active.insert(key) {
             return false;
+        }
+        #[cfg(test)]
+        if self.stub_open {
+            let _ = (spec, ctx);
+            return true;
         }
         let tx = self.tx.clone();
         let wake = ctx.clone();
@@ -162,6 +171,11 @@ impl<K: Copy + Eq + Hash + Send + 'static> AsyncDialogRunner<K> {
             results.push(result);
         }
         results
+    }
+
+    #[cfg(test)]
+    pub fn enable_stub_open(&mut self) {
+        self.stub_open = true;
     }
 
     #[cfg(test)]

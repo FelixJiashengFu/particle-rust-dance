@@ -28,6 +28,7 @@ pub struct AnalyticsCache {
     pub velocity_hist: Option<VelocityHistogram>,
     pub rdf: Option<RdfResult>,
     pub msd_tracker: MsdTracker,
+    pub(super) saved_is_3d: Option<bool>,
     pub order: Option<OrderMetrics>,
     /// `orig_id`s of the snapshot `order` was computed on, in its index order.
     pub order_orig_ids: Vec<u32>,
@@ -94,6 +95,7 @@ impl AnalyticsCache {
             velocity_hist: None,
             rdf: None,
             msd_tracker: MsdTracker::new(),
+            saved_is_3d: None,
             order: None,
             order_orig_ids: Vec::new(),
             order_by_orig_id: Vec::new(),
@@ -193,12 +195,16 @@ impl AnalyticsCache {
         self.cached_thermo_summary = None;
     }
 
-    /// Samples MSD from `snapshot` and invalidates the cached diffusion fit.
-    pub fn sample_msd(&mut self, snapshot: &ParticleSnapshot) -> MsdPoint {
-        let pt = self.msd_tracker.sample(snapshot);
+    fn invalidate_msd_fits(&mut self) {
         self.msd_gen = self.msd_gen.wrapping_add(1);
         self.cached_diffusion_fit = None;
         self.cached_per_species_diffusion_fits = None;
+    }
+
+    /// Samples MSD from `snapshot` and invalidates the cached diffusion fit.
+    pub fn sample_msd(&mut self, snapshot: &ParticleSnapshot) -> MsdPoint {
+        let pt = self.msd_tracker.sample(snapshot);
+        self.invalidate_msd_fits();
         pt
     }
 
@@ -206,26 +212,20 @@ impl AnalyticsCache {
     /// diffusion fit.
     pub fn push_msd_sample(&mut self, point: MsdPoint) {
         self.msd_tracker.push_sample(point);
-        self.msd_gen = self.msd_gen.wrapping_add(1);
-        self.cached_diffusion_fit = None;
-        self.cached_per_species_diffusion_fits = None;
+        self.invalidate_msd_fits();
     }
 
     /// Resets the MSD reference frame to `snapshot` and invalidates the cached diffusion fit.
     pub fn reset_msd(&mut self, snapshot: &ParticleSnapshot) {
         self.msd_tracker.reset(snapshot);
-        self.msd_gen = self.msd_gen.wrapping_add(1);
-        self.cached_diffusion_fit = None;
-        self.cached_per_species_diffusion_fits = None;
+        self.invalidate_msd_fits();
     }
 
     /// Replaces the MSD tracker with a precomputed tracker (e.g. hydrated on a background
     /// trajectory load) and invalidates the cached diffusion fit.
     pub fn replace_msd_tracker(&mut self, tracker: MsdTracker) {
         self.msd_tracker = tracker;
-        self.msd_gen = self.msd_gen.wrapping_add(1);
-        self.cached_diffusion_fit = None;
-        self.cached_per_species_diffusion_fits = None;
+        self.invalidate_msd_fits();
     }
 
     /// Stores order metrics with the ids of the snapshot they belong to, and records the
@@ -397,6 +397,7 @@ impl AnalyticsCache {
         self.cached_robust_range = None;
         self.cached_thermo_summary = None;
 
+        self.saved_is_3d = None;
         self.replace_msd_tracker(msd_tracker);
 
         if !order_history.is_empty() {
@@ -424,20 +425,24 @@ impl AnalyticsCache {
     }
 
     /// Attaches a trajectory-free study bundle's saved thermodynamics and metadata without
-    /// touching 3D simulation frames.
+    /// touching 3D simulation frames, clearing all prior non-thermo histories and distributions.
     pub fn apply_analytics_bundle(
         &mut self,
         thermo_history: ThermoHistory,
         bundle: Box<crate::studio::bundle::BundleRunContext>,
     ) {
+        self.clear_all();
         self.thermo_history = thermo_history;
-        self.kinetic_only_pressure_through_step = None;
-        self.energy_reference = None;
-        self.active_sim_time = None;
-        self.thermo_gen = self.thermo_gen.wrapping_add(1);
-        self.cached_robust_range = None;
-        self.cached_thermo_summary = None;
         self.bundle = Some(bundle);
+    }
+
+    /// Detaches an active trajectory-free study bundle and clears its cached series.
+    pub fn detach_analytics_only_bundle(&mut self) -> bool {
+        if !self.is_analytics_only_bundle() {
+            return false;
+        }
+        self.clear_all();
+        true
     }
 
     pub fn clear_all(&mut self) {
@@ -447,6 +452,7 @@ impl AnalyticsCache {
         self.reconstructed_unwrapped_positions = false;
         self.bundle = None;
         self.msd_tracker.clear();
+        self.saved_is_3d = None;
         self.mixing_history.clear();
         self.last_sample_step = 0;
         self.energy_reference = None;

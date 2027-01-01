@@ -1,5 +1,9 @@
 use super::Mode;
-use anyhow::{ensure, Context, Result};
+use crate::study_bundle::{
+    publish_staged_dir, seal_bundle, validate_output_dir, write_manifest_json, DiagnosticsStatus,
+    StudyArtifacts, StudyKind, StudyManifestV2, STUDY_SCHEMA_V2,
+};
+use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -72,16 +76,12 @@ fn tables(stage: &Path, mode: Mode, data: &Value) -> Result<()> {
 }
 
 pub(super) fn write(out: &Path, mode: Mode, data: &Value, lang: super::UiLang) -> Result<()> {
+    validate_output_dir(out, false)?;
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
-    ensure!(
-        out.symlink_metadata().is_err(),
-        "Output already exists: {}",
-        out.display()
-    );
     let tmp = tempfile::tempdir_in(parent)?;
     let stage = tmp.path().join("study");
     fs::create_dir(&stage)?;
@@ -102,23 +102,48 @@ pub(super) fn write(out: &Path, mode: Mode, data: &Value, lang: super::UiLang) -
     let html = TEMPLATE.replace("__ENERGY_DATA__", &payload.replace('<', "\\u003c"));
     fs::write(stage.join("results.json"), payload)?;
     fs::write(stage.join("index.html"), html)?;
-    let mut checks = String::new();
-    for file in [
-        "index.html",
-        "summary.csv",
-        "conditions.csv",
-        "results.json",
-    ] {
-        let hash = crate::study_bundle::sha256_file(&stage.join(file))?;
-        checks.push_str(&format!("{hash}  {file}\n"));
-    }
-    fs::write(stage.join("SHA256SUMS.txt"), checks)?;
-    ensure!(
-        out.symlink_metadata().is_err(),
-        "Output already exists: {}",
-        out.display()
-    );
-    fs::rename(stage, out)?;
+    let (units, energy_unit) = match mode {
+        Mode::Transport => ("reduced", None),
+        Mode::Her => ("physical", Some("eV".to_string())),
+        Mode::Hydrogen | Mode::Battery => ("physical", None),
+    };
+    let name = format!("Particle/Dance · Energy ({})", mode.id());
+    let manifest = StudyManifestV2 {
+        schema: STUDY_SCHEMA_V2.to_string(),
+        study_kind: StudyKind::Energy,
+        name: name.clone(),
+        preset: Some(mode.id().to_string()),
+        backend: "energy".to_string(),
+        seeds: vec![0],
+        steps: 0,
+        units: units.to_string(),
+        length_unit: None,
+        energy_unit,
+        binary_version: env!("CARGO_PKG_VERSION").to_string(),
+        config_sha256: None,
+        parameter_axes: Vec::new(),
+        conditions: Vec::new(),
+        artifacts: StudyArtifacts {
+            results_json: Some("results.json".to_string()),
+            summary_csv: Some("summary.csv".to_string()),
+            conditions_csv: Some("conditions.csv".to_string()),
+            report_html: Some("index.html".to_string()),
+            diagnostics: None,
+            ro_crate: "ro-crate-metadata.json".to_string(),
+            ..Default::default()
+        },
+        diagnostics: DiagnosticsStatus::unavailable(),
+        openmm_passed: None,
+        failed_runs: Vec::new(),
+        execution: None,
+    };
+    write_manifest_json(&stage, &manifest)?;
+    seal_bundle(
+        &stage,
+        &name,
+        "Offline electrochemistry and transport analysis (particle-energy/1).",
+    )?;
+    publish_staged_dir(&stage, out, false)?;
     Ok(())
 }
 
@@ -141,4 +166,37 @@ pub(super) fn export_new(
         }
     }
     anyhow::bail!("Please choose another folder")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TEMPLATE;
+
+    #[test]
+    fn report_template_preserves_wcag_a11y_and_offline_contract() {
+        assert!(TEMPLATE.contains("default-src 'none'"));
+        assert!(TEMPLATE.contains("__ENERGY_DATA__"));
+        assert!(TEMPLATE.contains("border:1px solid #6a8289"));
+        assert!(TEMPLATE.contains("border-color:#7fa1ab"));
+        assert!(TEMPLATE.contains(":focus-visible"));
+        assert!(TEMPLATE.contains("#237ac4"));
+        assert!(TEMPLATE.contains("#ffd37d"));
+        let main_end = TEMPLATE.find("</main>").expect("</main> closing tag");
+        let footer_start = TEMPLATE
+            .find("<footer id=\"foot\">")
+            .expect("footer landmark");
+        assert!(
+            footer_start > main_end,
+            "<footer id=\"foot\"> must sit outside </main>"
+        );
+        assert!(TEMPLATE.contains("setAttribute(\"scope\",\"col\")"));
+        assert!(TEMPLATE.contains("setAttribute(\"aria-labelledby\",titleId)"));
+        assert!(TEMPLATE.contains("<label id=\"conditionLabel\" for=\"condition\">"));
+        assert!(TEMPLATE.contains("<label id=\"metricLabel\" for=\"metric\">"));
+        assert!(TEMPLATE.contains("setAttribute(\"role\",\"status\")"));
+        assert!(TEMPLATE.contains("setAttribute(\"aria-live\",\"polite\")"));
+        assert!(TEMPLATE.contains("tabindex:\"0\""));
+        assert!(TEMPLATE.contains("chart.onkeydown="));
+        assert!(TEMPLATE.contains("langBtn.lang=zh?\"en\":\"zh-CN\""));
+    }
 }

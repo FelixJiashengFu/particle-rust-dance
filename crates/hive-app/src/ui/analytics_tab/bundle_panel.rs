@@ -28,14 +28,15 @@ pub(super) fn format_params_compact(params: &BTreeMap<String, f64>) -> String {
 }
 
 pub(super) fn format_param(value: f64) -> String {
-    format!("{value:.4}")
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_string()
+    if value != 0. && !(1e-4..1e6).contains(&value.abs()) {
+        format!("{value:e}")
+    } else {
+        value.to_string()
+    }
 }
 
 /// Fills an open combo box and draws only its visible entries, as a sweep can have thousands.
-fn show_long_list(ui: &mut Ui, len: usize, mut entry: impl FnMut(&mut Ui, usize)) {
+pub(super) fn show_long_list(ui: &mut Ui, len: usize, mut entry: impl FnMut(&mut Ui, usize)) {
     let row_height = ui.spacing().interact_size.y;
     ScrollArea::vertical()
         .max_height(ui.spacing().combo_height)
@@ -68,6 +69,11 @@ fn kind_label(kind: StudyKind, lang: UiLang) -> &'static str {
         StudyKind::Sweep => lang.tr(Msg::BundleKindSweep),
         StudyKind::Lab => lang.tr(Msg::LabName),
         StudyKind::Zao => lang.tr(Msg::ZaoOpen),
+        StudyKind::Energy => "Energy",
+        StudyKind::Deepmd => "DeePMD",
+        StudyKind::Umbrella => "Umbrella",
+        StudyKind::Landscape => "Landscape",
+        StudyKind::Fluid => "Fluid",
     }
 }
 

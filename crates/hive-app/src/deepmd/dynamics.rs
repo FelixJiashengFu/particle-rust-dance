@@ -160,3 +160,38 @@ impl Frame {
         Some(candidate)
     }
 }
+
+/// Reconstructs velocity-Verlet velocities from consecutive frame positions and forces.
+pub fn reconstruct_velocities(frames: &mut [Frame]) {
+    let n = frames.len();
+    if n < 2 {
+        return;
+    }
+    let half = 0.5 * DT * ACC;
+    let velocities: Vec<Coordinates> = (0..n)
+        .map(|idx| {
+            if idx == 0 {
+                from_fn(|i| {
+                    from_fn(|k| {
+                        (frames[1].x[i][k] - frames[0].x[i][k]) / DT
+                            - half * frames[0].f[i][k] / mass(i)
+                    })
+                })
+            } else if idx + 1 == n {
+                from_fn(|i| {
+                    from_fn(|k| {
+                        (frames[n - 1].x[i][k] - frames[n - 2].x[i][k]) / DT
+                            + half * frames[n - 1].f[i][k] / mass(i)
+                    })
+                })
+            } else {
+                from_fn(|i| {
+                    from_fn(|k| (frames[idx + 1].x[i][k] - frames[idx - 1].x[i][k]) / (2. * DT))
+                })
+            }
+        })
+        .collect();
+    for (frame, v) in frames.iter_mut().zip(velocities) {
+        frame.v = v;
+    }
+}

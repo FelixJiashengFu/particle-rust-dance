@@ -219,15 +219,11 @@ impl SimConfigState {
     /// Validates `next` against `base_config` via `hive_core::ensure_valid_config`, updating
     /// `overrides` and `effective_config` only on success.
     pub fn try_commit_overrides(&mut self, next: RuntimeOverrides) -> Result<(), String> {
+        next.validate_finite().map_err(|err| err.to_string())?;
         let effective = self.config_with(&next);
         if let Err(error) = hive_core::ensure_valid_config(&effective) {
             log::warn!("Invalid live parameter change: {error}");
             return Err(error.to_string());
-        }
-        if let Some((path, &value)) = next.params.iter().find(|(_, v)| !v.is_finite()) {
-            let msg = format!("`{path}` must be a finite number (got {value}).");
-            log::warn!("Invalid live parameter change: {msg}");
-            return Err(msg);
         }
         self.overrides = next;
         self.effective_config = effective;

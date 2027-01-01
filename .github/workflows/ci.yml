@@ -267,6 +267,7 @@ jobs:
             test_lab_cli \
             test_native_cli \
             test_native_scattering \
+            test_native_study_bundles_mcp \
             test_umbrella_native \
             test_landscape_coverage \
             test_research \

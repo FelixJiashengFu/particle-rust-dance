@@ -2,9 +2,9 @@
 
 ## Studio · 原生工作区
 
-In v0.13.0 open **Workbench → Presets → Energy Lab** or use **Ctrl+Shift+E** (**⇧⌘E** on macOS). The GUI and native command line run entirely in Rust. Each mode starts with an embedded synthetic dataset. Select a mode before importing or dropping a single UTF-8 CSV. File reading, calculations and report writing run off the UI thread. Entering Energy Lab ends any recording and suspends simulation updates. Use **Back to Studio** or Esc to return.
+Open **Workbench → Presets → Energy Lab** or use **Ctrl+Shift+E** (**⇧⌘E** on macOS). The GUI and native command line run entirely in Rust. Each mode starts with an embedded synthetic dataset. Select a mode before importing or dropping a single UTF-8 CSV. File reading, calculations and report writing run off the UI thread. Entering Energy Lab ends any recording and suspends simulation updates. Use **Back to Studio** or Esc to return.
 
-在「工作台 → 预设 → 能源实验室」选择模式，点击「导入 CSV」或拖入一份 CSV。程序自动计算，修改参数后请点击「开始分析」。选中一条曲线后，表格随之筛选。「导出报告」会在所选父目录中创建新文件夹，保存全部结果。可直接从压缩包启动，无需安装 Python。导出的交互网页支持中英文，其他界面语言默认导出英文。示例均明确标注为合成数据。[制氢与电池图表及复算步骤](energy-cases/README.md)
+在「工作台 → 预设 → 能源实验室」选择模式，点击「导入 CSV」或拖入一份 CSV。程序自动计算，修改参数后请点击「开始分析」。在 `main` 构建中，可通过图例或表格选择曲线，按条件过滤，点击列名排序，每页显示 50 行。「导出报告」会在所选父目录中创建新文件夹，保存全部结果。可直接从压缩包启动，无需安装 Python。导出的交互网页支持中英文，其他界面语言默认导出英文。示例均明确标注为合成数据。[制氢与电池图表及复算步骤](energy-cases/README.md)
 
 To start directly from the extracted release directory, use the commands below. On Windows substitute `.\particle-dance.exe` for `./particle-dance`. The separate `energy` commands work on a headless CPU. Source builds use `target/release/particle-hive-rs`.
 
@@ -17,7 +17,7 @@ To start directly from the extracted release directory, use the commands below. 
 ./particle-dance energy transport tools/examples/energy/transport.csv --start 1 --stop 4 --out out/transport
 ```
 
-The native table previews the first 100 rows. The chart shows up to 12 traces together. Select a trace to see its values or export the full results. Each mode has its own parameters. For the transport fixture choose 1–4 in lag time. For HER use consistent decimal precision. The native implementation uses a shared fixed-point decimal grid, rejecting combinations that exceed its numeric range instead of rounding away site differences.
+On `main`, the native table supports filtering, sorting and 50-row pages. The plot initially shows up to 24 HER sites or 32 traces for other modes. Select a row or use the trace picker to inspect additional runs. The export contains all results. Each mode has its own parameters. For the transport fixture choose 1–4 in lag time. For HER use consistent decimal precision. The native implementation uses a shared fixed-point decimal grid, rejecting combinations that exceed its numeric range instead of rounding away site differences.
 
 | Question · 研究问题 | Evidence · 输入 | Results · 输出 |
 | --- | --- | --- |

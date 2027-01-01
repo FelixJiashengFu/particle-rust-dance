@@ -42,7 +42,9 @@ class FileLengthRatchetTests(unittest.TestCase):
         self.assertEqual(code, 0, f"Unexpected errors: {errors}")
         self.assertEqual(updates, [])
         self.assertGreater(checked, 300)
-        self.assertGreaterEqual(allowlisted, 60)
+        config = json.loads(file_lengths.ALLOWLIST_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(allowlisted, len(config["allowlist"]))
+        self.assertLessEqual(allowlisted, 54)
 
     def test_downward_ratchet_and_update_behavior(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,7 +122,7 @@ class SuppressionRatchetTests(unittest.TestCase):
         code, errors, updates, totals = suppressions.evaluate_suppressions()
         self.assertEqual(code, 0, f"Unexpected errors: {errors}")
         self.assertEqual(updates, [])
-        self.assertEqual(totals["expect_clippy_too_many_lines"], 6)
+        self.assertEqual(totals["expect_clippy_too_many_lines"], 5)
         self.assertEqual(totals["allow_clippy_too_many_arguments"], 30)
         self.assertEqual(totals["inner_allow_clippy_too_many_lines"], 18)
         self.assertEqual(totals["noqa_c901_tools"], 11)

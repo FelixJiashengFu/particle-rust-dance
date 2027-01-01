@@ -1,6 +1,9 @@
 use super::{Regions, Selection, Study};
-use crate::study_bundle::{sha256_file, sha256_hex};
-use anyhow::{ensure, Context, Result};
+use crate::study_bundle::{
+    publish_staged_dir, seal_bundle, sha256_hex, validate_output_dir, write_manifest_json,
+    DiagnosticsStatus, StudyArtifacts, StudyKind, StudyManifestV2, STUDY_SCHEMA_V2,
+};
+use anyhow::{ensure, Result};
 use hive_analytics::landscape::{Cell, Surface};
 use serde::Serialize;
 use serde_json::Value;
@@ -8,6 +11,56 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+const MAX_SERIALIZED_HALF_CELLS: usize = 16_384;
+
+#[derive(Serialize)]
+struct SurfaceExport<'a> {
+    x: hive_analytics::landscape::Axis,
+    y: hive_analytics::landscape::Axis,
+    cells: &'a [Cell],
+    marginal_x: &'a [Cell],
+    marginal_y: &'a [Cell],
+    count: usize,
+    positive_count: usize,
+    kish_ess: f64,
+    split_tv: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    half1_probability: Option<&'a [f64]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    half2_probability: Option<&'a [f64]>,
+    occupied_cells: usize,
+    components: usize,
+    low_ess_mass: f64,
+    max_weight_fraction: f64,
+}
+
+impl<'a> SurfaceExport<'a> {
+    fn from_surface(s: &'a Surface) -> Self {
+        let include_halves = s.cells.len() <= MAX_SERIALIZED_HALF_CELLS;
+        Self {
+            x: s.x,
+            y: s.y,
+            cells: &s.cells,
+            marginal_x: &s.marginal_x,
+            marginal_y: &s.marginal_y,
+            count: s.count,
+            positive_count: s.positive_count,
+            kish_ess: s.kish_ess,
+            split_tv: s.split_tv,
+            half1_probability: include_halves
+                .then_some(s.half1_probability.as_deref())
+                .flatten(),
+            half2_probability: include_halves
+                .then_some(s.half2_probability.as_deref())
+                .flatten(),
+            occupied_cells: s.occupied_cells,
+            components: s.components,
+            low_ess_mass: s.low_ess_mass,
+            max_weight_fraction: s.max_weight_fraction,
+        }
+    }
+}
 
 #[derive(Serialize)]
 struct Report<'a> {
@@ -17,7 +70,7 @@ struct Report<'a> {
     metadata_sha256: Option<String>,
     metadata: &'a Value,
     selection: &'a Selection,
-    surface: &'a Surface,
+    surface: SurfaceExport<'a>,
     regions: &'a Option<Regions>,
     warnings: Vec<&'static str>,
 }
@@ -51,18 +104,22 @@ fn warnings(study: &Study) -> Vec<&'static str> {
     out
 }
 
-pub(super) fn json(study: &Study) -> Result<Vec<u8>> {
-    Ok(serde_json::to_vec(&Report {
+fn report(study: &Study) -> Report<'_> {
+    Report {
         schema: "particle-landscape/1",
         version: env!("CARGO_PKG_VERSION"),
         sha256: &study.data.sha256,
         metadata_sha256: study.data.sidecar.as_deref().map(sha256_hex),
         metadata: &study.data.metadata,
         selection: &study.selection,
-        surface: &study.surface,
+        surface: SurfaceExport::from_surface(&study.surface),
         regions: &study.regions,
         warnings: warnings(study),
-    })?)
+    }
+}
+
+pub(super) fn json(study: &Study) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&report(study))?)
 }
 
 fn tables(dir: &Path, study: &Study) -> Result<()> {
@@ -140,10 +197,7 @@ fn tables(dir: &Path, study: &Study) -> Result<()> {
 }
 
 pub(super) fn write(study: &Study, out: &Path, check: Option<&Value>) -> Result<()> {
-    ensure!(
-        out.symlink_metadata().is_err(),
-        "Choose a new output folder"
-    );
+    validate_output_dir(out, false)?;
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -152,11 +206,13 @@ pub(super) fn write(study: &Study, out: &Path, check: Option<&Value>) -> Result<
     let temp = tempfile::tempdir_in(parent)?;
     let stage = temp.path().join("results");
     fs::create_dir(&stage)?;
-    let payload = json(study)?;
-    let html = include_str!("report.html").replace(
-        "__LANDSCAPE_DATA__",
-        &std::str::from_utf8(&payload)?.replace('<', "\\u003c"),
-    );
+    let report_doc = report(study);
+    let payload = serde_json::to_vec(&report_doc)?;
+    let html = crate::report::render_html(
+        include_str!("report.html"),
+        &report_doc,
+        crate::report::LANDSCAPE_TRANSLATIONS_JSON,
+    )?;
     fs::write(stage.join("index.html"), html)?;
     fs::write(stage.join("landscape.json"), &payload)?;
     fs::write(stage.join("paired.csv"), &study.data.raw)?;
@@ -174,21 +230,56 @@ pub(super) fn write(study: &Study, out: &Path, check: Option<&Value>) -> Result<
         )?;
     }
     tables(&stage, study)?;
-    let mut paths = fs::read_dir(&stage)?
-        .map(|e| e.map(|e| e.path()))
-        .collect::<std::io::Result<Vec<_>>>()?;
-    paths.sort();
-    let mut sums = String::new();
-    for p in paths {
-        let name = p.file_name().context("Missing filename")?.to_string_lossy();
-        sums.push_str(&format!("{}  {name}\n", sha256_file(&p)?));
-    }
-    fs::write(stage.join("SHA256SUMS.txt"), sums)?;
-    ensure!(
-        out.symlink_metadata().is_err(),
-        "Output directory already exists"
-    );
-    fs::rename(stage, out)?;
+    let preset = study
+        .data
+        .metadata
+        .get("source")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .map(str::to_string);
+    let manifest = StudyManifestV2 {
+        schema: STUDY_SCHEMA_V2.to_string(),
+        study_kind: StudyKind::Landscape,
+        name: "Particle/Dance · Free-Energy Landscape".to_string(),
+        preset,
+        backend: "landscape".to_string(),
+        seeds: vec![0],
+        steps: 0,
+        units: "reduced".to_string(),
+        length_unit: None,
+        energy_unit: None,
+        binary_version: env!("CARGO_PKG_VERSION").to_string(),
+        config_sha256: None,
+        parameter_axes: Vec::new(),
+        conditions: Vec::new(),
+        artifacts: StudyArtifacts {
+            landscape_json: Some("landscape.json".to_string()),
+            paired_csv: Some("paired.csv".to_string()),
+            cells_csv: Some("cells.csv".to_string()),
+            marginals_csv: Some("marginals.csv".to_string()),
+            paired_metadata_json: study
+                .data
+                .sidecar
+                .as_ref()
+                .map(|_| "paired.csv.json".to_string()),
+            benchmark_json: check.map(|_| "benchmark.json".to_string()),
+            report_html: Some("index.html".to_string()),
+            diagnostics: None,
+            ro_crate: "ro-crate-metadata.json".to_string(),
+            ..Default::default()
+        },
+        diagnostics: DiagnosticsStatus::unavailable(),
+        openmm_passed: None,
+        failed_runs: Vec::new(),
+        execution: None,
+    };
+    write_manifest_json(&stage, &manifest)?;
+    seal_bundle(
+        &stage,
+        "Particle/Dance · Free-Energy Landscape",
+        "2D equilibrium probability and free-energy landscape (particle-landscape/1).",
+    )?;
+    publish_staged_dir(&stage, out, false)?;
     Ok(())
 }
 

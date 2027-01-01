@@ -37,6 +37,11 @@ pub enum StudyKind {
     Sweep,
     Lab,
     Zao,
+    Energy,
+    Deepmd,
+    Umbrella,
+    Landscape,
+    Fluid,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,6 +95,42 @@ pub struct StudyArtifacts {
     pub ensemble_sdf: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub embedding_csv: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub results_json: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conditions_csv: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata_json: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observables_csv: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trajectory_xyz: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_json: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_csv: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlap_csv: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub landscape_json: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paired_csv: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cells_csv: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub marginals_csv: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paired_metadata_json: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub benchmark_json: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_json: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config_yml: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub viscosity_csv: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub displacement_csv: Option<String>,
     pub diagnostics: Option<String>,
     pub ro_crate: String,
 }

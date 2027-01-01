@@ -9,13 +9,16 @@ use hive_core::ParticleSnapshot;
 
 use crate::export_helpers::selection::ExportSelectionContext;
 use crate::export_helpers::{
-    export_config_from_ui, provenance_from_studio, save_trajectory_xyz, save_xyz,
+    export_config_from_ui, provenance_from_studio, save_clusters_csv, save_density_profile_csv,
+    save_materials_csv, save_msd_csv, save_order_history_csv, save_rdf_csv,
+    save_structure_factor_csv_with_pairs, save_thermo_csv, save_trajectory_xyz, save_velocity_csv,
+    save_xyz,
 };
 use crate::studio::io_worker::DialogKind;
 
 use super::{
     simple_outcome, BundleExportContext, ExportError, ExportOutcome, ExportSnapshotSource,
-    ExportSuccess, RefreshedBundleCache,
+    ExportSuccess, ExportTask, RefreshedBundleCache,
 };
 
 pub(super) fn run_xyz_export(
@@ -139,7 +142,7 @@ pub(super) fn run_summary_or_bundle_export(
             Err(ExportError::SelectionLimitExceeded),
         );
     }
-    let virial = stats.map_or(ctx.fallback_virial, |s| s.sum_virial);
+    let virial = stats.map_or(ctx.fallback_virial, |(_, s)| s.sum_virial);
     let bundle = build_bundle_owned(&ctx, &snap, virial);
     let empty_selection_warning = bundle
         .provenance
@@ -180,13 +183,104 @@ pub(super) fn run_summary_or_bundle_export(
     }
 }
 
+pub(super) fn run_csv_export(kind: DialogKind, sim_epoch: u64, task: ExportTask) -> ExportOutcome {
+    let (path, res) = match task {
+        ExportTask::ExportThermoCsv {
+            path,
+            history,
+            species_names,
+        } => {
+            let res = save_thermo_csv(&path, &history, &species_names);
+            (path, res)
+        }
+        ExportTask::ExportClustersCsv { path, clusters } => {
+            let res = save_clusters_csv(&path, &clusters);
+            (path, res)
+        }
+        ExportTask::ExportSpeedsCsv {
+            path,
+            velocity_hist,
+        } => {
+            let res = save_velocity_csv(&path, &velocity_hist);
+            (path, res)
+        }
+        ExportTask::ExportRdfCsv { path, rdf } => {
+            let res = save_rdf_csv(&path, &rdf);
+            (path, res)
+        }
+        ExportTask::ExportMsdCsv {
+            path,
+            history,
+            species_names,
+        } => {
+            let res = save_msd_csv(&path, &history, &species_names);
+            (path, res)
+        }
+        ExportTask::ExportOrderHistoryCsv {
+            path,
+            history,
+            is_3d,
+        } => {
+            let res = save_order_history_csv(&path, &history, is_3d);
+            (path, res)
+        }
+        ExportTask::ExportStructureFactorCsv {
+            path,
+            structure,
+            pair_structure,
+        } => {
+            let res = save_structure_factor_csv_with_pairs(&path, &structure, &pair_structure);
+            (path, res)
+        }
+        ExportTask::ExportDensityProfileCsv { path, profile } => {
+            let res = save_density_profile_csv(&path, &profile);
+            (path, res)
+        }
+        ExportTask::ExportMaterialsCsv { path, morphology } => {
+            let res = save_materials_csv(&path, &morphology);
+            (path, res)
+        }
+        ExportTask::ExportSweepSummaryCsv { path, snapshot } => {
+            let res = crate::studio::bundle::write_sweep_summary_csv(&path, &snapshot);
+            (path, res)
+        }
+        ExportTask::SaveYaml { .. }
+        | ExportTask::SavePng { .. }
+        | ExportTask::ExportXyz { .. }
+        | ExportTask::ExportTrajectoryXyz { .. }
+        | ExportTask::ExportSummaryOrBundle { .. } => {
+            unreachable!("non-CSV ExportTask routed to run_csv_export")
+        }
+    };
+    simple_outcome(
+        kind,
+        sim_epoch,
+        path,
+        res.map(|()| ExportSuccess::ExportedFile)
+            .map_err(|e| ExportError::Message(e.to_string())),
+    )
+}
+
 fn build_bundle_owned(
     ctx: &BundleExportContext,
     snapshot: &ParticleSnapshot,
     virial: f32,
 ) -> AnalyticsExportBundle {
-    let mut export_config =
-        export_config_from_ui(&ctx.analytics_ui, &ctx.selection.analytics_sim, false);
+    build_bundle_from_context(ctx, snapshot, virial, "gpu", false)
+}
+
+pub(crate) fn build_bundle_from_context(
+    ctx: &BundleExportContext,
+    snapshot: &ParticleSnapshot,
+    virial: f32,
+    backend: &str,
+    include_curves: bool,
+) -> AnalyticsExportBundle {
+    let mut export_config = export_config_from_ui(
+        &ctx.analytics_ui,
+        &ctx.selection.analytics_sim,
+        include_curves,
+    );
     export_config.params.materials_pairs = AnalyticsParams::default_materials_pairs(
         &ctx.selection.config,
         ctx.selection.analytics_sim.materials,
@@ -195,11 +289,13 @@ fn build_bundle_owned(
     let mut provenance = provenance_from_studio(
         &ctx.sim_state,
         &export_config,
-        "gpu",
+        backend,
         ctx.cache.kinetic_only_pressure_through_step,
     );
     if ctx.selection.use_selection {
         let filtered_snap = ctx.selection.filtered_snapshot(snapshot);
+        // The cached series and interaction virial describe the entire system.
+        // A changing selection has no corresponding fixed-particle MSD history.
         provenance.kinetic_only_pressure_through_step = Some(snapshot.step);
         provenance.selection = Some(
             ctx.selection
@@ -220,6 +316,7 @@ fn build_bundle_owned(
             force_recompute: true,
         });
     }
+    // Export through the displayed frame, without altering the replay timeline.
     let mut thermo = ctx.cache.thermo_history.clone();
     thermo.truncate_after_step(snapshot.step);
     if !thermo
@@ -269,7 +366,7 @@ fn build_bundle_owned(
         thermo_history: Some(&thermo),
         virial: Some(virial),
         msd_history: Some(&msd[..msd.partition_point(|pt| pt.time <= snapshot.sim_time)]),
-        msd_origin_time: Some(ctx.cache.msd_origin_time),
+        msd_origin_time: ctx.cache.msd_origin_time,
         order_history: Some(&order[..order.partition_point(|pt| pt[0] <= snapshot.sim_time)]),
         wall_secs: None,
         export_config,

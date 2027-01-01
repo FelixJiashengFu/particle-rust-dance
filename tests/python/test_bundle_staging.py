@@ -6,12 +6,14 @@ import argparse
 import io
 import json
 import os
+import shutil
 import sys
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import _paths
@@ -33,6 +35,10 @@ def _snapshot_tree(directory: Path) -> dict[str, bytes]:
 
 def _mutate_temp_dirs(parent: Path) -> list[Path]:
     return [p for p in parent.iterdir() if p.name.startswith(".hive-mutate-")]
+
+
+def _backup_temp_dirs(parent: Path) -> list[Path]:
+    return [p for p in parent.iterdir() if p.name.startswith(".hive-backup-")]
 
 
 def _dummy_qm_envelope(tool: str = "molecular_qm") -> dict[str, object]:
@@ -140,6 +146,7 @@ class StagedBundleMutationHelperTests(unittest.TestCase):
         self.assertEqual((bundle / "extra.txt").read_text(encoding="utf-8"), "committed\n")
         self.assertEqual(os.lstat(bundle / "manifest.json").st_nlink, 1)
         self.assertEqual(_mutate_temp_dirs(self.root), [])
+        self.assertEqual(_backup_temp_dirs(self.root), [])
 
     def test_exception_inside_stage_leaves_original_untouched(self) -> None:
         bundle = self.root / "study"
@@ -155,6 +162,7 @@ class StagedBundleMutationHelperTests(unittest.TestCase):
 
         self.assertEqual(_snapshot_tree(bundle), before)
         self.assertEqual(_mutate_temp_dirs(self.root), [])
+        self.assertEqual(_backup_temp_dirs(self.root), [])
 
     def test_restores_backup_when_second_rename_fails(self) -> None:
         bundle = self.root / "study"
@@ -180,6 +188,113 @@ class StagedBundleMutationHelperTests(unittest.TestCase):
         self.assertEqual(calls, 3)
         self.assertEqual(_snapshot_tree(bundle), before)
         self.assertEqual(_mutate_temp_dirs(self.root), [])
+        self.assertEqual(_backup_temp_dirs(self.root), [])
+
+    def test_preserves_backup_and_reports_path_when_swap_and_rollback_fail(self) -> None:
+        bundle = self.root / "study"
+        (bundle / "run_c000_s17").mkdir(parents=True)
+        (bundle / "manifest.json").write_text('{"v": 1}\n', encoding="utf-8")
+        (bundle / "run_c000_s17" / "thermo.csv").write_text("step,e\n0,-1\n", encoding="utf-8")
+        before = _snapshot_tree(bundle)
+
+        real_rename = Path.rename
+        calls = 0
+
+        def double_fail_rename(self_path: Path, target: Path) -> Path:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("simulated swap failure")
+            if calls == 3:
+                raise OSError("simulated rollback failure")
+            return real_rename(self_path, target)
+
+        with patch.object(Path, "rename", autospec=True, side_effect=double_fail_rename):
+            with self.assertRaises(OSError) as ctx:
+                with bundle_staging.staged_bundle_mutation(bundle) as stage:
+                    (stage / "manifest.json").write_text('{"v": 2}\n', encoding="utf-8")
+
+        self.assertEqual(calls, 3)
+        self.assertEqual(_mutate_temp_dirs(self.root), [])
+        backup_dirs = _backup_temp_dirs(self.root)
+        self.assertEqual(len(backup_dirs), 1)
+        preserved = backup_dirs[0] / bundle.name
+        self.assertTrue(preserved.is_dir())
+        self.assertIn(str(preserved), str(ctx.exception))
+        self.assertIn("simulated swap failure", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, OSError)
+        self.assertIn("simulated rollback failure", str(ctx.exception.__cause__))
+        self.assertEqual(_snapshot_tree(preserved), before)
+
+    def test_preserves_backup_when_concurrent_dir_blocks_resolved(self) -> None:
+        bundle = self.root / "study"
+        bundle.mkdir()
+        (bundle / "manifest.json").write_text('{"v": 1}\n', encoding="utf-8")
+        before = _snapshot_tree(bundle)
+
+        real_rename = Path.rename
+        calls = 0
+
+        def rename_with_concurrent_blocker(self_path: Path, target: Path) -> Path:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                bundle.mkdir()
+                (bundle / "blocker.txt").write_text("concurrent\n", encoding="utf-8")
+            return real_rename(self_path, target)
+
+        with patch.object(Path, "rename", autospec=True, side_effect=rename_with_concurrent_blocker):
+            with self.assertRaises(OSError) as ctx:
+                with bundle_staging.staged_bundle_mutation(bundle) as stage:
+                    (stage / "manifest.json").write_text('{"v": 2}\n', encoding="utf-8")
+
+        self.assertEqual(calls, 3)
+        self.assertEqual(_mutate_temp_dirs(self.root), [])
+        backup_dirs = _backup_temp_dirs(self.root)
+        self.assertEqual(len(backup_dirs), 1)
+        preserved = backup_dirs[0] / bundle.name
+        self.assertIn(str(preserved), str(ctx.exception))
+        self.assertEqual(_snapshot_tree(preserved), before)
+        self.assertEqual((bundle / "blocker.txt").read_text(encoding="utf-8"), "concurrent\n")
+
+    def test_cleans_up_empty_backup_dir_when_first_rename_fails(self) -> None:
+        bundle = self.root / "study"
+        bundle.mkdir()
+        (bundle / "manifest.json").write_text('{"v": 1}\n', encoding="utf-8")
+        before = _snapshot_tree(bundle)
+
+        def fail_first_rename(self_path: Path, target: Path) -> Path:
+            raise OSError("first rename failed")
+
+        with patch.object(Path, "rename", autospec=True, side_effect=fail_first_rename):
+            with self.assertRaisesRegex(OSError, "first rename failed"):
+                with bundle_staging.staged_bundle_mutation(bundle) as stage:
+                    (stage / "manifest.json").write_text('{"v": 2}\n', encoding="utf-8")
+
+        self.assertEqual(_snapshot_tree(bundle), before)
+        self.assertEqual(_mutate_temp_dirs(self.root), [])
+        self.assertEqual(_backup_temp_dirs(self.root), [])
+
+    def test_post_commit_backup_cleanup_failure_keeps_committed_bundle(self) -> None:
+        bundle = self.root / "study"
+        bundle.mkdir()
+        (bundle / "manifest.json").write_text('{"v": 1}\n', encoding="utf-8")
+
+        real_rmtree = shutil.rmtree
+
+        def fail_backup_rmtree(path: os.PathLike[str] | str, *args: Any, **kwargs: Any) -> None:
+            if Path(path).name.startswith(".hive-backup-"):
+                raise OSError("backup cleanup failed")
+            real_rmtree(path, *args, **kwargs)
+
+        with patch.object(bundle_staging.shutil, "rmtree", side_effect=fail_backup_rmtree):
+            with self.assertRaisesRegex(OSError, "backup cleanup failed"):
+                with bundle_staging.staged_bundle_mutation(bundle) as stage:
+                    (stage / "manifest.json").write_text('{"v": 2}\n', encoding="utf-8")
+
+        self.assertEqual((bundle / "manifest.json").read_text(encoding="utf-8"), '{"v": 2}\n')
+        self.assertEqual(_mutate_temp_dirs(self.root), [])
+        self.assertEqual(len(_backup_temp_dirs(self.root)), 1)
 
     def test_rejects_symlink_directory(self) -> None:
         real_dir = self.root / "real"

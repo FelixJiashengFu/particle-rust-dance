@@ -5,23 +5,29 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from research_mcp_projections import (
+from research_mcp_pkg.provenance import (
     project_analytics_params as _project_analytics_params,
+)
+from research_mcp_pkg.provenance import (
+    project_materials_options as _project_materials_options,
+)
+from research_mcp_pkg.provenance import (
+    project_runtime_overrides as _project_runtime_overrides,
+)
+from research_mcp_pkg.provenance import (
+    project_seed_provenance as _project_seed_provenance,
 )
 from research_mcp_projections import (
     project_conserved_energy,
     project_non_thermo_stats,
     project_seed_observables,
-    project_trajectory_analyses,
-)
-from research_mcp_projections import (
-    project_materials_options as _project_materials_options,
 )
 from research_mcp_projections import (
     project_series_stats as _project_series_stats,
 )
 
 __all__ = [
+    "RELIABILITY_COUNTS",
     "_linked_qm_results",
     "_load_validated_qm_entries",
     "_project_analytics_params",
@@ -31,6 +37,7 @@ __all__ = [
     "_project_provenance_summary",
     "_project_qm_record",
     "_project_run_caveats",
+    "_project_runtime_overrides",
     "_project_seed_summary",
     "_project_series_stats",
     "project_unconverged",
@@ -168,26 +175,7 @@ def _project_caveats_summary(raw: Any) -> dict[str, Any] | None:
 
 def _project_seed_summary(raw: Any, seed: int) -> dict[str, Any]:
     _require(isinstance(raw, dict))
-    prov_raw = raw["provenance"]
-    _require(isinstance(prov_raw, dict))
-    _require(type(prov_raw["seed"]) is int and prov_raw["seed"] == seed)
-    _require(prov_raw["backend"] in ("cpu", "gpu", "auto"))
-    _require(_numeric(prov_raw["dt"]) and type(prov_raw["annealing"]) is bool)
-    provenance: dict[str, Any] = dict(
-        schema_version=_short_str(prov_raw["schema_version"]),
-        app_version=_short_str(prov_raw["app_version"]),
-        seed=prov_raw["seed"],
-        dt=prov_raw["dt"],
-        backend=prov_raw["backend"],
-        annealing=prov_raw["annealing"],
-    )
-    if "kinetic_only_pressure_through_step" in prov_raw:
-        kstep = prov_raw["kinetic_only_pressure_through_step"]
-        _require(kstep is None or (type(kstep) is int and 0 <= kstep < 2**64))
-        provenance["kinetic_only_pressure_through_step"] = kstep
-    if "trajectory_analyses" in prov_raw:
-        provenance["trajectory_analyses"] = project_trajectory_analyses(prov_raw["trajectory_analyses"])
-
+    provenance = _project_seed_provenance(raw["provenance"], seed)
     caveats = _project_run_caveats(raw["caveats"])
 
     stats_raw = raw.get("statistics")

@@ -216,6 +216,8 @@ pub(super) struct SummaryCurves<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pair_structure_factors: Option<&'a BTreeMap<String, StructureFactor>>,
     pub msd: &'a [MsdPoint],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub msd_origin_time: Option<f64>,
     pub order_history: &'a [[f64; 2]],
     pub density_profile: Option<&'a DensityProfile>,
     pub clusters: Option<SummaryClusterCurves<'a>>,

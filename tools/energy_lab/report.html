@@ -8,15 +8,19 @@
 :root{color-scheme:light;--ink:#182e35;--soft:#536b71;--line:#d8e2e3;--paper:#fff;--sea:#006d67}
 *{box-sizing:border-box}
 body{margin:0;background:#f3f6f6;color:var(--ink);font:15px/1.55 "Segoe UI",system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
-main,header>div{width:min(1160px,92%);margin:auto}
+main,header>div,footer{width:min(1160px,92%);margin:auto}
 header{background:#122f39;color:white}
 header>div,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 header>div{padding:16px 0}
 header b{font-size:18px;letter-spacing:-.5px}
 header span{color:#99d8ca;font-size:13px;margin-left:14px}
-button,select{font:inherit;font-size:14px;padding:7px 13px;border:1px solid #b4c9ce;border-radius:6px;background:#fff;color:var(--ink);cursor:pointer;max-width:100%}
-header button{border-color:#547078;color:white;background:none}
+button,select{font:inherit;font-size:14px;padding:7px 13px;border:1px solid #6a8289;border-radius:6px;background:#fff;color:var(--ink);cursor:pointer;max-width:100%}
+header button{border-color:#7fa1ab;color:white;background:none}
 button:hover,select:hover{border-color:#12918d}
+button:focus-visible,select:focus-visible,svg:focus-visible,.scroll:focus-visible{outline:3px solid #237ac4;outline-offset:2px}
+header button:focus-visible{outline-color:#ffd37d}
+.field{display:inline-flex;align-items:center;gap:6px}
+.field label{font-size:13px;color:var(--soft);font-weight:600}
 h1,h2,p{margin:0}
 h1{font-size:clamp(28px,4vw,38px);letter-spacing:-.025em;line-height:1.24;margin:8px 0}
 h2{font-size:18px;letter-spacing:-.015em}
@@ -39,6 +43,7 @@ svg text{font:12px "Segoe UI",system-ui,sans-serif;fill:#48616b}
 #legend span{display:flex;align-items:center;overflow-wrap:anywhere;max-width:100%}
 i{display:inline-block;width:16px;height:3px;margin-right:6px;flex:none}
 #cursor{position:absolute;pointer-events:none;padding:8px 12px;border-radius:6px;background:#122f39;color:#fff;font-size:13px;max-width:80%;overflow-wrap:anywhere;white-space:pre-line;max-height:235px;overflow:hidden}
+#cursor.is-hidden{opacity:0;pointer-events:none}
 .scroll{overflow:auto;margin:12px -5px 0;max-height:440px}
 table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}
 th,td{padding:10px 12px;text-align:right;border-bottom:1px solid #e7ecec}
@@ -61,7 +66,7 @@ code{font-size:12px}
 #source{text-align:left}
 header span{margin-left:5px}
 }
-@media print{body{background:white}button,select{display:none}.panel{break-inside:avoid}.scroll{max-height:none}table{font-size:10px}th,td{padding:5px}}
+@media print{body{background:white}button,select,.field,#plotHint{display:none}.panel{break-inside:avoid}.scroll{max-height:none}table{font-size:10px}th,td{padding:5px}}
 </style>
 <header><div><div><b>Particle/Dance</b><span>Energy Lab</span></div><button id="language"></button></div></header>
 <main>
@@ -69,14 +74,15 @@ header span{margin-left:5px}
 <h1 id="title"></h1><p id="subtitle"></p></div><div id="source"></div></section>
 <div id="metrics"></div>
 <section class="panel">
-<div class="row"><h2 id="chartTitle"></h2><div class="row"><select id="condition"></select><select id="metric"></select></div></div>
+<div class="row"><h2 id="chartTitle"></h2><div class="row"><span class="field" id="conditionField"><label id="conditionLabel" for="condition"></label><select id="condition"></select></span><span class="field" id="metricField"><label id="metricLabel" for="metric"></label><select id="metric"></select></span></div></div>
 <div id="legend"></div><div id="plot"></div>
 <p id="caption"></p>
 </section>
 <section id="notes" class="panel"></section>
-<section class="panel"><h2 id="detailTitle"></h2><div class="scroll" id="details"></div><p id="detailNote"></p></section>
-<section id="aggregate" class="panel"><h2 id="groupTitle"></h2><div class="scroll" id="groups"></div><p id="groupNote"></p></section>
-<footer id="foot"></footer></main>
+<section class="panel"><h2 id="detailTitle"></h2><div class="scroll" id="details" tabindex="0" role="region" aria-labelledby="detailTitle"></div><p id="detailNote"></p></section>
+<section id="aggregate" class="panel"><h2 id="groupTitle"></h2><div class="scroll" id="groups" tabindex="0" role="region" aria-labelledby="groupTitle"></div><p id="groupNote"></p></section>
+</main>
+<footer id="foot"></footer>
 <script id="data" type="application/json">__ENERGY_DATA__</script>
 <script>
 "use strict";
@@ -95,11 +101,15 @@ function element(name, text, parent) {
 }
 const allRows = D.runs || D.cells || D.sites || D.fits;
 const isH=mode==="hydrogen", isB=mode==="battery", isT=mode==="transport", isSite=mode==="her";
-function table(id,rows,columns) {
+function table(id,rows,columns,titleId) {
   const box=$(id);
   box.replaceChildren();
   const t=element("table","",box),head=t.createTHead().insertRow(),body=t.createTBody();
-  for (const [,en,cn] of columns) element("th",tr(en,cn),head);
+  if (titleId) t.setAttribute("aria-labelledby",titleId);
+  for (const [,en,cn] of columns) {
+    const th=element("th",tr(en,cn),head);
+    th.setAttribute("scope","col");
+  }
   for (const r of rows) {
     const line=body.insertRow();
     for (const [key] of columns) {
@@ -199,7 +209,7 @@ function makePlot() {
       if(isSite||key==="msd") {y0=Math.min(y0,a??y);y1=Math.max(y1,b??a??y);}
     }
   }
-  if(y0===Infinity) {element("p",tr("No measured values for this selection.","当前选择没有可用数据。"),el);return;}
+  if(y0===Infinity) {const p=element("p",tr("No measured values for this selection.","当前选择没有可用数据。"),el);p.setAttribute("role","status");p.setAttribute("aria-live","polite");return;}
   const ref=key==="retention_pct"?D.eol_pct:isSite?0:null;
   if(ref!=null){y0=Math.min(y0,ref);y1=Math.max(y1,ref);}
   const pad=(y1-y0)*.09||Math.abs(y1)*.05||1;
@@ -212,7 +222,7 @@ function makePlot() {
     for(const k of Object.keys(attrs)) node.setAttribute(k,attrs[k]);
     node.textContent=s; parent.append(node); return node;
   }
-  const chart=svg("svg",{viewBox:"0 0 "+w+" "+h,role:"img","aria-label":tr(en,cn)+" / "+spec.xTitle});
+  const chart=svg("svg",{viewBox:"0 0 "+w+" "+h,role:"img",tabindex:"0","aria-label":tr(en,cn)+" / "+spec.xTitle,"aria-describedby":"plotHint"});
   const line=(xa,ya,xb,yb,color,style={})=>svg("line",{x1:xa,y1:ya,x2:xb,y2:yb,stroke:color,...style},chart);
   const txt=(x,y,text,anchor="middle")=>svg("text",{x,y,"text-anchor":anchor},chart,text);
   const tick=x=>Number(x.toPrecision(4)).toString();
@@ -257,15 +267,15 @@ function makePlot() {
     }
     if(key==="msd")draw(s,2,true);
   }
-  const cursor=element("div","",el);cursor.id="cursor";cursor.hidden=true;
+  const cursor=element("div","",el);cursor.id="cursor";cursor.className="is-hidden";cursor.setAttribute("role","status");cursor.setAttribute("aria-live","polite");cursor.setAttribute("aria-atomic","true");
+  const hint=element("p",tr("Focus the chart and use Left/Right arrows, Home, End, or Escape to inspect plotted points.","聚焦图表后可使用左右方向键、Home、End 或 Esc 查看数据点。"),el);hint.id="plotHint";hint.className="muted";
   const marker=line(l,15,l,b,"#6d8389",{"stroke-dasharray":"2 3",visibility:"hidden"});
-  chart.onpointermove=event=>{
-    const bounds=chart.getBoundingClientRect(),px=(event.clientX-bounds.left)*w/bounds.width;
-    let distance=Infinity, nearest;
-    for(const s of series) for(const p of s.points) {
-      const d=Math.abs(X(p[0])-px);
-      if(d<distance){distance=d;nearest=p[0];}
-    }
+  const xs=[...new Set(series.flatMap(s=>s.points.map(p=>p[0])))].sort((a,b)=>a-b);
+  let active=-1;
+  function showPoint(idx) {
+    if(!xs.length) return;
+    active=Math.max(0,Math.min(xs.length-1,idx));
+    const nearest=xs[active];
     const lines=[isSite?"ΔG · eV":spec.xTitle+"   "+num(nearest)];
     for(const s of series) {
       const p=s.points.find(p=>p[0]===nearest);
@@ -274,9 +284,32 @@ function makePlot() {
     cursor.textContent=lines.slice(0,9).join("\n")+(lines.length>9?"\n…":"");
     const x=X(nearest);
     marker.setAttribute("x1",x);marker.setAttribute("x2",x);marker.setAttribute("visibility","visible");
-    cursor.hidden=false;cursor.style.top="10px";cursor.style.left=Math.max(0,Math.min(w-cursor.offsetWidth,x<w*.55?x+12:x-cursor.offsetWidth-12))+"px";
+    cursor.classList.remove("is-hidden");cursor.style.top="10px";cursor.style.left=Math.max(0,Math.min(w-cursor.offsetWidth,x<w*.55?x+12:x-cursor.offsetWidth-12))+"px";
+  }
+  function hideCursor() {
+    active=-1;cursor.classList.add("is-hidden");cursor.textContent="";marker.setAttribute("visibility","hidden");
+  }
+  chart.onpointermove=event=>{
+    if(!xs.length) return;
+    const bounds=chart.getBoundingClientRect(),px=(event.clientX-bounds.left)*w/bounds.width;
+    let distance=Infinity,best=0;
+    for(let i=0;i<xs.length;i++) {
+      const d=Math.abs(X(xs[i])-px);
+      if(d<distance){distance=d;best=i;}
+    }
+    showPoint(best);
   };
-  chart.onpointerleave=()=>{cursor.hidden=true;marker.setAttribute("visibility","hidden");};
+  chart.onpointerleave=hideCursor;
+  chart.onfocus=()=>{if(xs.length)showPoint(active<0?0:active);};
+  chart.onblur=hideCursor;
+  chart.onkeydown=event=>{
+    if(!xs.length) return;
+    if(event.key==="ArrowRight"){event.preventDefault();showPoint(active<0?0:active+1);}
+    else if(event.key==="ArrowLeft"){event.preventDefault();showPoint(active<0?xs.length-1:active-1);}
+    else if(event.key==="Home"){event.preventDefault();showPoint(0);}
+    else if(event.key==="End"){event.preventDefault();showPoint(xs.length-1);}
+    else if(event.key==="Escape"){event.preventDefault();hideCursor();}
+  };
 }
 function explain(s) {
   if(!zh) return s;
@@ -307,7 +340,9 @@ function render() {
   document.documentElement.lang=zh?"zh-CN":"en";
   document.title="Particle/Dance · "+spec.title;
   put("title",spec.title);put("subtitle",spec.sub);
-  put("language",zh?"English":"简体中文");
+  const langBtn=$("language");
+  langBtn.textContent=zh?"English":"简体中文";
+  langBtn.lang=zh?"en":"zh-CN";
   put("mode",mode==="her"?"HER · ΔG":mode+" / "+tr("Analysis","研究分析"));
   $("synthetic").hidden=!D.synthetic;
   put("synthetic",tr("Synthetic example","合成示例"));
@@ -319,20 +354,23 @@ function render() {
   }
   condition.replaceChildren(new Option(tr("All conditions","所有条件"),""));
   for (const c of D.conditions) condition.add(new Option(c.condition,c.condition));
-  condition.value=prev;condition.hidden=D.conditions.length<2;
-  condition.setAttribute("aria-label",tr("Chart condition","图中条件"));
+  const hideCondition=D.conditions.length<2;
+  condition.value=prev;condition.hidden=hideCondition;$("conditionLabel").hidden=hideCondition;$("conditionField").hidden=hideCondition;
+  put("conditionLabel",tr("Condition","条件"));
   metric.replaceChildren();
   spec.metrics.forEach((a,i)=>metric.add(new Option(tr(a[1],a[2]),String(i))));
   metric.value=mi||String(isH&&!D.runs.some(r=>r.measured_h2_mmol!=null)?1:0);
-  metric.hidden=spec.metrics.length<=1;metric.setAttribute("aria-label",tr("Observable","观测量"));
+  const hideMetric=spec.metrics.length<=1;
+  metric.hidden=hideMetric;$("metricLabel").hidden=hideMetric;$("metricField").hidden=hideMetric;
+  put("metricLabel",tr("Observable","观测量"));
   put("detailTitle",isSite?tr("Site energies","位点自由能"):isB?tr("Individual cells","各电芯结果"):isH?tr("Individual runs","各次实验结果"):tr("Window sensitivity","窗口敏感性"));
   put("detailNote",spec.note);
-  table("details",allRows,spec.cols);
+  table("details",allRows,spec.cols,"detailTitle");
   $("aggregate").hidden=isT;
   if(!isT) {
     put("groupTitle",tr("By condition","条件汇总"));
     put("groupNote",spec.groupNote);
-    table("groups",D.conditions,spec.group);
+    table("groups",D.conditions,spec.group,"groupTitle");
   }
   $("notes").hidden=!D.warnings.length;
   $("notes").replaceChildren();

@@ -74,6 +74,17 @@ pub struct Profile {
     pub bin_width: f64,
 }
 
+#[derive(Clone, Debug)]
+pub struct WindowHistogram {
+    pub label: String,
+    pub center: f64,
+    pub counts: Vec<u32>,
+    pub mean: f64,
+    pub std_dev: f64,
+    pub min: f64,
+    pub max: f64,
+}
+
 /// Recover an equal-width, binned probability distribution. Samples must lie
 /// in [min, max]. Internal edges belong to the bin on their right. At least
 /// two bins must be populated, and every window must be connected to every
@@ -89,7 +100,45 @@ pub fn solve_interruptible(
     options: Options,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Profile> {
-    let mut profile = histogram::build(windows, options)?;
+    // Bootstrap replicates only need the profile. Release counts before allocating bias tables.
+    let (profile, _) = histogram::build(windows, options, cancelled)?;
+    iterate(windows, options, cancelled, profile)
+}
+
+/// Same estimator as [`solve`], also returning per-window bin counts and summary statistics.
+pub fn solve_with_histograms(
+    windows: &[Window],
+    options: Options,
+) -> Result<(Profile, Vec<WindowHistogram>)> {
+    solve_with_histograms_interruptible(
+        windows,
+        options,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+}
+
+/// Same estimator as [`solve_interruptible`], also returning per-window bin counts and summary statistics.
+pub fn solve_with_histograms_interruptible(
+    windows: &[Window],
+    options: Options,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<(Profile, Vec<WindowHistogram>)> {
+    let (profile, counts) = histogram::build(windows, options, cancelled)?;
+    let profile = iterate(windows, options, cancelled, profile)?;
+    let histograms = windows
+        .iter()
+        .zip(counts)
+        .map(|(w, row)| histogram::window_summary(w, row))
+        .collect();
+    Ok((profile, histograms))
+}
+
+fn iterate(
+    windows: &[Window],
+    options: Options,
+    cancelled: &std::sync::atomic::AtomicBool,
+    mut profile: Profile,
+) -> Result<Profile> {
     let occupied: Vec<_> = profile.bins.iter_mut().filter(|b| b.count != 0).collect();
     let log_counts: Vec<_> = occupied.iter().map(|b| (b.count as f64).ln()).collect();
     let mut states = windows
