@@ -159,10 +159,10 @@ impl Kernel<'_> {
         let [a, b, c, d] = *partners;
         let site = |j: u32| self.sites[j as usize];
         let [x, y, z, _] = transpose(&[site(a), site(b), site(c), site(d)]);
-        let dx = self.delta(here.x, x, 0);
-        let dy = self.delta(here.y, y, 1);
+        let dx = pair::delta(here.x, x, *p, 0);
+        let dy = pair::delta(here.y, y, *p, 1);
         let dz = if p.is_3d {
-            self.delta(here.z, z, 2)
+            pair::delta(here.z, z, *p, 2)
         } else {
             Vec4::ZERO
         };
@@ -189,21 +189,6 @@ impl Kernel<'_> {
         let sum = |q: [i64; 4]| (q[0] + q[1]) + (q[2] + q[3]);
         let virial = self.units.quantize(self.units.scale_four(r * force));
         ([sum(fx), sum(fy), sum(fz), sum(e)], sum(virial))
-    }
-
-    /// The same operations as `min_image_vec` on one axis.
-    #[inline(always)]
-    fn delta(&self, x: f32, other: Vec4, axis: usize) -> Vec4 {
-        let p = &self.params;
-        if p.compensated {
-            return lj::delta(x, other, *p, axis);
-        }
-        let d = Vec4::splat(x) - other;
-        if p.is_pbc {
-            d - (d * p.inv_box[axis]).round() * p.box_arr[axis]
-        } else {
-            d
-        }
     }
 }
 

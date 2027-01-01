@@ -4,12 +4,10 @@
 use super::*;
 use crate::gpu_types::PAIR_LENNARD_JONES;
 use crate::potentials::{shifted_force_lj_with_cut, R_SAFE_MIN, SIGMA_RATIO_MAX};
-use glam::{Mat4, Vec4};
+use glam::Vec4;
 
 // Compile-time vectors. LLVM turns `Vec4::splat(literal)` inside the kernels into a call that fills
 // memory, which took a fifth of the time of a step on Apple silicon.
-const HALF: Vec4 = Vec4::splat(0.5);
-const ONE_AND_A_HALF: Vec4 = Vec4::splat(1.5);
 const SMALLEST_R: Vec4 = Vec4::splat(R_SAFE_MIN);
 const LARGEST_RATIO: Vec4 = Vec4::splat(SIGMA_RATIO_MAX);
 /// Pairs closer than the square root of this count as one point without a direction.
@@ -21,29 +19,6 @@ pub(super) fn eligible(bufs: ForceBuffers<'_>) -> bool {
         && bufs.pair_table[0].meta[3] == 0
         && bufs.pair_table[0].meta[0] == PAIR_LENNARD_JONES
         && bufs.pair_table[0].harm_gauss[2] > 0.0
-}
-
-#[inline(always)]
-pub(super) fn delta(x: f32, other: Vec4, params: ForceEvalParams, axis: usize) -> Vec4 {
-    let raw = Vec4::splat(x) - other;
-    if !params.is_pbc {
-        return raw;
-    }
-    let q = raw * params.inv_box[axis];
-    let edge = Vec4::splat(params.box_arr[axis]);
-    // Normal coordinates are in [0,L]. Imported coordinates may be many boxes away.
-    let shift = if q.abs().cmplt(ONE_AND_A_HALF).all() {
-        // The sign of `q`, also for a negative zero. `copysign` would fill memory as well.
-        let size = Vec4::select(q.abs().cmplt(HALF), Vec4::ZERO, edge);
-        Vec4::select(q.is_negative_mask(), -size, size)
-    } else {
-        q.round() * edge
-    };
-    if params.compensated {
-        (Vec4::splat(x) - shift.max(Vec4::ZERO)) - (other + shift.min(Vec4::ZERO))
-    } else {
-        raw - shift
-    }
 }
 
 /// Same operations and guards as `shifted_force_lj_with_cut`. The caller
@@ -86,22 +61,10 @@ pub(super) fn accumulate(
         params.is_pbc,
         VisitOrder::Half(i),
         |range| {
+            let cell = pair::Cell::new(bufs.grid, params, i, range.start, pos);
             let (chunks, tail) = bufs.particles[range.clone()].as_chunks::<4>();
             for (k, group) in chunks.iter().enumerate() {
-                let columns = Mat4::from_cols(
-                    Vec4::from_array(group[0].pos_radius),
-                    Vec4::from_array(group[1].pos_radius),
-                    Vec4::from_array(group[2].pos_radius),
-                    Vec4::from_array(group[3].pos_radius),
-                )
-                .transpose();
-                let dx = delta(pos.x, columns.x_axis, params, 0);
-                let dy = delta(pos.y, columns.y_axis, params, 1);
-                let dz = if params.is_3d {
-                    delta(pos.z, columns.z_axis, params, 2)
-                } else {
-                    Vec4::ZERO
-                };
+                let [dx, dy, dz] = cell.four(group);
                 let r2 = dx * dx + dy * dy + dz * dz;
                 let active = r2.cmpge(COINCIDENT_SQ) & r2.cmple(Vec4::splat(cache.max_r_cut_sq));
                 if !active.any() {
@@ -136,16 +99,7 @@ pub(super) fn accumulate(
                 if q.meta[0] != 0 {
                     continue;
                 }
-                let other = Vec3::from_slice(&q.pos_radius);
-                let dr = min_image_vec(
-                    pos,
-                    other,
-                    params.box_arr,
-                    params.inv_box,
-                    params.is_3d,
-                    params.is_pbc,
-                    params.compensated,
-                );
+                let dr = cell.scalar(q);
                 let r2 = dr.length_squared();
                 if r2 < 1e-10 || r2 > cache.max_r_cut_sq {
                     continue;
@@ -186,7 +140,7 @@ mod tests {
                 rc.next_down(),
                 rc,
                 rc.next_up(),
-                49.2,
+                5.0 * cfg.simulation.size.width + 0.3,
             ];
             for (p, x) in init.particles.iter_mut().zip(x) {
                 p.pos_radius[..3].copy_from_slice(&[x, 0.7, 0.0]);
@@ -204,6 +158,37 @@ mod tests {
                 a.step_count(),
                 cfg.simulation.boundary
             );
+        }
+    }
+
+    #[test]
+    fn cell_images_and_morse_dispatch_match_general_forces() {
+        for yaml in [
+            include_str!("../../../../../presets/01_morse_liquids.yml"),
+            include_str!("../../../../../presets/10_benchmark_100k.yml"),
+            include_str!("../../../../../tools/examples/lj-fluid.yml"),
+        ] {
+            let mut cfg = parse_yaml_config(yaml).unwrap();
+            cfg.simulation.count = 271;
+            cfg.simulation.initial_lattice = false;
+            cfg.simulation.max_force = 500.0;
+            let width = cfg.simulation.min_grid_size * 5.1;
+            cfg.simulation.size = crate::BoxSize {
+                width,
+                height: width,
+                depth: width,
+            };
+            for is_3d in [false, true] {
+                cfg.simulation.three_dimensions = is_3d;
+                cfg.simulation.boundary = BoundaryMode::Periodic;
+                cfg.simulation.compensated_drift = false;
+                compare(&cfg, false);
+                compare(&cfg, true);
+                cfg.simulation.compensated_drift = true;
+                compare(&cfg, false);
+                cfg.simulation.boundary = BoundaryMode::Reflect;
+                compare(&cfg, false);
+            }
         }
     }
 

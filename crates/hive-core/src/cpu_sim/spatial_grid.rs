@@ -8,6 +8,7 @@ use crate::config::{BoundaryMode, SimulationConfig, MAX_GRID_CELLS};
 use crate::gpu_types::{AuxParticleGpu, ParticleGpu};
 
 mod alternatives;
+mod images;
 mod neighbors;
 mod radix;
 use radix::{
@@ -133,6 +134,7 @@ pub(super) fn storage_key(p: &ParticleGpu) -> (u32, [[u32; 4]; 2]) {
 pub(super) struct SpatialGrid {
     pub(super) engine: super::CpuEngine,
     sparse: alternatives::SparseIndex,
+    shared_images: bool,
     direct_count: usize,
     box_size: [f32; 3],
     inv_box: [f32; 3],
@@ -179,6 +181,7 @@ impl SpatialGrid {
         Self {
             engine,
             sparse: Default::default(),
+            shared_images: false,
             direct_count: 0,
             box_size: [1.0; 3],
             inv_box: [1.0; 3],
@@ -208,6 +211,7 @@ impl SpatialGrid {
         } else {
             self.rebuild_alternative(particles, aux, cfg);
         }
+        self.shared_images = self.can_share_images(particles, cfg);
     }
 
     /// Follows a change of the box while the particles keep their cells.
