@@ -1,4 +1,4 @@
-# Particle/Dance v0.22.1 user guide
+# Particle/Dance v0.24.0 user guide
 
 [Research workflows, cross-checks and agent tools](RESEARCH.md)
 
@@ -76,11 +76,13 @@ The scene fills the window. The workbench contains Presets, Live Parameters, Ann
 
 In the Windows ZIP, `Try-Engines.cmd` opens the comparison example on the native engine. `Studio-zh.cmd` opens Studio in Chinese. The optional `Install-Engines.cmd` uses 64-bit Python 3.12 to create a local environment and download the external engines.
 
-On a normal launch **Engine** under the Workbench tabs starts on Particle/Dance · GPU. Switch during a live run or while paused. The new engine continues from the current particles, velocities, step and time, keeping the timeline. The selection applies to this session only. Return from replay to live mode before switching.
+On a normal launch **Engine** under the Workbench tabs starts on Particle/Dance · wgpu. Switch during a live run or while paused. The new engine continues from the current particles, velocities, step and time, keeping the timeline. The selection applies to this session only. Return from replay to live mode before switching.
 
-The CPU grid and sparse grid use the same cell neighborhoods. All pairs is useful for checking small systems, up to 4,096 particles in Studio. It includes distant pairs for interactions without a cutoff, which can change the forces. CPU and external engines can reduce the steps per displayed frame to keep controls responsive. All modes use wgpu for display.
+Press **F8** to switch between wgpu and built-in CUDA. This requires NVIDIA compute capability 7.5 or later and a compatible driver. No Python is needed. You can cancel initialization. For external CUDA providers see [GPU setup](CUDA.md#english).
 
-Open **…** to choose a local Python for OpenMM or LAMMPS. Loading the 216-particle LJ example replaces the simulation and its history. External engines support periodic velocity Verlet at fixed volume with no thermostat or barostat. Use force-shifted LJ or WCA for every species pair. [Installation and limits](ENGINE-SWITCHING.md#english)
+CPU Auto selects a grid or sparse grid using occupancy and, where useful, tests on copies of the current frame. The menu shows the chosen index. All pairs is useful for checking small systems, up to 4,096 particles in Studio. It includes distant pairs for interactions without a cutoff, which can change the forces. CPU and external engines can reduce the steps per displayed frame to keep controls responsive. All modes use wgpu for display.
+
+On Windows, `Try-GPU-Engines.cmd` starts an isolated GPU example on wgpu. Open **…** to select Python. WSL LAMMPS uses its own environment. Loading the 216-particle LJ example replaces the simulation and its history. External engines support periodic velocity Verlet at fixed volume with no thermostat or barostat. Use force-shifted LJ or WCA for every species pair. [Installation and limits](ENGINE-SWITCHING.md#english)
 
 ### Play, edit and reset
 
@@ -754,7 +756,7 @@ Use a YAML model, Extended XYZ trajectory or study directory as `FILE`. For traj
 | `--lab` | Open Materials lab. If no source is specified, start with 21, graphene. |
 | `--lang en\|zh\|uk\|fr\|de` | Choose English (default), Chinese, Ukrainian, French or German for this session. |
 | `--fresh` | Ignore saved interface preferences and do not overwrite them. |
-| `--engine ID` | Select the Studio engine for this session. Choices are `native` (default), `cpu`, `cpu-sparse`, `cpu-direct`, `openmm` and `lammps`. |
+| `--engine ID` | Select the Studio engine for this session. Choices are `native` (default wgpu), `cuda`, `cpu`, `cpu-sparse`, `cpu-direct`, `openmm` and `lammps`. |
 | `--theme ID` | Initial theme. List choices with `themes`. An unknown GUI theme logs a warning. |
 | `--layout NAME` | `classic`, `mirrored`, `bottom-drawer`, `stacked-right`, `floating`, or `focus`. |
 | `--exit-after-frames N` | Exit after N rendered frames. Simulation steps per frame may vary. |
@@ -1013,6 +1015,24 @@ For magnetic dynamics use `simulation.magneticRotation: true` to integrate the f
 ```
 
 `--config FILE` preserves the file's particle count, box and initialization and cannot be combined with `--preset` or `--counts`. Repeats restore the same warmed state and compare the final state digests. Any disagreement stops the benchmark. The table gives the median. The new JSON file records all timings, seed, system, input and state digests. Initialization, restoring checkpoints and digest calculation are outside the timed interval.
+
+### `engine-bench` on the shared Studio workload
+
+Open `docs/RTX2080-Comparison.zh-CN.html` in the extracted package to explore the published timings and energy traces offline in Chinese. Use the command below to measure your own computer.
+
+Each invocation runs the periodic 3D LJ example on one of `native` (default wgpu), `cuda`, `cpu`, `cpu-sparse`, `cpu-direct`, `openmm` or `lammps`. Use `--python` or `PARTICLE_DANCE_PYTHON` with the absolute path to a trusted interpreter for either external engine. All modes create a wgpu device. Check `provider` for the solver. The file also records kinetic energy, potential energy and virial for each delivered frame.
+
+```sh
+./particle-dance engine-bench --engine native --side 10 \
+  --seed 42 --warmup 20 --steps 1000 --batch 4 \
+  --coordinates --out-json native-1000.json
+```
+
+`--side` is 5 to 20 (default 6, maximum 16 for all-pairs). The particle count is its cube. Box edges scale to keep density fixed. Defaults use 20 warmup steps, then 400 timed steps in batches of 4 with a shorter final batch if needed. The example takes 1,020 steps in total. For each comparison change only the engine and output path.
+
+Device setup and activation are timed separately. The main timer covers integration, frame delivery, external validation and a blocking GPU statistics readback. It excludes drawing, window events, warmup and file output. JSON records each batch, energies and endpoint digests.
+
+Use `--coordinates` to export unwrapped positions and velocities in ID order at both endpoints. Steps per second and display FPS are different metrics.
 
 ### `render [CONFIG_YML]`
 

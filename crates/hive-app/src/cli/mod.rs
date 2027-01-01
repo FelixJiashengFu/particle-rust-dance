@@ -97,6 +97,8 @@ pub enum Command {
     Deepmd(crate::deepmd::Args),
     /// Benchmark GPU or CPU simulation throughput across particle counts
     Bench(BenchArgs),
+    /// Time one Studio engine on the shared periodic LJ example, including frame delivery
+    EngineBench(crate::headless::engine_bench::Args),
     /// Run a simulation and render a high-resolution PNG via the offscreen 3D pipeline
     Render(RenderArgs),
     /// Parse and validate one or more YAML simulation configuration files
