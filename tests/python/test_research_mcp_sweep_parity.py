@@ -279,11 +279,21 @@ class ResearchMCPSweepParityTests(unittest.TestCase):
         )
         self.assertEqual(overrides_fields, set(projected["provenance"]["overrides"]))
 
-        sim_fields = _rust_struct_fields("crates/hive-core/src/config/reflection.rs", "SimSettingsOverrides")
-        projected_sim = (
-            set(SIM_OVERRIDE_NUM_FIELDS) | set(SIM_OVERRIDE_INT_FIELDS) | set(SIM_OVERRIDE_STR_FIELDS)
+        # SimSettingsOverrides is generated from the two overridable sections of the catalog.
+        catalog = (REPO_ROOT / "crates/hive-core/src/config/sim_field.rs").read_text(encoding="utf-8")
+        invocation = catalog.split("define_sim_fields!", 1)[1]
+        scalar_block = invocation.split("overridable_scalars:", 1)[1].split("]", 1)[0]
+        enum_block = invocation.split("enum_overrides:", 1)[1].split("]", 1)[0]
+        scalars = dict(re.findall(r"^\s*(\w+):\s*(\w+)\s*=>", scalar_block, re.MULTILINE))
+        enums = set(re.findall(r"^\s*(\w+):\s*\w+\s*;", enum_block, re.MULTILINE))
+        self.assertEqual(
+            scalars,
+            {
+                **dict.fromkeys(SIM_OVERRIDE_NUM_FIELDS, "f32"),
+                **dict.fromkeys(SIM_OVERRIDE_INT_FIELDS, "u32"),
+            },
         )
-        self.assertEqual(sim_fields, projected_sim)
+        self.assertEqual(enums, set(SIM_OVERRIDE_STR_FIELDS))
 
     def test_paired_comparison_flags_trajectory_analyses_mismatches(self) -> None:
         base_ta = {"contact_survival": {"cutoff": 1.6}}

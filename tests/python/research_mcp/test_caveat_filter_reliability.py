@@ -191,11 +191,10 @@ class ReliabilityCaveatFilterTests(unittest.TestCase):
             )
             self.assertEqual([c["condition_index"] for c in drift_unconverged["conditions"]], [4])
 
-            # Bundles without condition-level caveats dict (lab, research) never match caveat_filter.
+            # A sweep-only flag cannot be interpreted as a clean bill of health in another kind.
             for study_name in ("lab-01", "research-01"):
-                res = study_conditions_data(root_fd, study_name, caveat_filter={"unstable_runs": False})
-                self.assertEqual(res["matched_conditions"], 0)
-                self.assertEqual(res["conditions"], [])
+                with self.assertRaisesRegex(QueryValidationError, "caveat_filter.*not supported"):
+                    study_conditions_data(root_fd, study_name, caveat_filter={"unstable_runs": False})
 
     def test_validation_rejects_non_booleans_unknown_keys_and_extra_entries(self) -> None:
         bad_filters: list[Any] = [
