@@ -790,6 +790,8 @@
   "preset_30_nial_b2_summary": "Bei gleicher Gewichtung die Maxima im reziproken Raum für beide Teilgitter zusammen und für Ni allein vergleichen",
   "preset_31_constant_pressure_fluid_name": "31 · Fluid bei konstantem Druck (3D)",
   "preset_31_constant_pressure_fluid_summary": "Druck oder Temperatur verändern und beobachten, wie ein Lennard-Jones-Fluid seine neue Dichte einstellt",
+  "preset_32_nve_precision_name": "32 · NVE-Genauigkeit (3D)",
+  "preset_32_nve_precision_summary": "Energie- und Impulsdrift verschiedener CPU-Verfahren in einem LJ-Fluid mit 512 Atomen vergleichen",
   "preset_group_battery": "Batterie",
   "preset_group_frontier": "Moderne Materialien",
   "presets": "Vorlagen",

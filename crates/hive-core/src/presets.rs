@@ -331,6 +331,13 @@ static PRESETS: &[PresetInfo] = &[
         yaml: include_str!("../../../presets/31_constant_pressure_fluid.yml"),
         lab_defaults: None,
     },
+    PresetInfo {
+        id: "32_nve_precision",
+        name: "32 · NVE Precision (3D)",
+        summary: "Compare energy and momentum drift across CPU solvers in a 512-atom LJ fluid",
+        yaml: include_str!("../../../presets/32_nve_precision.yml"),
+        lab_defaults: None,
+    },
 ];
 
 pub fn builtin_presets() -> &'static [PresetInfo] {
@@ -434,6 +441,7 @@ mod tests {
             "29_fluorite",
             "30_nial_b2",
             "31_constant_pressure_fluid",
+            "32_nve_precision",
         ] {
             assert!(ids.contains(id), "new model {id} is missing");
         }

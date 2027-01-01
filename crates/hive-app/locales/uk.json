@@ -790,6 +790,8 @@
   "preset_30_nial_b2_summary": "Порівняйте піки в оберненому просторі для обох підґраток та окремо для Ni",
   "preset_31_constant_pressure_fluid_name": "31 · Рідина за сталого тиску (3D)",
   "preset_31_constant_pressure_fluid_summary": "Змінюйте тиск або температуру й спостерігайте, як рідина Леннарда — Джонса набуває нової густини",
+  "preset_32_nve_precision_name": "32 · Точність NVE (3D)",
+  "preset_32_nve_precision_summary": "Порівняння дрейфу енергії та імпульсу різних рушіїв CPU у рідині LJ з 512 атомів",
   "preset_group_battery": "Батареї",
   "preset_group_frontier": "Нові матеріали",
   "presets": "Пресети",

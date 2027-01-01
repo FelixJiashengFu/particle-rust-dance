@@ -1,6 +1,6 @@
 # CPU 计算精度与性能 / CPU precision and throughput
 
-[中文](#中文) · [English](#english) · [示例 YAML / Example](../tools/examples/cpu-f64.yml) · [复测脚本 / Reproduction](../benchmarks/cpu-precision/reproduce.py)
+[中文](#中文) · [English](#english) · [示例 YAML / Example](../tools/examples/cpu-f64.yml) · [复测脚本 / Reproduction](cpu-validation/reproduce.py)
 
 ## 中文
 
@@ -10,7 +10,7 @@
 | 大坐标下小位移、长时间守恒、独立力校验 | `cpu-f64` | 双精度力和积分。适用于支持的定体积模型。 |
 | 光滑周期势的定能量积分误差 | `cpu-yoshida4` | 同一套双精度计算，每个外步求力三次。关闭温控、控压和去漂移。 |
 
-在工作室左侧「引擎」旁点击「…」，可以查看各项的适用条件。命令行可在同一目录运行以下示例。使用全新的输出路径。
+在工作室载入 [32 号预设](../presets/32_nve_precision.yml)，然后在左侧「引擎」旁点击「…」，可以查看各项的适用条件。命令行可在同一目录运行以下示例。使用全新的输出路径。
 
 ```sh
 ./particle-dance run tools/examples/cpu-f64.yml --backend cpu-f64 \
@@ -34,7 +34,7 @@
 
 ## English
 
-For routine screening use the standard CPU grid or sparse grid. Select **CPU · Double precision** for fixed-volume radial models, or **CPU · NVE order 4** for smooth periodic systems without a thermostat, barostat or drift removal. The example above shows how to run to step 1,000, resume to step 2,000, then check a separate fourth-order trajectory. Keep the seed, model and backend fixed on resume.
+Start with [preset 32](../presets/32_nve_precision.yml) or launch `gui --engine cpu-f64` to run it directly. For routine screening use the standard CPU grid or sparse grid. Select **CPU · Double precision** for fixed-volume radial models, or **CPU · NVE order 4** for smooth periodic systems without a thermostat, barostat or drift removal. The example above shows how to run to step 1,000, resume to step 2,000, then check a separate fourth-order trajectory. Keep the seed, model and backend fixed on resume.
 
 ### Arithmetic and state
 
@@ -52,7 +52,7 @@ For `cpu-yoshida4`, one public step advances three velocity Verlet stages with r
 
 ## v0.25.0 实测 / Measurements
 
-[逐次记录 / Timings and errors](../benchmarks/cpu-precision/results-m2.json) · [OpenMM 对照 / Cross-check](../benchmarks/cpu-precision/openmm-reference.json)
+[逐次记录 / Timings and errors](cpu-validation/results-m2.json) · [OpenMM 对照 / Cross-check](cpu-validation/openmm-reference.json)
 
 **Apple M2 · macOS arm64 · 4 Rayon threads · Rust release build.** The baseline is [0f9a5eb](https://github.com/FelixJiashengFu/particle-rust-dance/commit/0f9a5eb9d3568754fbcb2b2cc6f6fd0b58e34b75), the integrated main branch before this work. It identifies as 0.24.0 and includes changes made after that tag. These headless measurements exclude rendering. Each binary warmed up for 40 steps with seed 42. Four alternating invocations per binary each timed three repeats from a saved state. The table reports median milliseconds per step. Every final state hash matched across both builds within each row.
 
@@ -103,9 +103,9 @@ OpenMM 8.6.1 independently differentiated the shifted pair energy. Across the tw
 Build both revisions separately with `cargo build --release --locked -p hive-app`. Run from the source checkout, replacing the baseline path. The last command needs NumPy and OpenMM. 两次构建请使用独立的目标目录，替换基线路径并选择新的输出文件。
 
 ```sh
-python3 benchmarks/cpu-precision/reproduce.py \
+python3 docs/cpu-validation/reproduce.py \
   --baseline ../baseline/target/release/particle-hive-rs \
   --candidate target/release/particle-hive-rs --threads 4 --out results.json
-python3 benchmarks/cpu-precision/openmm_check.py \
+python3 docs/cpu-validation/openmm_check.py \
   --candidate target/release/particle-hive-rs --out openmm.json
 ```

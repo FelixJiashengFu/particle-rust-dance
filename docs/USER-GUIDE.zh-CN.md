@@ -86,7 +86,7 @@ Windows 可启动 `Try-GPU-Engines.cmd` 打开独立的 CUDA 对比示例，初�
 
 ### 选择 CPU 计算精度
 
-定体积模拟可点击「引擎」旁的「…」，选择「CPU · 双精度」。位置、跨周期位移、速度、力和能量在各步之间均以 64 位精度保留。「CPU · 自动选择」仍只在两种常规精度的网格之间选择。显示帧和普通 XYZ 文件使用单精度。
+在预设中载入「32 · NVE 精度对照」，点击「引擎」旁的「…」，选择「CPU · 双精度」。不指定模型时，`gui --engine cpu-f64` 和 `gui --engine cpu-yoshida4` 会直接载入预设 32。位置、跨周期位移、速度、力和能量在各步之间均以 64 位精度保留。「CPU · 自动选择」仍只在两种常规精度的网格之间选择。显示帧和普通 XYZ 文件使用单精度。
 
 ![内置引擎最后一行是 CPU 双精度和四阶 NVE。](assets/engines-zh.png)
 
@@ -1033,7 +1033,7 @@ XYZ 会保留坐标、速度、受力、时间及物种参数的存储精度。�
 
 ### `bench` 吞吐性能测试
 
-`--backend gpu|cpu|cpu-sparse|cpu-direct|cpu-f64|cpu-yoshida4` 默认为 GPU。`--counts N1,N2,...` 默认为 `1000,10000,50000,100000`。`--steps` 默认 `300`。`--seed` 默认 `42`。`--preset ID` 默认 `10_benchmark_100k`。盒子尺寸随粒子数缩放以大致保持密度，但受最小盒子尺寸约束。计时前先预热，输出总毫秒数、每步毫秒数和每秒百万粒子步。GPU 计时会等待计算完成。小系统也会计入任务派发开销。
+`--backend gpu|cpu|cpu-sparse|cpu-direct|cpu-f64|cpu-yoshida4` 默认为 GPU。两种双精度模式的 `bench` 默认使用 `--preset 32_nve_precision --counts 512`，其他后端默认使用 `--preset 10_benchmark_100k --counts 1000,10000,50000,100000`。`--steps` 默认 `300`，`--seed` 默认 `42`。盒子尺寸随粒子数缩放以大致保持密度，但受最小盒子尺寸约束。计时前先预热，输出总毫秒数、每步毫秒数和每秒百万粒子步。GPU 计时会等待计算完成。小系统也会计入任务派发开销。
 
 ```sh
 ./particle-dance bench --backend cpu --counts 64,128 --steps 10
@@ -1155,7 +1155,7 @@ XYZ 会保留坐标、速度、受力、时间及物种参数的存储精度。�
 - 默认 `--p-adjust holm` 控制族错误率。`--p-adjust bh` 采用 Benjamini–Hochberg 方法控制错误发现率。两种检验均报告校正结果。
 - 指定 `--fail-on-caveats` 后，程序先写出所选报告。若有不稳定的运行、温度偏离设定值、显著或未检验的漂移、未收敛的物理量、非正则涨落、指标被省略、警告记录缺失或分析设置不一致，再返回失败状态。
 
-## 28 个内置预设
+## 29 个内置预设
 
 | ID | 用途 |
 | --- | --- |
@@ -1187,6 +1187,7 @@ XYZ 会保留坐标、速度、受力、时间及物种参数的存储精度。�
 | [`29_fluorite`](../presets/29_fluorite.yml) | 切换中心物种，比较 Ca 的八配位和 F 的四配位。 |
 | [`30_nial_b2`](../presets/30_nial_b2.yml) | 比较镍子晶格和全部位点的倒空间截面。 |
 | [`31_constant_pressure_fluid`](../presets/31_constant_pressure_fluid.yml) | 拖动压强或温度，观察 Lennard-Jones 流体自动达到新的密度。 |
+| [`32_nve_precision`](../presets/32_nve_precision.yml) | 对照双精度 Verlet 和四阶 NVE 的能量及动量漂移。 |
 
 在「预设 → 前沿材料」中选择 21–30，再打开「参数」调节滑块。也可以运行 `particle-dance gui --lang zh --preset 21`。这些模型通过 `simulation.initialCell` 定义晶格。[实测图、晶胞写法和调参实验](advanced-materials/README.md)
 

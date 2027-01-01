@@ -546,7 +546,7 @@ particle-hive-rs bench --counts 1000,10000 --steps 100 --backend cpu
 
 <a name="presets"></a>
 
-## 28 个内置科学预设
+## 29 个内置科学预设
 
 | ID | 维度 | 默认 $`N`$ | 物理机制与亮点 |
 | --- | :---: | ---: | --- |
@@ -578,6 +578,7 @@ particle-hive-rs bench --counts 1000,10000 --steps 100 --backend cpu
 | [29_fluorite](../presets/29_fluorite.yml) | 3D | 324 | 切换中心物种，比较 Ca 的八配位和 F 的四配位。 |
 | [30_nial_b2](../presets/30_nial_b2.yml) | 3D | 432 | 比较镍子晶格和全部位点的倒空间截面。 |
 | [31_constant_pressure_fluid](../presets/31_constant_pressure_fluid.yml) | 3D | 1,000 | 拖动压强或温度，观察 Lennard-Jones 流体自动达到新的密度。 |
+| [32_nve_precision](../presets/32_nve_precision.yml) | 3D | 512 | 对照双精度 Verlet 和四阶 NVE 的能量及动量漂移。 |
 
 ---
 
@@ -663,7 +664,7 @@ bond_rules:
 
 ## 材料实验室
 
-在「预设」打开 **材料实验室**，或按 **⌘ L / Ctrl L**。在实空间点选两个位点测距离，三个测夹角。切换物种观察倒空间峰，再用相同种子比较参数。内置 **28 个预设**，其中 **21–30** 为前沿材料。
+在「预设」打开 **材料实验室**，或按 **⌘ L / Ctrl L**。在实空间点选两个位点测距离，三个测夹角。切换物种观察倒空间峰，再用相同种子比较参数。内置 **29 个预设**，其中 **21–30** 为前沿材料。
 
 ![MoS₂ 空位样品的近邻与倒空间截面](lab/zh-22-vac-nebula.webp)
 

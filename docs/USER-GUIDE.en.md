@@ -86,7 +86,7 @@ On Windows, `Try-GPU-Engines.cmd` starts an isolated GPU example on wgpu. Open *
 
 ### Choose CPU precision
 
-For a fixed-volume run, open the engine settings with **…** and choose **CPU · Double precision**. It keeps positions, unwrapped motion, velocities, forces and energy in 64-bit arithmetic between steps. CPU Auto continues to choose between the two standard grids. The display and ordinary XYZ frames use single precision.
+Load **32 · NVE Precision** in Presets. Open **…** next to **Engine** and choose **CPU · Double precision**. Running `gui --engine cpu-f64` or `gui --engine cpu-yoshida4` without a model loads preset 32 directly. It keeps positions, unwrapped motion, velocities, forces and energy in 64-bit arithmetic between steps. CPU Auto continues to choose between the two standard grids. The display and ordinary XYZ frames use single precision.
 
 ![The two double-precision solvers appear in the last row of the built-in engines.](assets/engines-en.png)
 
@@ -1032,7 +1032,7 @@ For magnetic dynamics use `simulation.magneticRotation: true` to integrate the f
 
 ### `bench`
 
-`--backend gpu|cpu|cpu-sparse|cpu-direct|cpu-f64|cpu-yoshida4` defaults to GPU. `--counts N1,N2,...` defaults to `1000,10000,50000,100000`, `--steps` defaults to `300`, `--seed` defaults to `42`, and `--preset ID` defaults to `10_benchmark_100k`. Box dimensions scale with particle count to approximately preserve density, subject to a minimum box size. A warmup precedes timing. Output reports wall milliseconds, milliseconds per step, and millions of particle-steps per second. GPU timing waits for completion. Small systems measure dispatch overhead as well as physical calculation cost.
+`--backend gpu|cpu|cpu-sparse|cpu-direct|cpu-f64|cpu-yoshida4` defaults to GPU. For either double-precision backend, `bench` defaults to `--preset 32_nve_precision --counts 512`. Other backends default to `--preset 10_benchmark_100k --counts 1000,10000,50000,100000`. By default `--steps` is `300` and `--seed` is `42`. Box dimensions scale with particle count to approximately preserve density, subject to a minimum box size. A warmup precedes timing. Output reports wall milliseconds, milliseconds per step, and millions of particle-steps per second. GPU timing waits for completion. Small systems measure dispatch overhead as well as physical calculation cost.
 
 ```sh
 ./particle-dance bench --backend cpu --counts 64,128 --steps 10
@@ -1156,7 +1156,7 @@ For trajectory metrics, first generate a sweep with `--out-xyz --xyz-every K`. T
 - `--p-adjust holm` is the default family-wise correction. `--p-adjust bh` selects Benjamini–Hochberg false discovery rate control. Adjusted results are provided for both tests.
 - `--fail-on-caveats` writes the requested reports, then returns a failure status for unstable runs, a missed target temperature, significant or untested drift, unconverged observables, noncanonical fluctuations, omitted observables, missing caveat records or mismatched analysis settings.
 
-## 28 built-in presets
+## 29 built-in presets
 
 | ID | Intended exploration |
 | --- | --- |
@@ -1188,6 +1188,7 @@ For trajectory metrics, first generate a sweep with `--out-xyz --xyz-every K`. T
 | [`29_fluorite`](../presets/29_fluorite.yml) | Compare the eight Ca–F and four F–Ca neighbors. |
 | [`30_nial_b2`](../presets/30_nial_b2.yml) | Compare the reciprocal section of Ni with the equal-weight projection of both sublattices. |
 | [`31_constant_pressure_fluid`](../presets/31_constant_pressure_fluid.yml) | Drag the pressure or the temperature and watch a Lennard-Jones fluid find its new density. |
+| [`32_nve_precision`](../presets/32_nve_precision.yml) | Compare energy and momentum drift with double Verlet and fourth-order NVE. |
 
 Choose **Presets → Advanced materials** for 21–30, then open **Params** to adjust the slider. Run `particle-dance gui --preset 21` to open graphene directly. These presets specify the lattice through `simulation.initialCell`. [Gallery, unit cells and comparisons](advanced-materials/README.md)
 

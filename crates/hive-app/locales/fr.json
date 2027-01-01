@@ -790,6 +790,8 @@
   "preset_30_nial_b2_summary": "Comparez les pics de l’espace réciproque à pondération unitaire pour les deux sous-réseaux réunis, puis pour Ni seul",
   "preset_31_constant_pressure_fluid_name": "31 · Fluide à pression constante (3D)",
   "preset_31_constant_pressure_fluid_summary": "Modifiez la pression ou la température et observez un fluide de Lennard-Jones atteindre sa nouvelle densité",
+  "preset_32_nve_precision_name": "32 · Précision NVE (3D)",
+  "preset_32_nve_precision_summary": "Comparer la dérive de l’énergie et de la quantité de mouvement entre moteurs CPU dans un fluide LJ de 512 atomes",
   "preset_group_battery": "Batterie",
   "preset_group_frontier": "Matériaux avancés",
   "presets": "Préréglages",

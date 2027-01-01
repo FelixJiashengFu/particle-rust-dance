@@ -6,7 +6,7 @@
 
 Particle/Dance is a desktop application for **molecular dynamics and electrochemistry**. Simulate particles on the GPU, inspect a trajectory, or open **Energy Lab** to analyze electrolysis measurements, adsorption energies and battery cycling records. Studio and its command-line tools run locally.
 
-**v0.25.0 · Faster CPU simulations and double precision.** Choose **CPU · Double precision** for native 64-bit dynamics, or **CPU · NVE order 4** to reduce integration error in smooth periodic NVE models. Standard CPU grids accelerate Morse fluids and periodic LJ searches. Studio still starts on wgpu. [Measurements and scope](docs/CPU-PRECISION.md#english) · [216-atom example](tools/examples/cpu-f64.yml) · [Release notes](docs/release-notes/v0.25.0.md)
+**v0.25.0 · Faster CPU simulations and double precision.** Load [preset 32](presets/32_nve_precision.yml) and choose **CPU · Double precision** for native 64-bit dynamics, or **CPU · NVE order 4** to reduce integration error in smooth periodic NVE models. Standard CPU grids accelerate Morse fluids and periodic LJ searches. Studio still starts on wgpu. [Measurements and scope](docs/CPU-PRECISION.md#english) · [216-atom example](tools/examples/cpu-f64.yml) · [Release notes](docs/release-notes/v0.25.0.md)
 
 <details>
 <summary>Earlier releases and the v0.23.0 CPU results for OpenMM and LAMMPS</summary>
@@ -25,7 +25,7 @@ Particle/Dance is a desktop application for **molecular dynamics and electrochem
 
 ![Four GPU simulations showing ionic order, a silicon network, colloidal domains and argon-like clusters](docs/phase-gallery/images/cover-en.webp)
 
-**Reproducing earlier studies.** All 28 built-in presets remain available. Resume unfinished runs and sweeps with the version that created them. [Large studies](docs/STUDIES.md)
+**Reproducing earlier studies.** The original 28 presets remain available alongside the new NVE example. Resume unfinished runs and sweeps with the version that created them. [Large studies](docs/STUDIES.md)
 
 **Constant pressure and fluid properties.** Load preset **31 · Constant-Pressure Fluid** and drag the pressure or the temperature while the box finds its new density. `particle-dance fluid state` measures density, compressibility, thermal expansion and heat capacity. `particle-dance fluid viscosity` measures shear viscosity and self-diffusion. Both write a bilingual offline report with standard errors.
 
@@ -112,7 +112,7 @@ Run both solvers from the same initial state and time step. Use fresh output nam
 
 ## Explore the simulator
 
-- **Studio** — [28 presets](docs/REFERENCE.en.md#presets), [physics gallery](docs/phase-gallery/README.md), [interactive controls](docs/REFERENCE.en.md#commands) and [YAML examples](docs/REFERENCE.en.md#yaml).
+- **Studio** — [29 presets](docs/REFERENCE.en.md#presets), [physics gallery](docs/phase-gallery/README.md), [interactive controls](docs/REFERENCE.en.md#commands) and [YAML examples](docs/REFERENCE.en.md#yaml).
 - **Model validation** — [force equations](docs/REFERENCE.en.md#equations), [sampling diagnostics](docs/SAMPLING.md), [scattering](docs/SCATTERING.md), [paired seeds and OpenMM checks](docs/RESEARCH.md).
 - **Large studies** — [resume, several computers, more seeds later, a target precision](docs/STUDIES.md).
 - **Fluids** — [constant pressure, compressibility, viscosity and diffusion](docs/FLUIDS.md).

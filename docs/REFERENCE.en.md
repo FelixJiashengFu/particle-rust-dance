@@ -547,7 +547,7 @@ particle-hive-rs bench --counts 1000,10000 --steps 100 --backend cpu
 
 <a name="presets"></a>
 
-## 28 Built-in Presets
+## 29 Built-in Presets
 
 | ID | Dim | Default $`N`$ | Physics & Highlights |
 | --- | :---: | ---: | --- |
@@ -579,6 +579,7 @@ particle-hive-rs bench --counts 1000,10000 --steps 100 --backend cpu
 | [29_fluorite](../presets/29_fluorite.yml) | 3D | 324 | Compare the eight Ca–F and four F–Ca neighbors. |
 | [30_nial_b2](../presets/30_nial_b2.yml) | 3D | 432 | Compare the reciprocal section of Ni with the equal-weight projection of both sublattices. |
 | [31_constant_pressure_fluid](../presets/31_constant_pressure_fluid.yml) | 3D | 1,000 | Drag the pressure or the temperature and watch a Lennard-Jones fluid find its new density. |
+| [32_nve_precision](../presets/32_nve_precision.yml) | 3D | 512 | Compare energy and momentum drift with double Verlet and fourth-order NVE. |
 
 ---
 
@@ -663,7 +664,7 @@ Compare contact enrichment and same-species domains in **Analytics → Material 
 
 ## Materials lab
 
-Open **Materials lab** in Presets, or press **⌘ L / Ctrl L**. Build a supercell, remove sites, measure distances and angles, and compare real and reciprocal space. The catalog has **28 presets**, including **10 advanced materials** numbered **21–30**.
+Open **Materials lab** in Presets, or press **⌘ L / Ctrl L**. Build a supercell, remove sites, measure distances and angles, and compare real and reciprocal space. The catalog has **29 presets**, including **10 advanced materials** numbered **21–30**.
 
 ![Structure probe for a boron nitride monolayer](lab/en-27-lab-rice_paper.webp)
 

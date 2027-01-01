@@ -6,7 +6,7 @@
 
 Particle/Dance 是一款在本机运行的**分子动力学与电化学研究软件**。你可以在 GPU 上模拟粒子运动、回放轨迹，也可以直接在工作室的**能源实验室（Energy Lab）**里分析电解水制氢、电池容量衰减和电荷输运。
 
-**v0.25.0 · CPU 模拟提速与双精度积分**　在「引擎」中选择「CPU · 双精度」保留原生 64 位状态。做光滑的周期性定能量模拟时，可用「CPU · 四阶 NVE」减小时间积分误差。默认 wgpu 和已有 CPU 后端保持原有精度。常规 CPU 网格已加速 Morse 流体和周期性 LJ 近邻搜索。[复测数据与适用范围](docs/CPU-PRECISION.md) · [216 粒子示例](tools/examples/cpu-f64.yml) · [发布说明](docs/release-notes/v0.25.0.md)
+**v0.25.0 · CPU 模拟提速与双精度积分**　载入 [32 号预设](presets/32_nve_precision.yml)，在「引擎」中选择「CPU · 双精度」保留原生 64 位状态。做光滑的周期性定能量模拟时，可用「CPU · 四阶 NVE」减小时间积分误差。默认 wgpu 和已有 CPU 后端保持原有精度。常规 CPU 网格已加速 Morse 流体和周期性 LJ 近邻搜索。[复测数据与适用范围](docs/CPU-PRECISION.md) · [216 粒子示例](tools/examples/cpu-f64.yml) · [发布说明](docs/release-notes/v0.25.0.md)
 
 <details>
 <summary>早期版本和历史对比（v0.23.0 的 OpenMM、LAMMPS 使用 CPU）</summary>
@@ -25,7 +25,7 @@ Particle/Dance 是一款在本机运行的**分子动力学与电化学研究软
 
 ![GPU 模拟的四种微观结构，包括离子有序排列、硅网络、胶体分相和类氩团簇](docs/phase-gallery/images/cover-zh.webp)
 
-**复现旧实验**　保留全部 28 个内置预设。使用旧版本创建的检查点或尚未完成的扫描，请用创建时的版本继续运行。[大规模实验](docs/STUDIES.md)
+**复现旧实验**　原有 28 个预设均保留，另新增 32 号 NVE 示例。使用旧版本创建的检查点或尚未完成的扫描，请用创建时的版本继续运行。[大规模实验](docs/STUDIES.md)
 
 **恒压模拟与流体性质**　载入预设 **31 · 恒压流体**，拖动压强或温度，盒子会自动达到新的密度。`particle-dance fluid state` 测量密度、压缩率、热膨胀和热容，`particle-dance fluid viscosity` 测量剪切黏度和自扩散系数。两者都生成带标准误的离线双语报告。
 
@@ -114,7 +114,7 @@ B0005 的第一次放电容量为 1.85649 Ah。以该值的 80% 为阈值，电�
 
 ## 更多模拟与分析工具
 
-- **工作室**　[28 个内置预设](docs/REFERENCE.zh-CN.md#presets) · [模拟图集](docs/phase-gallery/README.md) · [快捷键](docs/REFERENCE.zh-CN.md#commands) · [YAML 示例](docs/REFERENCE.zh-CN.md#yaml)
+- **工作室**　[29 个内置预设](docs/REFERENCE.zh-CN.md#presets) · [模拟图集](docs/phase-gallery/README.md) · [快捷键](docs/REFERENCE.zh-CN.md#commands) · [YAML 示例](docs/REFERENCE.zh-CN.md#yaml)
 - **模型检查**　[力场与公式](docs/REFERENCE.zh-CN.md#equations) · [采样诊断](docs/SAMPLING.md) · [散射](docs/SCATTERING.md) · [多种子实验与 OpenMM 复核](docs/RESEARCH.md)
 - **大规模实验**　[断点续算、多台电脑、追加种子、按精度停止](docs/STUDIES.md)
 - **流体**　[恒压、压缩率、黏度与扩散](docs/FLUIDS.md)

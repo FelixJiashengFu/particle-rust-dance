@@ -1,4 +1,5 @@
 mod analyze_render_and_misc;
+mod engines;
 mod gui_and_run;
 mod sweep_and_compare;
 mod trajectory_startup;

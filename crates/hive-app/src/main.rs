@@ -47,6 +47,11 @@ pub(crate) struct GuiStartup {
 pub(crate) fn resolve_gui_startup(gui_args: &GuiArgs) -> anyhow::Result<GuiStartup> {
     let default_preset = if gui_args.lab {
         "21_graphene"
+    } else if matches!(
+        gui_args.engine,
+        studio::engines::EngineChoice::Precision | studio::engines::EngineChoice::Yoshida
+    ) {
+        "32_nve_precision"
     } else {
         "01_morse_liquids"
     };
