@@ -22,6 +22,7 @@ from research_mcp_projections import (
 )
 
 __all__ = [
+    "RELIABILITY_COUNTS",
     "_linked_qm_results",
     "_load_validated_qm_entries",
     "_project_analytics_params",

@@ -9,12 +9,15 @@ from typing import Any
 
 from research_mcp_lab import LAB_EQUILIBRATION_STATUSES
 from research_mcp_pkg.io import LAB_MODES, METRIC_RE, QueryValidationError, _numeric, _require
+from research_mcp_pkg.projections import RELIABILITY_COUNTS
 
 MAX_PARAM_FILTERS = 32
 MAX_OBSERVABLES = 64
 MAX_COLUMNS = 64
 MAX_STRIDE = 1_000_000
-VALID_CAVEAT_FLAGS = frozenset({"canonical_fluctuations", "any_drift_significant"})
+LEGACY_CAVEAT_FLAGS = frozenset({"canonical_fluctuations", "any_drift_significant"})
+RELIABILITY_CAVEAT_FLAGS = frozenset((*RELIABILITY_COUNTS, "unconverged_observables"))
+VALID_CAVEAT_FLAGS = LEGACY_CAVEAT_FLAGS | RELIABILITY_CAVEAT_FLAGS
 VALID_SORT_ORDERS = frozenset({"asc", "desc"})
 _RANGE_KEYS = frozenset({"min", "max"})
 
@@ -260,15 +263,21 @@ def _matches_param_filters(
     return True
 
 
+def _caveat_flag_value(flag: str, cav: dict[str, Any]) -> Any:
+    if flag not in RELIABILITY_CAVEAT_FLAGS or flag not in cav:
+        return False if flag in RELIABILITY_CAVEAT_FLAGS else cav.get(flag)
+    val = cav[flag]
+    if flag == "unconverged_observables":
+        return bool(val) if isinstance(val, list) else None
+    return val > 0 if type(val) is int and val >= 0 else None
+
+
 def _matches_caveat_filter(cond: dict[str, Any], caveat_filter: dict[str, bool]) -> bool:
     cav = cond.get("caveats")
-    if not isinstance(cav, dict):
-        return False
-    for flag, expected in caveat_filter.items():
-        actual = cav.get(flag)
-        if type(actual) is not bool or actual is not expected:
-            return False
-    return True
+    return isinstance(cav, dict) and all(
+        type(actual := _caveat_flag_value(flag, cav)) is bool and actual is expected
+        for flag, expected in caveat_filter.items()
+    )
 
 
 def _condition_matches(cond: dict[str, Any], query: ConditionQuery) -> bool:
