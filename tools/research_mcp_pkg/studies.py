@@ -26,7 +26,9 @@ from research_mcp_pkg.io import (
     MAX_RUN_JSON,
     MAX_SEEDS,
     MAX_STUDY_JSON,
+    MD_STUDY_KINDS,
     METRIC_RE,
+    NON_MD_STUDY_KINDS,
     SCHEMA_V1,
     STUDY_NAME_RE,
     UnavailableStudyError,
@@ -242,7 +244,7 @@ def study_conditions_data(
         extra: dict[str, Any] = {}
         if meta["schema"] == SCHEMA_V1 or kind == "research":
             all_conds = [dict(condition_index=0, params={}, n_seeds=len(meta["seeds"]), observables={})]
-        elif kind == "zao":
+        elif kind in NON_MD_STUDY_KINDS:
             all_conds = []
         elif kind == "sweep":
             all_conds, prov_summary, analytics_params = _parse_sweep_conditions(directory)
@@ -336,9 +338,12 @@ def seed_summary_data(root: int, study: str, seed: int, condition: int | None = 
         raise ValueError("condition must be a nonnegative integer")
     with _bundle_context(root, study) as (directory, meta, conditions):
         kind = meta["study_kind"]
-        if kind == "zao":
+        if kind not in MD_STUDY_KINDS:
             return _unavailable(
-                study, "zao", "not_applicable", "ZAO molecular bundles do not contain per-seed MD summaries."
+                study,
+                kind,
+                "not_applicable",
+                f"{kind!r} bundles do not contain per-seed MD summaries.",
             )
         _require(seed in meta["seeds"])
         if meta["schema"] == SCHEMA_V1 or kind == "research":

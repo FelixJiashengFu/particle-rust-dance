@@ -16,7 +16,7 @@ use hive_core::{
     SimulationConfig, ThermostatMode,
 };
 
-use super::export::Stage;
+use super::export::{FluidBundleMeta, Stage};
 use super::setup::{dimensions, target_temperature, Common};
 use crate::headless::SimBackend;
 
@@ -380,5 +380,14 @@ pub fn run(args: &Args) -> Result<()> {
     study.write_tables(&stage)?;
     let report = study.report();
     report.print();
-    stage.finish(&cfg, &study.summary(&report), &report)
+    let meta = FluidBundleMeta {
+        mode: "viscosity",
+        backend: study.backend,
+        seeds: &args.common.seeds,
+        steps: u64::from(args.common.steps),
+        samples_csv: None,
+        viscosity_csv: Some("viscosity.csv"),
+        displacement_csv: Some("displacement.csv"),
+    };
+    stage.finish(&cfg, &study.summary(&report), &report, &meta)
 }

@@ -361,6 +361,24 @@ fn select_condition_and_run(
     }
 }
 
+fn check_studio_bundle_kind(
+    study_kind: StudyKind,
+    bundle_root: &Path,
+) -> Result<Option<BundleLoadResult>, String> {
+    match study_kind {
+        StudyKind::Lab => Ok(Some(BundleLoadResult::OpenLab(bundle_root.to_path_buf()))),
+        StudyKind::Zao => Ok(Some(BundleLoadResult::OpenZao(bundle_root.to_path_buf()))),
+        StudyKind::Research | StudyKind::Sweep => Ok(None),
+        StudyKind::Energy
+        | StudyKind::Deepmd
+        | StudyKind::Umbrella
+        | StudyKind::Landscape
+        | StudyKind::Fluid => Err(format!(
+            "Bundle kind {study_kind:?} does not contain a Studio trajectory replay."
+        )),
+    }
+}
+
 /// Loads and validates a `hive-study/2` bundle directory off the UI thread, hydrating
 /// trajectory frames, automatic config resolution, saved virial thermo CSVs, and
 /// `diagnostics.json` verdicts.
@@ -373,10 +391,8 @@ pub fn prepare_bundle_run(
     mismatch_policy: ConfigMismatchPolicy,
 ) -> Result<BundleLoadResult, String> {
     let manifest = read_manifest_v2(bundle_root).map_err(|e| format!("{e:#}"))?;
-    match manifest.study_kind {
-        StudyKind::Lab => return Ok(BundleLoadResult::OpenLab(bundle_root.to_path_buf())),
-        StudyKind::Zao => return Ok(BundleLoadResult::OpenZao(bundle_root.to_path_buf())),
-        StudyKind::Research | StudyKind::Sweep => {}
+    if let Some(early) = check_studio_bundle_kind(manifest.study_kind, bundle_root)? {
+        return Ok(early);
     }
 
     let runnable = collect_runnable_conditions(&manifest);

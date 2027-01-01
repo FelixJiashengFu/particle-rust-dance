@@ -26,6 +26,7 @@ from research_mcp_pkg.io import (
     LAB_MODES,
     MAX_CSV,
     MAX_STUDY_JSON,
+    MD_STUDY_KINDS,
     ORDER,
     SCHEMA_V1,
     SPECTRUM,
@@ -212,12 +213,12 @@ def _thermo_curve(
     )
     with _bundle_context(root, study) as (directory, meta, conditions):
         kind = meta["study_kind"]
-        if kind == "zao":
+        if kind not in MD_STUDY_KINDS:
             return _unavailable_curve(
                 study,
-                "zao",
+                kind,
                 "not_applicable",
-                "ZAO conformer bundles do not contain thermodynamic time series.",
+                f"{kind!r} bundles do not contain thermodynamic time series.",
             )
         _require(seed in meta["seeds"])
         if meta["schema"] == SCHEMA_V1 or kind == "research":

@@ -1,5 +1,9 @@
 use super::dynamics::{Frame, DT, MAX_STEPS};
 use super::network::{Coordinates, Model};
+use crate::study_bundle::{
+    publish_staged_dir, seal_bundle, validate_output_dir, write_manifest_json, DiagnosticsStatus,
+    StudyArtifacts, StudyKind, StudyManifestV2, STUDY_SCHEMA_V2,
+};
 use anyhow::{ensure, Context, Result};
 use serde_json::json;
 use std::{
@@ -96,9 +100,18 @@ fn hash() -> String {
 }
 pub(super) fn export(dir: &Path, frames: &[Frame]) -> Result<()> {
     let first = frames.first().context("Empty trajectory")?;
-    fs::create_dir(dir).context("Choose a new export directory")?;
-    let mut xyz = BufWriter::new(fs::File::create_new(dir.join("cyclohexane.xyz"))?);
-    let mut csv = BufWriter::new(fs::File::create_new(dir.join("observables.csv"))?);
+    validate_output_dir(dir, false).context("Choose a new export directory")?;
+    let parent = dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    let tmp = tempfile::Builder::new()
+        .prefix(".dance-deepmd-")
+        .tempdir_in(parent)?;
+    let stage = tmp.path();
+    let mut xyz = BufWriter::new(fs::File::create_new(stage.join("cyclohexane.xyz"))?);
+    let mut csv = BufWriter::new(fs::File::create_new(stage.join("observables.csv"))?);
     writeln!(
         csv,
         "step,time_fs,potential_eV,kinetic_eV,total_eV,delta_total_meV,internal_K,mean_cc_A"
@@ -133,6 +146,8 @@ pub(super) fn export(dir: &Path, frames: &[Frame]) -> Result<()> {
     }
     xyz.flush()?;
     csv.flush()?;
+    drop(xyz);
+    drop(csv);
     let meta = json!({
         "format":"cyclohexane-se-a/1","model_sha256":hash(),"reference":"PySCF DF-RKS PBE/def2-SVP",
         "domain":"Neutral isolated C6H12 near a chair only. No barrier, equilibrium or reaction inference.",
@@ -141,6 +156,44 @@ pub(super) fn export(dir: &Path, frames: &[Frame]) -> Result<()> {
         "units":{"x":"angstrom","f":"eV/angstrom","energy":"eV"},
         "method":if frames.len()>1 {"NVE velocity Verlet"} else {"single frame"}
     });
-    fs::write(dir.join("metadata.json"), serde_json::to_vec_pretty(&meta)?)?;
+    fs::write(
+        stage.join("metadata.json"),
+        serde_json::to_vec_pretty(&meta)?,
+    )?;
+    let manifest = StudyManifestV2 {
+        schema: STUDY_SCHEMA_V2.to_string(),
+        study_kind: StudyKind::Deepmd,
+        name: "Particle/Dance · DeePMD Cyclohexane".to_string(),
+        preset: Some("cyclohexane-se-a".to_string()),
+        backend: "deepmd".to_string(),
+        seeds: vec![0],
+        steps: frames.len().saturating_sub(1) as u64,
+        units: "physical".to_string(),
+        length_unit: Some("angstrom".to_string()),
+        energy_unit: Some("eV".to_string()),
+        binary_version: env!("CARGO_PKG_VERSION").to_string(),
+        config_sha256: None,
+        parameter_axes: Vec::new(),
+        conditions: Vec::new(),
+        artifacts: StudyArtifacts {
+            metadata_json: Some("metadata.json".to_string()),
+            observables_csv: Some("observables.csv".to_string()),
+            trajectory_xyz: Some("cyclohexane.xyz".to_string()),
+            diagnostics: None,
+            ro_crate: "ro-crate-metadata.json".to_string(),
+            ..Default::default()
+        },
+        diagnostics: DiagnosticsStatus::unavailable(),
+        openmm_passed: None,
+        failed_runs: Vec::new(),
+        execution: None,
+    };
+    write_manifest_json(stage, &manifest)?;
+    seal_bundle(
+        stage,
+        "Particle/Dance · DeePMD Cyclohexane",
+        "Neutral isolated C6H12 near a chair only (cyclohexane-se-a/1).",
+    )?;
+    publish_staged_dir(stage, dir, false).context("publish DeePMD bundle")?;
     Ok(())
 }

@@ -1,6 +1,7 @@
 """Standalone and packaged entry points, file safety, offline rendering and integrity."""
 
 import csv
+import hashlib
 import json
 import subprocess
 import sys
@@ -79,6 +80,24 @@ class EnergyCliTests(unittest.TestCase):
         (out / "summary.csv").write_text("", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Study checksum"):
             verify(out)
+
+    def test_verify_accepts_and_checks_hive_study_metadata(self):
+        source = EXAMPLES / "battery.csv"
+        out = self.root / "bundled"
+        study("battery", source, out)
+        (out / "manifest.json").write_text('{"schema":"hive-study/2"}\n', encoding="utf-8")
+        (out / "ro-crate-metadata.json").write_text("{}\n", encoding="utf-8")
+        # Re-seal in sorted order matching native seal_bundle output.
+        all_files = sorted((*OUTPUT_FILES, "manifest.json", "ro-crate-metadata.json"))
+        lines = [f"{hashlib.sha256((out / name).read_bytes()).hexdigest()}  {name}\n" for name in all_files]
+        (out / "SHA256SUMS.txt").write_text("".join(lines), encoding="utf-8")
+        verify(out, source)
+        (out / "manifest.json").write_text('{"schema":"tampered"}\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Study checksum"):
+            verify(out, source)
+        (out / "ro-crate-metadata.json").unlink()
+        with self.assertRaisesRegex(ValueError, "Missing or unsafe"):
+            verify(out, source)
 
     def test_copied_example_and_new_measurement_are_distinguished(self):
         source = self.root / "examples" / "energy" / "copy.csv"

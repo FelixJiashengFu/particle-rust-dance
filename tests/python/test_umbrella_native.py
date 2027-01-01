@@ -66,7 +66,9 @@ class NativeUmbrellaTests(unittest.TestCase):
         self.assertTrue(mbar["comparison"]["passed"])
         self.assertEqual(json.loads(self.profile.read_bytes())["bootstrap"]["requested"], 50)
         sums = (self.out / "SHA256SUMS.txt").read_text().splitlines()
-        self.assertEqual(len(sums), 4)
+        self.assertEqual(len(sums), 6)
+        self.assertTrue((self.out / "manifest.json").is_file())
+        self.assertTrue((self.out / "ro-crate-metadata.json").is_file())
         for line in sums:
             digest, filename = line.split("  ")
             self.assertEqual(hashlib.sha256((self.out / filename).read_bytes()).hexdigest(), digest)

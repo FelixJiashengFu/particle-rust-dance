@@ -12,10 +12,43 @@ import math
 import os
 import re
 import stat
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from bundle_kinds import (
+    ANY_SIZE as ANY_SIZE,
+)
+from bundle_kinds import (
+    MAX_CSV as MAX_CSV,
+)
+from bundle_kinds import (
+    MAX_JSON as MAX_JSON,
+)
+from bundle_kinds import (
+    MAX_RUN_JSON as MAX_RUN_JSON,
+)
+from bundle_kinds import (
+    MAX_STUDY_JSON as MAX_STUDY_JSON,
+)
+from bundle_kinds import (
+    MD_STUDY_KINDS as MD_STUDY_KINDS,
+)
+from bundle_kinds import (
+    NON_MD_STUDY_KINDS as NON_MD_STUDY_KINDS,
+)
+from bundle_kinds import (
+    REQUIRED_ARTIFACTS_BY_KIND,
+    FileChecker,
+    check_extra_kind_files,
+    required_v2_files_for_kind,
+    validate_fluid_artifacts,
+    validate_kind_backend,
+    validate_kind_steps,
+    validate_kind_units,
+)
+from bundle_kinds import (
+    STUDY_KINDS as STUDY_KINDS,
+)
 from bundle_runs import MAX_AXIS_VALUES, MAX_CONDITION_INDEX, MAX_RUNS, validate_run_plan, validate_seeds
 from bundle_runs import MAX_SEEDS as MAX_SEEDS
 from bundle_runs import is_macos_extra as is_macos_extra
@@ -24,15 +57,7 @@ from bundle_runs import require as _require
 SCHEMA_V2 = "hive-study/2"
 SCHEMA_V1 = "hive-research/1"
 QM_SCHEMA = "hive-qm/1"
-STUDY_KINDS = frozenset({"research", "sweep", "lab", "zao"})
-MD_STUDY_KINDS = frozenset({"research", "sweep", "lab"})
 
-MAX_JSON = 1024 * 1024
-MAX_RUN_JSON = 16 * MAX_JSON
-# Files that cover a whole study, as MAX_STUDY_JSON_BYTES in crates/hive-analytics/src/sweep.rs.
-MAX_STUDY_JSON = 512 * MAX_JSON
-MAX_CSV = 64 * MAX_JSON
-ANY_SIZE = 2**63 - 1
 MAX_CONDITIONS = MAX_RUNS
 MAX_AXES = 16
 MAX_QM_RESULTS = 64
@@ -45,8 +70,6 @@ QM_LABEL_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}")
 QM_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 
 LEGACY_V1_MANIFEST_KEYS = ("seeds", "steps", "backend", "cutoff", "thermo_every", "xyz_every")
-
-FileChecker = Callable[[str, int], None]
 
 
 def is_numeric(value: object) -> bool:
@@ -103,24 +126,7 @@ def collect_bundle_files(directory: Path, *, include_ro_crate: bool = True) -> l
 
 def required_v2_files(kind: str, manifest: dict[str, Any]) -> set[str]:
     """Return the complete set of required relative file paths for a ``hive-study/2`` bundle."""
-    base = {"manifest.json", "ro-crate-metadata.json"}
-    if kind == "sweep":
-        required = base | {"sweep_summary.json", "sweep_table.csv"}
-    elif kind == "lab":
-        required = base | {"study.json", "summary.csv", "samples.csv", "sites.csv", "modes.csv", "index.html"}
-    elif kind == "research":
-        required = base | {"config.yml", "index.html"}
-    elif kind == "zao":
-        required = base | {"molecule.json", "energies.csv", "ensemble.sdf"}
-    else:
-        raise ValueError(f"unsupported study_kind in hive-study/2 manifest: {kind!r}")
-
-    artifacts = manifest.get("artifacts")
-    if isinstance(artifacts, dict):
-        for value in artifacts.values():
-            if isinstance(value, str):
-                required.add(value)
-    return required
+    return required_v2_files_for_kind(kind, manifest)
 
 
 def _validate_v2_axes(raw_axes: Any) -> list[dict[str, Any]]:
@@ -142,7 +148,7 @@ def _validate_v2_axes(raw_axes: Any) -> list[dict[str, Any]]:
 
 
 def _validate_v2_conditions(raw_conditions: Any, kind: str, seeds: list[int]) -> list[dict[str, Any]]:
-    min_conditions = 0 if kind == "zao" else 1
+    min_conditions = 0 if kind in NON_MD_STUDY_KINDS else 1
     _require(
         isinstance(raw_conditions, list) and min_conditions <= len(raw_conditions) <= MAX_CONDITIONS,
         "invalid conditions in manifest",
@@ -189,38 +195,6 @@ def _require_artifacts(
             check_file(filename, limit)
 
 
-def _check_sweep_condition_files(conditions: list[dict[str, Any]], check_file: FileChecker) -> None:
-    for cond in conditions:
-        for fname in cond["run_files"] or ():
-            check_file(fname, MAX_RUN_JSON)
-        # Tools read these on request, each with its own limit. A long run must not hide its study.
-        for fname in (*(cond["thermo_files"] or ()), *(cond["xyz_files"] or ())):
-            check_file(fname, ANY_SIZE)
-
-
-def _check_v2_kind_files(
-    artifacts: dict[str, Any],
-    kind: str,
-    seeds: list[int],
-    conditions: list[dict[str, Any]],
-    check_file: FileChecker,
-) -> None:
-    if kind == "sweep":
-        _check_sweep_condition_files(conditions, check_file)
-    elif kind == "lab":
-        for key in ("thermo_trace_csv", "sites_csv", "modes_csv"):
-            if (fname := artifacts.get(key)) is not None:
-                check_file(fname, MAX_CSV)
-    elif kind == "research":
-        check_file("config.yml", MAX_JSON)
-        for seed in seeds:
-            for suffix in (".csv", "-order.csv", "-sk.csv"):
-                check_file(f"seed-{seed}{suffix}", MAX_CSV)
-    elif kind == "zao":
-        if (embedding := artifacts.get("embedding_csv")) is not None:
-            check_file(embedding, MAX_CSV)
-
-
 def _validate_v2_artifacts(
     artifacts: Any,
     kind: str,
@@ -233,27 +207,13 @@ def _validate_v2_artifacts(
     for v in artifacts.values():
         _require(v is None or is_safe_flat_filename(v), "unsafe artifact filename")
 
-    required_by_kind: dict[str, tuple[tuple[str, str, int], ...]] = {
-        "sweep": (
-            ("sweep_summary", "sweep_summary.json", MAX_STUDY_JSON),
-            ("sweep_table", "sweep_table.csv", MAX_STUDY_JSON),
-        ),
-        "lab": (
-            ("study_json", "study.json", MAX_STUDY_JSON),
-            ("summary_csv", "summary.csv", MAX_CSV),
-            ("samples_csv", "samples.csv", MAX_CSV),
-        ),
-        "zao": (
-            ("molecule_json", "molecule.json", MAX_JSON),
-            ("energies_csv", "energies.csv", MAX_CSV),
-            ("ensemble_sdf", "ensemble.sdf", MAX_CSV),
-        ),
-    }
-    if kind in required_by_kind:
-        _require_artifacts(artifacts, check_file, required_by_kind[kind])
+    if kind in REQUIRED_ARTIFACTS_BY_KIND:
+        _require_artifacts(artifacts, check_file, REQUIRED_ARTIFACTS_BY_KIND[kind])
+    if kind == "fluid":
+        validate_fluid_artifacts(artifacts, seeds, check_file)
 
     if check_file is not None:
-        _check_v2_kind_files(artifacts, kind, seeds, conditions, check_file)
+        check_extra_kind_files(artifacts, kind, seeds, conditions, check_file)
         if (report_html := artifacts.get("report_html")) is not None:
             check_file(report_html, MAX_STUDY_JSON)
         if (ro_crate := artifacts.get("ro_crate")) is not None:
@@ -365,18 +325,7 @@ def _validate_v2_optional_meta(raw: dict[str, Any], kind: str, meta: dict[str, A
     if "preset" in raw and raw["preset"] is not None:
         _require(isinstance(raw["preset"], str) and 1 <= len(raw["preset"]) <= 128)
         meta["preset"] = raw["preset"]
-    if kind == "zao":
-        _require(raw.get("units") == "physical", "unexpected units for zao bundle")
-        _require(raw.get("length_unit") == "angstrom", "invalid length_unit for zao bundle")
-        _require(raw.get("energy_unit") == "kcal/mol", "invalid energy_unit for zao bundle")
-        meta["units"] = "physical"
-        meta["length_unit"] = "angstrom"
-        meta["energy_unit"] = "kcal/mol"
-    else:
-        _require(raw.get("units") == "reduced", f"unexpected units for {kind} bundle")
-        _require(raw.get("length_unit") is None, f"unexpected length_unit for {kind} bundle")
-        _require(raw.get("energy_unit") is None, f"unexpected energy_unit for {kind} bundle")
-        meta["units"] = "reduced"
+    validate_kind_units(raw, kind, meta)
     if "config_sha256" in raw and raw["config_sha256"] is not None:
         _require(isinstance(raw["config_sha256"], str) and bool(SHA256_RE.fullmatch(raw["config_sha256"])))
         meta["config_sha256"] = raw["config_sha256"]
@@ -410,16 +359,10 @@ def validate_manifest_v2(
 
     seeds = validate_seeds(raw.get("seeds"))
     steps = raw.get("steps")
-    if kind == "zao":
-        _require(type(steps) is int and steps == 0, "invalid steps for zao bundle")
-    else:
-        _require(type(steps) is int and 0 < steps < 2**64, "invalid steps in manifest")
+    validate_kind_steps(kind, steps)
 
     backend = raw.get("backend")
-    _require(
-        backend == "zao" if kind == "zao" else backend in ("cpu", "gpu", "auto"),
-        "invalid backend for zao bundle" if kind == "zao" else "invalid backend in manifest",
-    )
+    validate_kind_backend(kind, backend)
 
     binary_version = raw.get("binary_version")
     _require(
