@@ -6,6 +6,7 @@ import csv
 import os
 from typing import Any
 
+from research_mcp_lab import extract_lab_example_outliers, modes_match_outlier_example
 from research_mcp_lab import (
     parse_optional_bool as _parse_optional_bool,
 )
@@ -25,6 +26,7 @@ from research_mcp_pkg.io import (
     COLUMN_RE,
     LAB_MODES,
     MAX_CSV,
+    MAX_STUDY_JSON,
     ORDER,
     SCHEMA_V1,
     SIGNED_INT_RE,
@@ -44,16 +46,13 @@ from research_mcp_pkg.io import (
 )
 from research_mcp_pkg.query import (
     CurveQuery,
-    lab_modes_stream,
     paginate_curve_items,
-    parse_lab_key_int,
     project_row,
-    sk_stream,
-    step_time_stream,
     validate_columns_against_header,
     validate_sf_query,
     validate_time_curve_query,
 )
+from research_mcp_pkg.query_streams import lab_modes_stream, parse_lab_key_int, sk_stream, step_time_stream
 from research_mcp_sweep import sweep_order_curve, sweep_structure_factor
 
 __all__ = [
@@ -337,7 +336,8 @@ def _read_lab_modes_csv(
     offset: int,
     limit: int,
     query: CurveQuery | None = None,
-) -> tuple[tuple[list[dict[str, int | float]], int | None, int, int], list[int]]:
+    outliers: dict[int, dict[str, Any] | None] | None = None,
+) -> tuple[tuple[list[dict[str, int | float]], int | None, int, int], list[int], bool]:
     active = query or CurveQuery()
     seen_seeds: set[int] = set()
     with _read(directory, "modes.csv", MAX_CSV) as src:
@@ -349,8 +349,10 @@ def _read_lab_modes_csv(
         need_k = active.min_k is not None or active.max_k is not None
         stream = lab_modes_stream(records, condition, seed, need_step, need_k, seen_seeds)
         page_recs, total_rows, matched_rows, next_offset = paginate_curve_items(stream, active, offset, limit)
-        rows = [project_row(_parse_lab_mode_row(rec), cols) for rec in page_recs]
-        return (rows, next_offset, total_rows, matched_rows), sorted(seen_seeds)
+        full_rows = [_parse_lab_mode_row(rec) for rec in page_recs]
+        matches = modes_match_outlier_example(full_rows, outliers or {})
+        rows = [project_row(row, cols) for row in full_rows]
+        return (rows, next_offset, total_rows, matched_rows), sorted(seen_seeds), matches
 
 
 def _lab_structure_factor(
@@ -374,7 +376,17 @@ def _lab_structure_factor(
     except FileNotFoundError:
         msg = "This lab bundle does not contain modes.csv."
         return _unavailable_curve(study, "lab", "modes_csv_missing", msg, available_seeds=[], **extra)
-    res, avail = _read_lab_modes_csv(directory, condition, seed, offset, limit, query)
+    target = [condition] if condition is not None else [c["condition_index"] for c in conditions]
+    outliers = extract_lab_example_outliers(_json(directory, "study.json", MAX_STUDY_JSON), target)
+    extra["example_outlier"] = (
+        outliers[condition]
+        if condition is not None
+        else {str(k): v for k, v in outliers.items()}
+        if any(outliers.values())
+        else None
+    )
+    res, avail, matches = _read_lab_modes_csv(directory, condition, seed, offset, limit, query, outliers)
+    extra["matches_outlier_example"] = matches
     if not avail:
         scope = f" for condition {condition}" if condition is not None else ""
         msg = f"No reciprocal-space modes were exported in modes.csv{scope}."

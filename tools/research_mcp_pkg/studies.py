@@ -11,6 +11,7 @@ from typing import Any
 
 from research_mcp_lab import (
     extract_lab_collapse_reasons,
+    extract_lab_example_outliers,
     extract_lab_study_seed_info,
     lab_condition_caveats,
     parse_lab_summary_row,
@@ -252,9 +253,9 @@ def study_conditions_data(
             )
         elif kind == "lab":
             study_json = _json(directory, "study.json", MAX_STUDY_JSON)
-            collapse_reasons = extract_lab_collapse_reasons(
-                study_json, [c["condition_index"] for c in manifest_conds]
-            )
+            cond_indices = [c["condition_index"] for c in manifest_conds]
+            collapse_reasons = extract_lab_collapse_reasons(study_json, cond_indices)
+            example_outliers = extract_lab_example_outliers(study_json, cond_indices)
             obs_by_cond, seeds_by_cond, meta_by_cond = _parse_lab_summary_csv(
                 directory, manifest_conds, len(meta["seeds"]), collapse_reasons
             )
@@ -266,6 +267,7 @@ def study_conditions_data(
                     n_seeds=seeds_by_cond[c["condition_index"]],
                     **meta_by_cond[c["condition_index"]],
                     caveats=lab_condition_caveats(study_json, c["condition_index"]),
+                    example_outlier=example_outliers[c["condition_index"]],
                     observables=obs_by_cond[c["condition_index"]],
                 )
                 for c in manifest_conds
@@ -317,6 +319,18 @@ def _read_lab_seed_means(directory: int, cond_idx: int, seed: int) -> tuple[int,
     return sample_count, means
 
 
+def _lab_first_trial_seed(study_json: dict[str, Any], cond_idx: int) -> int | None:
+    raw_conds = study_json.get("conditions")
+    if not isinstance(raw_conds, list) or not 0 <= cond_idx < len(raw_conds):
+        return None
+    cond = raw_conds[cond_idx]
+    trials = cond.get("trials") if isinstance(cond, dict) else None
+    if not isinstance(trials, list) or not trials or not isinstance(trials[0], dict):
+        return None
+    raw_s = trials[0].get("seed")
+    return raw_s if type(raw_s) is int and raw_s >= 0 else None
+
+
 def seed_summary_data(root: int, study: str, seed: int, condition: int | None = None) -> dict[str, Any]:
     if condition is not None and (type(condition) is not int or condition < 0):
         raise ValueError("condition must be a nonnegative integer")
@@ -360,12 +374,20 @@ def seed_summary_data(root: int, study: str, seed: int, condition: int | None = 
         if kind == "lab":
             study_json = _json(directory, "study.json", MAX_STUDY_JSON)
             eq_info, frames_info = extract_lab_study_seed_info(study_json, cond_idx, seed)
+            example_outlier = extract_lab_example_outliers(study_json, [cond_idx])[cond_idx]
+            example_seed = (
+                example_outlier["example_seed"]
+                if example_outlier is not None
+                else _lab_first_trial_seed(study_json, cond_idx)
+            )
             samples_count, metric_means = _read_lab_seed_means(directory, cond_idx, seed)
             return dict(
                 **base,
                 samples_count=samples_count,
                 equilibration=eq_info,
                 frames=frames_info,
+                example_outlier=example_outlier,
+                is_example_seed=example_seed is not None and seed == example_seed,
                 metric_means=metric_means,
             )
         raise ValueError("unsupported study_kind")
