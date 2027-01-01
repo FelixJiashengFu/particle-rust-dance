@@ -170,25 +170,50 @@ def _parse_condition_observables(raw_obs: Any, seeds: list[int]) -> dict[str, di
     return parsed
 
 
-def _project_condition_observable(
-    conditions: list[dict[str, Any]], column: str
-) -> list[dict[str, Any]] | None:
-    if not conditions:
-        return None
-    if not all(isinstance(c.get("observables"), dict) and column in c["observables"] for c in conditions):
-        return None
-    return [
-        dict(
-            condition_index=c["condition_index"],
-            params=c["params"],
-            runs=c["observables"][column]["runs"],
-            replicas=c["observables"][column]["replicas"],
-            ensemble_mean=c["observables"][column]["ensemble_mean"],
-            ensemble_sem=c["observables"][column]["ensemble_sem"],
-            within_chain_sem=c["observables"][column]["within_chain_sem"],
-        )
+def _has_condition_observable(conditions: list[Any], column: str) -> bool:
+    return any(
+        isinstance(c, dict) and isinstance(c.get("observables"), dict) and column in c["observables"]
         for c in conditions
-    ]
+    )
+
+
+def _project_condition_observable(
+    conditions: list[dict[str, Any]], column: str, *, known_present: bool = False
+) -> list[dict[str, Any]] | None:
+    if not conditions or not (known_present or _has_condition_observable(conditions, column)):
+        return None
+    projected: list[dict[str, Any]] = []
+    for c in conditions:
+        observables = c.get("observables")
+        if isinstance(observables, dict) and column in observables:
+            obs = observables[column]
+            projected.append(
+                dict(
+                    condition_index=c["condition_index"],
+                    params=c["params"],
+                    runs=obs["runs"],
+                    replicas=obs["replicas"],
+                    ensemble_mean=obs["ensemble_mean"],
+                    ensemble_sem=obs["ensemble_sem"],
+                    within_chain_sem=obs["within_chain_sem"],
+                )
+            )
+        else:
+            projected.append(
+                dict(
+                    condition_index=c["condition_index"],
+                    params=c["params"],
+                    available=False,
+                    status="unavailable",
+                    reason="skipped_incomplete_metric",
+                    runs=[],
+                    replicas=None,
+                    ensemble_mean=None,
+                    ensemble_sem=None,
+                    within_chain_sem=None,
+                )
+            )
+    return projected
 
 
 def _cut_runs(entry: dict[str, Any]) -> dict[str, Any]:
@@ -306,7 +331,9 @@ def _sampling_diagnostics_v2(
                 ],
                 **extra_meta,
             )
-        projected = _project_condition_observable(conditions, column)
+        projected = _project_condition_observable(
+            conditions, column, known_present=_has_condition_observable(raw_conds, column)
+        )
         if projected is not None:
             return dict(
                 study=study,

@@ -352,9 +352,40 @@ def assert_mcp_sweep_and_lab_multi_observable(case: unittest.TestCase, root: Pat
         case.assertEqual(len(temp_lab["conditions"]), 2)
         case.assertEqual(len(temp_lab["conditions"][1]["runs"]), 2)
 
-        # 4. Missing observable in one condition or nonexistent column raises ValueError
+        # 4. Partial observable projects available conditions and marks omitted ones unavailable
+        d2_lab = sampling_diagnostics_data(root_fd, "mcp-multi-lab", column="d2_min")
+        case.assertEqual(d2_lab["status"], "available")
+        case.assertEqual(d2_lab["column"], "d2_min")
+        case.assertEqual(len(d2_lab["conditions"]), 2)
+        c0, c1 = d2_lab["conditions"]
+        case.assertNotIn("observables", c0)
+        case.assertEqual(c0["condition_index"], 0)
+        case.assertEqual(c0["runs"], all_lab["conditions"][0]["observables"]["d2_min"]["runs"])
+        case.assertEqual(c0["replicas"], all_lab["conditions"][0]["observables"]["d2_min"]["replicas"])
+        case.assertEqual(
+            c0["ensemble_mean"], all_lab["conditions"][0]["observables"]["d2_min"]["ensemble_mean"]
+        )
+        case.assertEqual(c1["condition_index"], 1)
+        case.assertEqual(c1["params"], all_lab["conditions"][1]["params"])
+        case.assertIs(c1["available"], False)
+        case.assertEqual(c1["status"], "unavailable")
+        case.assertEqual(c1["reason"], "skipped_incomplete_metric")
+        case.assertEqual(c1["runs"], [])
+        case.assertIsNone(c1["replicas"])
+        case.assertIsNone(c1["ensemble_mean"])
+        case.assertIsNone(c1["ensemble_sem"])
+        case.assertIsNone(c1["within_chain_sem"])
+
+        d2_page = sampling_diagnostics_data(root_fd, "mcp-multi-lab", column="d2_min", offset=1, limit=1)
+        case.assertEqual(d2_page["column"], "d2_min")
+        case.assertEqual(len(d2_page["conditions"]), 1)
+        case.assertEqual(d2_page["conditions"][0]["condition_index"], 1)
+        case.assertIs(d2_page["conditions"][0]["available"], False)
+        case.assertEqual(d2_page["conditions"][0]["status"], "unavailable")
+        case.assertEqual(d2_page["conditions"][0]["reason"], "skipped_incomplete_metric")
+
         with case.assertRaises(ValueError):
-            sampling_diagnostics_data(root_fd, "mcp-multi-lab", column="d2_min")
+            sampling_diagnostics_data(root_fd, "mcp-multi-lab", column="nonexistent")
         with case.assertRaises(ValueError):
             sampling_diagnostics_data(root_fd, "mcp-multi-sweep", column="nonexistent")
 
