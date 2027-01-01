@@ -2,6 +2,7 @@
 //! bound to its current settings. External checks never run on unapplied edits.
 mod controls;
 mod map;
+mod map_a11y;
 mod preview;
 mod summary;
 #[cfg(test)]
@@ -11,6 +12,7 @@ use super::{export, FrameTarget, Series, Settings, Study};
 use crate::{
     ui::{
         file_dialog::{AsyncDialogRunner, DialogResult, FileDialogSpec},
+        glass,
         i18n::{Msg, UiLang},
         theme,
     },
@@ -330,42 +332,47 @@ impl Page {
     }
 
     pub fn show(&mut self, ui: &mut Ui, l: UiLang) -> Option<Action> {
+        let mut status_parts = Vec::new();
         if let Some(worker) = &self.jobs {
+            let processing = tr(
+                l,
+                "Processing data…",
+                "正在处理数据…",
+                "Traitement…",
+                "Berechnung…",
+                "Обробка даних…",
+            );
+            status_parts.push(processing);
             ui.horizontal_wrapped(|ui| {
                 ui.spinner();
-                ui.label(tr(
-                    l,
-                    "Processing data…",
-                    "正在处理数据…",
-                    "Traitement…",
-                    "Berechnung…",
-                    "Обробка даних…",
-                ));
+                ui.label(processing);
                 if worker.cancellable && ui.button(l.tr(Msg::LabStop)).clicked() {
                     worker.cancel.store(true, Ordering::Relaxed);
                 }
             });
         }
         if let Some(e) = &self.error {
-            ui.colored_label(theme::rose(), e);
+            let resp = ui.colored_label(theme::rose(), e);
+            glass::a11y_live_region(&resp, true, e);
         }
         if self
             .active
             .as_ref()
             .is_some_and(|a| Some(a.study.settings) != self.draft)
         {
-            ui.colored_label(
-                theme::amber(),
-                tr(
-                    l,
-                    "Showing the last result. Run analysis to apply the selection.",
-                    "图中显示上次计算结果。点击“开始分析”应用新选区和参数。",
-                    "Dernier résultat affiché. Relancer pour appliquer les modifications.",
-                    "Letztes Ergebnis. Änderungen mit neuer Analyse übernehmen.",
-                    "Показано попередній результат. Запустіть аналіз для оновлення.",
-                ),
+            let stale = tr(
+                l,
+                "Showing the last result. Run analysis to apply the selection.",
+                "图中显示上次计算结果。点击“开始分析”应用新选区和参数。",
+                "Dernier résultat affiché. Relancer pour appliquer les modifications.",
+                "Letztes Ergebnis. Änderungen mit neuer Analyse übernehmen.",
+                "Показано попередній результат. Запустіть аналіз для оновлення.",
             );
+            status_parts.push(stale);
+            ui.colored_label(theme::amber(), stale);
         }
+        let status_msg = status_parts.join(" ");
+        glass::a11y_live_status(ui, ui.make_persistent_id("landscape-status"), &status_msg);
         let height = ui.available_height();
         if ui.available_width() >= 860. {
             ui.horizontal_top(|ui| {

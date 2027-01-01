@@ -3,9 +3,9 @@ mod render;
 mod toolbar;
 pub(super) mod viewport;
 
-use super::{theme, tr, Settings, Study, UiLang};
+use super::{glass, map_a11y, theme, tr, Settings, Study, UiLang};
 use contours::{compute_contours, ContourSegment};
-use egui::{vec2, Color32, Key, Modifiers, Rect, Sense, TextureHandle, Ui};
+use egui::{vec2, Color32, Rect, Role, Sense, TextureHandle, Ui};
 use hive_analytics::landscape::{Region, Surface};
 use render::{
     bin_bounds, cell_value, colour, diverging_colour, draw_contours, legend, marginals_and_slices,
@@ -190,41 +190,6 @@ impl Map {
         }
     }
 
-    fn handle_keyboard(&mut self, ui: &Ui, resp: &egui::Response, s: &Surface) {
-        let active = resp.hovered() || resp.has_focus();
-        if !active || ui.ctx().text_edit_focused() {
-            return;
-        }
-        let step = ui.ctx().input_mut(|i| {
-            if i.consume_key(Modifiers::NONE, Key::ArrowRight) {
-                Some((1isize, 0isize))
-            } else if i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
-                Some((-1, 0))
-            } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
-                Some((0, 1))
-            } else if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
-                Some((0, -1))
-            } else {
-                None
-            }
-        });
-        if let Some((dx, dy)) = step {
-            let (x, y) = self.cursor.unwrap_or((0, 0));
-            let advance = |i: usize, d: isize, n: usize, periodic: bool| -> usize {
-                let next = i as isize + d;
-                if periodic {
-                    next.rem_euclid(n as isize) as usize
-                } else {
-                    next.clamp(0, n as isize - 1) as usize
-                }
-            };
-            self.cursor = Some((
-                advance(x, dx, s.x.bins, s.x.periodic),
-                advance(y, dy, s.y.bins, s.y.periodic),
-            ));
-        }
-    }
-
     fn pointer(
         &mut self,
         resp: &egui::Response,
@@ -262,7 +227,7 @@ impl Map {
         }
 
         // Passive pointer hover updates cursor when not actively drawing a region.
-        if self.origin.is_none() {
+        if self.origin.is_none() && resp.ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
             if let Some(hover) = resp.hover_pos().filter(|p| r.contains(*p)) {
                 self.cursor = Some(self.viewport.screen_to_bin(r, hover, s, false));
             }
@@ -307,14 +272,9 @@ impl Map {
 
     fn inspect(&mut self, ui: &mut Ui, study: &Study, areas: &Settings) {
         let s = &study.surface;
-        let (x, y) = self.cursor.get_or_insert_with(|| {
-            let k = s
-                .cells
-                .iter()
-                .position(|c| c.free_energy_kbt == Some(0.))
-                .unwrap_or(0);
-            (k % s.x.bins, k / s.x.bins)
-        });
+        let (x, y) = self
+            .cursor
+            .get_or_insert_with(|| map_a11y::default_cursor(s));
         *x = (*x).min(s.x.bins - 1);
         *y = (*y).min(s.y.bins - 1);
         let (ix, iy) = (*x, *y);
@@ -387,6 +347,19 @@ impl Map {
             let w = ui.available_width().min(770.);
             let h = (w * 0.86).clamp(260., 580.);
             let (outer, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click_and_drag());
+            let title = tr(
+                l,
+                "2D free-energy landscape",
+                "二维自由能面图",
+                "Paysage d’énergie libre 2D",
+                "2D-Freie-Energie-Landschaft",
+                "2D-ландшафт вільної енергії",
+            );
+            glass::a11y_label(
+                &resp,
+                Role::Canvas,
+                format!("{title} · {}", self.mode.symbol()),
+            );
             let r = Rect::from_min_max(outer.min + vec2(55., 44.), outer.max - vec2(45., 56.));
             if let Some(tex) = &self.texture {
                 ui.painter()
@@ -397,8 +370,11 @@ impl Map {
                     draw_contours(ui, r, self.viewport, segs);
                 }
             }
+            if resp.clicked() {
+                resp.request_focus();
+            }
             self.pointer(&resp, r, s, draft, edit);
-            self.handle_keyboard(ui, &resp, s);
+            map_a11y::handle_keyboard(ui, &resp, s, &mut self.cursor);
             marginals_and_slices(ui, s, r, self.viewport, self.cursor, self.trace_mode);
             let areas = if edit { &*draft } else { &study.settings };
             if areas.compare {
@@ -451,6 +427,14 @@ impl Map {
                 self.maximum
             };
             legend(ui, outer, self.mode, scale_max, capped);
+            let ring_painter = ui.painter_at(outer.expand(4.0));
+            glass::paint_focus_ring_rect(&ring_painter, &resp, outer, 6.0);
+            let live = if resp.has_focus() {
+                map_a11y::cursor_readout(self.cursor, s, value)
+            } else {
+                String::new()
+            };
+            glass::a11y_live_status(ui, resp.id.with("live_status"), &live);
             self.inspect(ui, study, areas);
             ui.weak(tr(
                 l,

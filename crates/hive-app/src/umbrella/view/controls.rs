@@ -127,16 +127,18 @@ impl Panel {
 
     fn grid(ui: &mut Ui, l: UiLang, s: &mut super::Settings, editable: bool) {
         ui.horizontal_wrapped(|ui| {
-            ui.strong(tr(
-                l,
-                "Coordinate",
-                "坐标单位",
-                "Coordonnée",
-                "Koordinate",
-                "Координата",
-            ));
+            let coord_id = ui
+                .strong(tr(
+                    l,
+                    "Coordinate",
+                    "坐标单位",
+                    "Coordonnée",
+                    "Koordinate",
+                    "Координата",
+                ))
+                .id;
             ui.add_enabled_ui(editable, |ui| {
-                egui::ComboBox::from_id_salt("cv-unit")
+                let combo = egui::ComboBox::from_id_salt("cv-unit")
                     .selected_text(s.unit)
                     .width(90.)
                     .show_ui(ui, |ui| {
@@ -144,6 +146,7 @@ impl Panel {
                             ui.selectable_value(&mut s.unit, unit, unit);
                         }
                     });
+                combo.response.labelled_by(coord_id);
             });
         });
         let speed = (s.max - s.min).abs().clamp(1e-12, 1e9) * 0.002;

@@ -217,3 +217,162 @@ fn both_workspace_pages_render_in_all_languages() {
         }
     }
 }
+
+#[test]
+fn tabs_expose_tab_roles_and_live_regions_for_pending_worker_and_error() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut focus = ModalFocusState::default();
+    let mut panel = Panel::new();
+    panel.poll(&ctx, UiLang::En);
+    idle(&mut panel, &ctx);
+
+    panel.draft.bins = panel.draft.bins.saturating_add(1);
+    panel.error = Some("Umbrella test error".into());
+    let (_tx, rx) = mpsc::channel();
+    panel.worker = Some(Worker {
+        rx,
+        cancel: Arc::new(AtomicBool::new(false)),
+        cancellable: true,
+    });
+
+    let mut lang = UiLang::En;
+    let mut out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280., 820.),
+            )),
+            ..Default::default()
+        },
+        |ui| {
+            panel.show(ui, &mut lang, &mut focus);
+        },
+    );
+    out.textures_delta.clear();
+    let update = out.platform_output.accesskit_update.unwrap();
+
+    for (label, expected_selected) in [
+        ("WHAM profiles", true),
+        ("2D landscape", false),
+        ("Sampling & validation", false),
+    ] {
+        let want_toggled = if expected_selected {
+            egui::accesskit::Toggled::True
+        } else {
+            egui::accesskit::Toggled::False
+        };
+        assert!(
+            update.nodes.iter().any(|(_, n)| {
+                n.role() == egui::Role::Tab
+                    && n.label() == Some(label)
+                    && n.toggled() == Some(want_toggled)
+            }),
+            "expected Role::Tab {label:?} with toggled={want_toggled:?}"
+        );
+    }
+
+    assert!(
+        update.nodes.iter().any(|(_, n)| {
+            n.role() == egui::Role::Status
+                && n.live() == Some(egui::accesskit::Live::Polite)
+                && n.label().is_some_and(|s| {
+                    s.contains("Calculating") && s.contains(UiLang::En.tr(Msg::EnergyPending))
+                })
+        }),
+        "expected polite Role::Status live region for worker and pending warning"
+    );
+    assert!(
+        update.nodes.iter().any(|(_, n)| {
+            n.role() == egui::Role::Alert
+                && n.live() == Some(egui::accesskit::Live::Assertive)
+                && n.label() == Some("Umbrella test error")
+        }),
+        "expected assertive Role::Alert live region for umbrella error banner"
+    );
+}
+
+#[test]
+fn unlinked_controls_expose_programmatic_labels() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut focus = ModalFocusState::default();
+    let mut panel = Panel::new();
+    panel.poll(&ctx, UiLang::En);
+    idle(&mut panel, &ctx);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 900.));
+
+    let mut run_panel = |panel: &mut Panel| {
+        let mut lang = UiLang::En;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                panel.show(ui, &mut lang, &mut focus);
+            },
+        );
+        out.textures_delta.clear();
+        out.platform_output.accesskit_update.unwrap()
+    };
+
+    // 1. cv-unit ComboBox linked to "Coordinate"
+    let wham_update = run_panel(&mut panel);
+    let label_for = |update: &egui::accesskit::TreeUpdate, node: &egui::accesskit::Node| {
+        node.labelled_by()
+            .iter()
+            .find_map(|id| {
+                update
+                    .nodes
+                    .iter()
+                    .find(|(nid, _)| nid == id)
+                    .and_then(|(_, n)| n.value().or_else(|| n.label()))
+            })
+            .map(ToOwned::to_owned)
+    };
+    let wham_combos: Vec<_> = wham_update
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == egui::Role::ComboBox)
+        .map(|(_, n)| (n.label().map(str::to_owned), label_for(&wham_update, n)))
+        .collect();
+    assert!(
+        wham_combos
+            .iter()
+            .any(|(lbl, lby)| lby.as_deref() == Some("Coordinate")
+                || lbl.as_deref() == Some("Coordinate")),
+        "cv-unit ComboBox should be labelled_by Coordinate; combos={wham_combos:?}"
+    );
+
+    // 2. Tools tab: umbrella-task ComboBox, conditional Last step DragValue, and study-case ComboBox
+    panel.tab = Tab::Tools;
+    let tools_update = run_panel(&mut panel);
+    assert!(
+        tools_update.nodes.iter().any(|(_, n)| {
+            n.role() == egui::Role::ComboBox
+                && label_for(&tools_update, n).as_deref() == Some("Research task")
+        }),
+        "umbrella-task ComboBox should be labelled_by Research task"
+    );
+
+    panel.tools.choose_distance_with_stop_for_test(1000);
+    let dist_update = run_panel(&mut panel);
+    assert!(
+        dist_update
+            .nodes
+            .iter()
+            .any(|(_, n)| n.role() == egui::Role::SpinButton && n.label() == Some("Last step")),
+        "conditional Last step DragValue should expose accessible label"
+    );
+
+    panel.tools.choose_study_for_test();
+    let study_update = run_panel(&mut panel);
+    assert!(
+        study_update
+            .nodes
+            .iter()
+            .any(|(_, n)| n.role() == egui::Role::ComboBox && n.label() == Some("Study case")),
+        "study-case ComboBox should expose accessible label"
+    );
+}

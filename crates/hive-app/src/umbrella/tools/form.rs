@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::glass;
 use egui::{ComboBox, DragValue};
 
 fn number(ui: &mut Ui, title: &str, value: DragValue<'_>) {
@@ -15,12 +16,13 @@ fn limit(ui: &mut Ui, label: &str, v: &mut Option<f64>, default: f64, max: f64) 
             *v = active.then_some(default);
         }
         if let Some(value) = v {
-            ui.add(
+            let resp = ui.add(
                 DragValue::new(value)
                     .range(0.0..=max)
                     .speed(0.001)
                     .max_decimals(6),
             );
+            glass::a11y_name(&resp, label);
         }
     });
 }
@@ -37,7 +39,7 @@ impl Tools {
         card_frame(false)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.strong(tr(
+                let task_label = ui.strong(tr(
                     l,
                     "Research task",
                     "科研任务",
@@ -46,7 +48,7 @@ impl Tools {
                     "Наукове завдання",
                 ));
                 let task = &mut self.options.task;
-                ComboBox::from_id_salt("umbrella-task")
+                let combo = ComboBox::from_id_salt("umbrella-task")
                     .height(380.)
                     .width(ui.available_width())
                     .selected_text(task.title(l))
@@ -55,6 +57,7 @@ impl Tools {
                             ui.selectable_value(task, item, item.title(l));
                         }
                     });
+                combo.response.labelled_by(task_label.id);
                 ui.add_space(7.);
                 let available = match self.options.task {
                     Task::Pair | Task::Well => {
@@ -277,24 +280,23 @@ impl Tools {
         );
         ui.horizontal_wrapped(|ui| {
             let mut stop = s.stop.is_some();
-            if ui
-                .checkbox(
-                    &mut stop,
-                    tr(
-                        l,
-                        "Last step",
-                        "最后一步",
-                        "Dernier pas",
-                        "Letzter Schritt",
-                        "Останній крок",
-                    ),
-                )
-                .changed()
-            {
+            let last_step_label = tr(
+                l,
+                "Last step",
+                "最后一步",
+                "Dernier pas",
+                "Letzter Schritt",
+                "Останній крок",
+            );
+            let cb = ui.checkbox(&mut stop, last_step_label);
+            if cb.changed() {
                 s.stop = stop.then_some(s.start.saturating_add(1000));
             }
             if let Some(end) = &mut s.stop {
-                ui.add(DragValue::new(end).range(s.start..=u64::MAX));
+                let resp = ui
+                    .add(DragValue::new(end).range(s.start..=u64::MAX))
+                    .labelled_by(cb.id);
+                glass::a11y_name(&resp, last_step_label);
             }
         });
         ui.weak(tr(
@@ -412,7 +414,7 @@ impl Tools {
             "Alle vier Fälle",
             "Усі чотири",
         );
-        ComboBox::from_id_salt("study-case")
+        let case_combo = ComboBox::from_id_salt("study-case")
             .selected_text(s.case.unwrap_or(all))
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut s.case, None, all);
@@ -420,6 +422,17 @@ impl Tools {
                     ui.selectable_value(&mut s.case, Some(item), item);
                 }
             });
+        glass::a11y_name(
+            &case_combo.response,
+            tr(
+                l,
+                "Study case",
+                "研究算例",
+                "Cas d’étude",
+                "Studienfall",
+                "Випадок дослідження",
+            ),
+        );
         ui.checkbox(
             &mut s.reuse,
             tr(

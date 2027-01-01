@@ -1,6 +1,9 @@
 //! Two vertically aligned panels share the same CV axis with zoom, pan, and histogram overlays.
-use super::{baseline::Baseline, chart_input, display, num, theme, Bin, Results, ResultsInput};
-use egui::{pos2, vec2, Align2, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui};
+use super::{
+    baseline::Baseline, chart_input, display, num, theme, tr, Bin, Results, ResultsInput, UiLang,
+};
+use crate::ui::glass;
+use egui::{pos2, vec2, Align2, FontId, Painter, Pos2, Rect, Role, Sense, Shape, Stroke, Ui};
 
 pub(super) struct Plot {
     pub(super) panel: Rect,
@@ -412,8 +415,31 @@ fn build_plot(
     (plot, vis, show_win_hists)
 }
 
+fn chart_label(lang: UiLang, probability: bool) -> &'static str {
+    if probability {
+        tr(
+            lang,
+            "WHAM probability profile",
+            "WHAM 概率分布曲线",
+            "Profil de probabilité WHAM",
+            "WHAM-Wahrscheinlichkeitsprofil",
+            "Профіль імовірності WHAM",
+        )
+    } else {
+        tr(
+            lang,
+            "WHAM free-energy profile",
+            "WHAM 自由能曲线",
+            "Profil d’énergie libre WHAM",
+            "WHAM-Freie-Energie-Profil",
+            "Профіль вільної енергії WHAM",
+        )
+    }
+}
+
 pub(super) fn show(
     ui: &mut Ui,
+    lang: UiLang,
     results: &mut Results,
     input: &ResultsInput<'_>,
     bins: &[Bin],
@@ -422,6 +448,11 @@ pub(super) fn show(
     let width = ui.available_width().max(130.);
     let height = (width * 0.34).clamp(230., 307.);
     let (r, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
+    glass::a11y_label(
+        &response,
+        Role::Canvas,
+        chart_label(lang, results.probability),
+    );
     if !ui.is_rect_visible(r) {
         return;
     }
@@ -430,6 +461,7 @@ pub(super) fn show(
     chart_input::handle_interaction(ui, &response, &plot, results, bins, vis);
     let inspect = response
         .hover_pos()
+        .filter(|_| !response.has_focus())
         .map_or(results.cursor, |pos| plot.index_at(pos.x, bins));
     let b = bins[inspect];
     let readout = format!(
@@ -439,7 +471,13 @@ pub(super) fn show(
         display(b.probability),
         b.count
     );
-    crate::ui::glass::accessible_popover_text(ui, &response, &readout);
+    glass::accessible_popover_text(ui, &response, &readout);
+    let live = if response.has_focus() {
+        readout.as_str()
+    } else {
+        ""
+    };
+    glass::a11y_live_status(ui, response.id.with("live_status"), live);
     plot.axes(unit);
     plot.bands(results, bins, vis);
     if show_win_hists {

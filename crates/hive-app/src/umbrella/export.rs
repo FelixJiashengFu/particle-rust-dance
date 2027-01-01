@@ -190,10 +190,9 @@ pub(super) fn write(
     fs::create_dir(&stage)?;
     write_tables(&stage, profile, bootstrap)?;
     let payload = serde_json::to_string(&report)?;
-    fs::write(
-        stage.join("index.html"),
-        HTML.replace("__WHAM_DATA__", &payload.replace('<', "\\u003c")),
-    )?;
+    let escaped = crate::report::escape_json_for_html(&payload);
+    let html = crate::report::render_static_report(HTML, "__WHAM_DATA__", &escaped)?;
+    fs::write(stage.join("index.html"), html)?;
     fs::write(stage.join("profile.json"), payload)?;
     let (units, length_unit, energy_unit) = match args.unit.as_str() {
         "nm" | "angstrom" => ("physical", Some(args.unit.clone()), Some("kBT".to_string())),

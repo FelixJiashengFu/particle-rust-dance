@@ -6,21 +6,23 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Free-energy landscape · Particle/Dance</title>
 <style>
+__HIVE_REPORT_A11Y_CSS__
 :root{--ink:#142e3d;--muted:#536b75;--line:#d8e2e2;--sea:#006e6c;--wash:#f0f6f5;--paper:white}
 *{box-sizing:border-box}
 body{margin:0;background:var(--wash);color:var(--ink);font:15px/1.48 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
 header{background:#123242;color:white}
-nav,main{max-width:1192px;margin:auto;padding:0 28px}
+nav,main,footer{max-width:1192px;margin:auto;padding:0 28px}
 nav,.row,.modes,.legend,.note{display:flex;align-items:center;gap:12px}
 nav{min-height:57px;font-weight:650;letter-spacing:.02em}
 nav small{font-weight:400;color:#b1d0d3;margin-right:auto}
-button{font:inherit;font-size:13px;border:1px solid var(--line);border-radius:6px;padding:7px 12px;cursor:pointer;color:inherit;background:var(--paper)}
+button{font:inherit;font-size:13px;border:1px solid var(--a11y-control-border);border-radius:6px;padding:7px 12px;cursor:pointer;color:inherit;background:var(--paper)}
 button:hover{background:var(--wash)}
 button[aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
-button:focus-visible,canvas:focus-visible,summary:focus-visible{outline:3px solid #dd8614;outline-offset:3px}
 nav button{background:none;border-color:#73939b;margin-left:auto}
 nav button:hover{background:#204855}
-main{padding-block:27px 42px}
+nav button:focus-visible{outline-color:#f2a23a}
+main{padding-block:27px 14px}
+footer{padding-bottom:42px}
 h1,h2,h3,p,dl,dd{margin:0}
 h1{font-size:clamp(24px,3vw,34px);font-weight:630;line-height:1.25;letter-spacing:-.025em}
 h2{font-size:17px;font-weight:650}
@@ -74,7 +76,7 @@ code{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
  aside:has(#compare[hidden]){grid-template-columns:1fr}
 }
 @media(max-width:590px){
- main,nav{padding-inline:14px}main{padding-top:18px}nav small{display:none}
+ main,nav,footer{padding-inline:14px}main{padding-top:18px}nav small{display:none}
  .stats,.diagnostics{grid-template-columns:1fr 1fr}
  aside{grid-template-columns:1fr}.stats dd{font-size:21px}article,section,details{padding:13px}
  .modes button{padding-inline:8px}canvas{aspect-ratio:1}.legend{gap:5px}
@@ -156,6 +158,8 @@ Particle/Dance <small id="version"></small><button id="language">中文</button>
 <ul id="warnings"></ul>
 <p data-zh="Kish 有效样本量衡量权重是否集中，未校正时间相关性。前后半程比较取等长的首尾两段，奇数长度时跳过中间一帧。总变差距离范围为 0 到 1。即使两段分布一致，也不能证明已经达到平衡。">Kish ESS measures weight concentration and does not correct for time correlation. Total variation ranges from 0 to 1 and compares equal halves, dropping the middle row for odd lengths. Agreement alone cannot establish equilibrium.</p>
 </section>
+</main>
+<footer>
 <details>
 <summary data-zh="计算方法与来源">Methods and provenance</summary>
 <p data-zh="每格概率为该格权重之和除以所有权重之和。相对自由能为 −ln(P/Pmax)，单位 kBT。等宽分箱，不做插值、平滑、伪计数或几何修正。每格有效样本量为 (Σw)²/Σw²。连通性只考虑共边的正权重网格，跨周期边界的相邻网格也计入。">Each probability is the bin weight divided by total weight. Relative free energy is −ln(P/Pmax) in kBT. Equal-width bins use no smoothing, interpolation, pseudocounts or geometric correction. Weight ESS is (Σw)²/Σw². Components connect positive-weight cells sharing an edge, including across periodic seams.</p>
@@ -163,7 +167,7 @@ Particle/Dance <small id="version"></small><button id="language">中文</button>
 <p id="selection"></p>
 <code id="hash"></code>
 </details>
-</main>
+</footer>
 <script id="data" type="application/json">__LANDSCAPE_DATA__</script>
 <script>
 "use strict";

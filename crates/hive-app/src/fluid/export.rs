@@ -199,11 +199,9 @@ impl Stage {
         let config_yml = serialize_yaml_config(cfg)?;
         let config_sha256 = sha256_hex(config_yml.as_bytes());
         fs::write(self.path("config.yml"), config_yml)?;
-        let payload = serde_json::to_string(report)?.replace('<', "\\u003c");
-        fs::write(
-            self.path("index.html"),
-            HTML.replace("__REPORT__", &payload),
-        )?;
+        let payload = crate::report::serialize_json_for_html(report)?;
+        let html = crate::report::render_static_report(HTML, "__REPORT__", &payload)?;
+        fs::write(self.path("index.html"), html)?;
         let name = if cfg.name.is_empty() {
             report.title.en.clone()
         } else {

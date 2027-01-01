@@ -206,7 +206,21 @@ pub(super) fn handle_interaction(
             results.anchor = Some(i);
         }
     }
+    if response.clicked() || response.secondary_clicked() {
+        response.request_focus();
+    }
     if response.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                response.id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    escape: true,
+                    tab: false,
+                },
+            );
+        });
         ui.input_mut(|input| {
             if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
                 results.cursor = results.cursor.saturating_sub(1).clamp(vis.0, vis.1);
