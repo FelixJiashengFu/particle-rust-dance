@@ -45,6 +45,73 @@ struct System {
 static_assert(sizeof(Particle) == 64 && sizeof(Species) == 144 && sizeof(Pair) == 256,
               "hive-core layout");
 static_assert(sizeof(Uniform) == 176 && sizeof(Wave) == 64 && sizeof(System) == 16 * 8, "uniform layout");
+#define CHECK_OFFSET(T, field, expected) \
+    static_assert(__INTADDR__(&(((T *)0)->field)) == (expected), "ABI offset mismatch: " #T "." #field)
+CHECK_OFFSET(Particle, pos, 0);
+CHECK_OFFSET(Particle, vel, 16);
+CHECK_OFFSET(Particle, force, 32);
+CHECK_OFFSET(Particle, meta, 48);
+CHECK_OFFSET(Species, color, 0);
+CHECK_OFFSET(Species, phys, 16);
+CHECK_OFFSET(Species, convert, 32);
+CHECK_OFFSET(Species, rate, 48);
+CHECK_OFFSET(Species, gravity, 64);
+CHECK_OFFSET(Species, electric, 80);
+CHECK_OFFSET(Species, magnetic, 96);
+CHECK_OFFSET(Species, vortex, 112);
+CHECK_OFFSET(Species, trap, 128);
+CHECK_OFFSET(Pair, meta, 0);
+CHECK_OFFSET(Pair, lj, 16);
+CHECK_OFFSET(Pair, morse, 32);
+CHECK_OFFSET(Pair, ta, 48);
+CHECK_OFFSET(Pair, tb, 64);
+CHECK_OFFSET(Pair, yuk, 80);
+CHECK_OFFSET(Pair, harm, 96);
+CHECK_OFFSET(Pair, mie, 112);
+CHECK_OFFSET(Pair, buck, 128);
+CHECK_OFFSET(Pair, gauss, 144);
+CHECK_OFFSET(Pair, sw2, 160);
+CHECK_OFFSET(Pair, sw3, 176);
+CHECK_OFFSET(Pair, swa, 192);
+CHECK_OFFSET(Pair, bond, 208);
+CHECK_OFFSET(Pair, color, 224);
+CHECK_OFFSET(Pair, coul, 240);
+CHECK_OFFSET(Uniform, grid, 0);
+CHECK_OFFSET(Uniform, count, 16);
+CHECK_OFFSET(Uniform, modes, 32);
+CHECK_OFFSET(Uniform, flags, 48);
+CHECK_OFFSET(Uniform, box, 64);
+CHECK_OFFSET(Uniform, step, 80);
+CHECK_OFFSET(Uniform, thermo, 96);
+CHECK_OFFSET(Uniform, wall, 112);
+CHECK_OFFSET(Uniform, brush, 128);
+CHECK_OFFSET(Uniform, tool, 144);
+CHECK_OFFSET(Uniform, dynamics, 160);
+CHECK_OFFSET(Wave, x, 0);
+CHECK_OFFSET(Wave, y, 8);
+CHECK_OFFSET(Wave, z, 16);
+CHECK_OFFSET(Wave, energy, 24);
+CHECK_OFFSET(Wave, virial, 32);
+CHECK_OFFSET(Wave, self_e, 40);
+CHECK_OFFSET(Wave, self_v, 48);
+CHECK_OFFSET(Wave, pad, 56);
+CHECK_OFFSET(System, p, 0);
+CHECK_OFFSET(System, aux, 8);
+CHECK_OFFSET(System, pairs, 16);
+CHECK_OFFSET(System, species, 24);
+CHECK_OFFSET(System, triplets, 32);
+CHECK_OFFSET(System, heads, 40);
+CHECK_OFFSET(System, next, 48);
+CHECK_OFFSET(System, order, 56);
+CHECK_OFFSET(System, ranges, 64);
+CHECK_OFFSET(System, total, 72);
+CHECK_OFFSET(System, virial, 80);
+CHECK_OFFSET(System, stats, 88);
+CHECK_OFFSET(System, steps, 96);
+CHECK_OFFSET(System, extra, 104);
+CHECK_OFFSET(System, waves, 112);
+CHECK_OFFSET(System, density, 120);
+#undef CHECK_OFFSET
 
 GPU V v3(float a, float b, float c) {
     return make_float3(a, b, c);

@@ -1,3 +1,6 @@
+mod layout;
+mod unit;
+
 use super::super::{EngineChoice, Live, Solver, DEMO};
 use super::*;
 use hive_core::{builtin_presets, parse_yaml_config};
@@ -105,10 +108,25 @@ fn cuda_rejects_an_incompatible_transfer_before_changing_the_frame() {
 }
 
 #[test]
-fn cuda_cancelled_initialization_does_not_own_or_rewind_the_source() {
-    if std::env::var_os("HIVE_TEST_CUDA").is_none() {
+fn cuda_unavailable_device_keeps_running_the_original_solver() {
+    let cfg = parse_yaml_config(DEMO).unwrap();
+    let Ok(gpu) = GpuSimulation::new_headless(&cfg, 42) else {
         return;
-    }
+    };
+    let mut live = Live::new(gpu);
+    live.step(21).unwrap();
+    let before = live.gpu.engine_state().unwrap();
+    let error = live.select(EngineChoice::Cuda, None).unwrap_err();
+    eprintln!("Expected CUDA selection rejection: {error:#}");
+    check_frame(&before, &live.gpu.engine_state().unwrap());
+    assert_eq!(live.current(), EngineChoice::Native);
+    live.step(2).unwrap();
+    assert_eq!(live.gpu.step_count(), 23);
+}
+
+#[test]
+#[ignore = "requires NVIDIA GPU"]
+fn cuda_cancelled_initialization_does_not_own_or_rewind_the_source() {
     let cfg = parse_yaml_config(DEMO).unwrap();
     let mut live = Live::new(GpuSimulation::new_headless(&cfg, 42).unwrap());
     live.step(6).unwrap();
@@ -125,10 +143,8 @@ fn cuda_cancelled_initialization_does_not_own_or_rewind_the_source() {
 }
 
 #[test]
+#[ignore = "requires NVIDIA GPU"]
 fn cuda_handoff_distribution() {
-    if std::env::var_os("HIVE_TEST_SWITCH_TIMES").is_none() {
-        return;
-    }
     for side in [6u32, 10, 16, 20] {
         let mut cfg = parse_yaml_config(DEMO).unwrap();
         let n = side.pow(3);
@@ -146,16 +162,16 @@ fn cuda_handoff_distribution() {
             live.step(4).unwrap();
             let step = live.gpu.step_count();
             assert_eq!(step, 20 + 8 * (cycle + 1));
-            eprintln!("SWITCH_DISTRIBUTION n={n} cycle={cycle} in_ms={t:.6} back_ms={back:.6} step={step}");
+            eprintln!(
+                "SWITCH_DISTRIBUTION n={n} cycle={cycle} in_ms={t:.6} back_ms={back:.6} step={step}"
+            );
         }
     }
 }
 
 #[test]
+#[ignore = "requires NVIDIA GPU"]
 fn cuda_special_dynamics_preserve_the_clock_and_model_state() {
-    if std::env::var_os("HIVE_TEST_CUDA").is_none() {
-        return;
-    }
     let mut gpu = GpuSimulation::new_headless(&parse_yaml_config(DEMO).unwrap(), 42).unwrap();
     for name in [
         "fire-quench",
@@ -237,27 +253,8 @@ fn cuda_special_dynamics_preserve_the_clock_and_model_state() {
 }
 
 #[test]
-fn cuda_unavailable_device_keeps_running_the_original_solver() {
-    if std::env::var_os("HIVE_TEST_MISSING_CUDA").is_none() {
-        return;
-    }
-    let cfg = parse_yaml_config(DEMO).unwrap();
-    let mut live = Live::new(GpuSimulation::new_headless(&cfg, 42).unwrap());
-    live.step(21).unwrap();
-    let before = live.gpu.engine_state().unwrap();
-    let error = live.select(EngineChoice::Cuda, None).unwrap_err();
-    eprintln!("Expected CUDA selection rejection: {error:#}");
-    check_frame(&before, &live.gpu.engine_state().unwrap());
-    assert_eq!(live.current(), EngineChoice::Native);
-    live.step(2).unwrap();
-    assert_eq!(live.gpu.step_count(), 23);
-}
-
-#[test]
+#[ignore = "requires NVIDIA GPU"]
 fn cuda_each_preset_round_trips_and_advances() {
-    if std::env::var_os("HIVE_TEST_CUDA").is_none() {
-        return;
-    }
     let mut gpu = GpuSimulation::new_headless(&parse_yaml_config(DEMO).unwrap(), 42).unwrap();
     for preset in builtin_presets() {
         let cfg = parse_yaml_config(preset.yaml).unwrap();
@@ -314,10 +311,8 @@ fn cuda_each_preset_round_trips_and_advances() {
 }
 
 #[test]
+#[ignore = "requires NVIDIA GPU"]
 fn cuda_deterministic_batches_and_restored_periodic_displacements() {
-    if std::env::var_os("HIVE_TEST_CUDA").is_none() {
-        return;
-    }
     for compensated in [false, true] {
         let mut cfg = parse_yaml_config(DEMO).unwrap();
         cfg.simulation.compensated_drift = compensated;
@@ -347,10 +342,8 @@ fn cuda_deterministic_batches_and_restored_periodic_displacements() {
 }
 
 #[test]
+#[ignore = "requires NVIDIA GPU"]
 fn cuda_live_edited_frame_is_never_replaced_by_a_stale_device_copy() {
-    if std::env::var_os("HIVE_TEST_CUDA").is_none() {
-        return;
-    }
     let cfg = parse_yaml_config(DEMO).unwrap();
     let mut live = Live::new(GpuSimulation::new_headless(&cfg, 42).unwrap());
     handover(&mut live, EngineChoice::Cuda, None);
@@ -377,10 +370,8 @@ fn cuda_live_edited_frame_is_never_replaced_by_a_stale_device_copy() {
 }
 
 #[test]
+#[ignore = "requires NVIDIA GPU"]
 fn cuda_all_four_gpu_solvers_share_one_uninterrupted_run() {
-    if std::env::var_os("HIVE_TEST_FOUR_GPU").is_none() {
-        return;
-    }
     let path = std::env::var_os("HIVE_ENGINE_TEST_PYTHON").unwrap();
     let cfg = parse_yaml_config(DEMO).unwrap();
     let mut live = Live::new(GpuSimulation::new_headless(&cfg, 42).unwrap());
