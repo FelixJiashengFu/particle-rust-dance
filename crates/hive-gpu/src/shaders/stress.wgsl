@@ -108,10 +108,10 @@ fn particle_stress(id: u32) -> SymmetricTensor {
                     var response = 0.0;
                     if ((flags & PAIR_COORDINATION) != 0u) {
                         z_j = aux[j].unwrapped_local.w;
-                        response = bitcast<f32>(p.p_meta.w) + bitcast<f32>(particles[j].p_meta.w);
+                        response = particle_response_slope(p) + particle_response_slope(particles[j]);
                     }
-                    if ((PAIR_PRECISION & 16u) != 0u && (flags & PAIR_SUTTON_CHEN) != 0u) {
-                        response = bitcast<f32>(p.p_meta.w) + bitcast<f32>(particles[j].p_meta.w);
+                    if ((PAIR_PRECISION & PAIR_PRECISION_METALS) != 0u && (flags & PAIR_SUTTON_CHEN) != 0u) {
+                        response = particle_response_slope(p) + particle_response_slope(particles[j]);
                     }
                     let force = eval_pairwise(pair_idx, flags, r, vec2<f32>(local, z_j), response, max_force).y;
                     // Each pair is met from both sides.

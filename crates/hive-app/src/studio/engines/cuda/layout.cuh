@@ -45,6 +45,84 @@ struct System {
 static_assert(sizeof(Particle) == 64 && sizeof(Species) == 144 && sizeof(Pair) == 256,
               "hive-core layout");
 static_assert(sizeof(Uniform) == 176 && sizeof(Wave) == 64 && sizeof(System) == 16 * 8, "uniform layout");
+#ifndef offsetof
+#define offsetof(T, field) __INTADDR__(&((T *)0)->field)
+#endif
+#define ASSERT_OFFSET(T, field, expected) \
+    static_assert(offsetof(T, field) == (expected), #T "." #field " offset mismatch")
+ASSERT_OFFSET(Particle, pos, 0);
+ASSERT_OFFSET(Particle, vel, 16);
+ASSERT_OFFSET(Particle, force, 32);
+ASSERT_OFFSET(Particle, meta, 48);
+
+ASSERT_OFFSET(Species, color, 0);
+ASSERT_OFFSET(Species, phys, 16);
+ASSERT_OFFSET(Species, convert, 32);
+ASSERT_OFFSET(Species, rate, 48);
+ASSERT_OFFSET(Species, gravity, 64);
+ASSERT_OFFSET(Species, electric, 80);
+ASSERT_OFFSET(Species, magnetic, 96);
+ASSERT_OFFSET(Species, vortex, 112);
+ASSERT_OFFSET(Species, trap, 128);
+
+ASSERT_OFFSET(Pair, meta, 0);
+ASSERT_OFFSET(Pair, lj, 16);
+ASSERT_OFFSET(Pair, morse, 32);
+ASSERT_OFFSET(Pair, ta, 48);
+ASSERT_OFFSET(Pair, tb, 64);
+ASSERT_OFFSET(Pair, yuk, 80);
+ASSERT_OFFSET(Pair, harm, 96);
+ASSERT_OFFSET(Pair, mie, 112);
+ASSERT_OFFSET(Pair, buck, 128);
+ASSERT_OFFSET(Pair, gauss, 144);
+ASSERT_OFFSET(Pair, sw2, 160);
+ASSERT_OFFSET(Pair, sw3, 176);
+ASSERT_OFFSET(Pair, swa, 192);
+ASSERT_OFFSET(Pair, bond, 208);
+ASSERT_OFFSET(Pair, color, 224);
+ASSERT_OFFSET(Pair, coul, 240);
+
+ASSERT_OFFSET(Uniform, grid, 0);
+ASSERT_OFFSET(Uniform, count, 16);
+ASSERT_OFFSET(Uniform, modes, 32);
+ASSERT_OFFSET(Uniform, flags, 48);
+ASSERT_OFFSET(Uniform, box, 64);
+ASSERT_OFFSET(Uniform, step, 80);
+ASSERT_OFFSET(Uniform, thermo, 96);
+ASSERT_OFFSET(Uniform, wall, 112);
+ASSERT_OFFSET(Uniform, brush, 128);
+ASSERT_OFFSET(Uniform, tool, 144);
+ASSERT_OFFSET(Uniform, dynamics, 160);
+#undef ASSERT_OFFSET
+
+// Typed accessors for overloaded lanes and 3x compensated aux indexing (matching `hive-core::gpu_types`).
+GPU float particle_response_slope(const Particle &p) {
+    return __uint_as_float(p.meta.w);
+}
+GPU U32 particle_encode_response_slope(float slope) {
+    return __float_as_uint(slope);
+}
+GPU float species_electrostatic_self_energy(const Species &s) {
+    return s.rate.y;
+}
+GPU float species_vortex_inward_pull(const Species &s) {
+    return s.gravity.w;
+}
+GPU float species_magnetic_rotation_charge(const Species &s) {
+    return s.magnetic.w;
+}
+GPU F pair_sutton_chen_params(const Pair &p) {
+    return p.ta;
+}
+GPU float pair_sutton_chen_strength(const Pair &p) {
+    return p.tb.x;
+}
+GPU U32 aux_wrapped_residual_index(U32 count, U32 id) {
+    return count + 2u * id;
+}
+GPU U32 aux_unwrapped_residual_index(U32 count, U32 id) {
+    return count + 2u * id + 1u;
+}
 
 GPU V v3(float a, float b, float c) {
     return make_float3(a, b, c);
@@ -134,7 +212,7 @@ GPU float image(float a, float b, float edge, bool robust) {
 GPU V delta(V a, V b, const Uniform &u) {
     if (u.count.w)
         return v3(a.x - b.x, a.y - b.y, u.count.z ? a.z - b.z : 0.f);
-    bool robust = (u.flags.z & 4u) != 0;
+    bool robust = (u.flags.z & SIM_FLAG_COMPENSATED_DRIFT) != 0;
     return v3(image(a.x, b.x, u.box.x, robust), image(a.y, b.y, u.box.y, robust),
               u.count.z ? image(a.z, b.z, u.box.z, robust) : 0.f);
 }

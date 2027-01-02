@@ -34,8 +34,8 @@
         force.z = 0.0;
     }
 
-    let compensated = EXTENDED_DRIFT && (uniforms.flags.z & 4u) != 0u;
-    let rotate = EXTENDED_DRIFT && (uniforms.flags.z & 8u) != 0u;
+    let compensated = EXTENDED_DRIFT && (uniforms.flags.z & SIM_FLAG_COMPENSATED_DRIFT) != 0u;
+    let rotate = EXTENDED_DRIFT && (uniforms.flags.z & SIM_FLAG_MAGNETIC_ROTATION) != 0u;
     if (compensated) {
         pos = vec3<f32>(0.0);
     }
@@ -95,12 +95,13 @@
     // With compensation the variable pos holds just the two accumulated drifts.
     let raw_disp = pos - old_pos;
     var unwrapped = a_data.unwrapped_local.xyz + raw_disp;
-    let index = uniforms.counts.x + 2u * id;
+    let wrapped_idx = aux_wrapped_residual_index(uniforms.counts.x, id);
+    let unwrapped_idx = aux_unwrapped_residual_index(uniforms.counts.x, id);
     var error = vec3<f32>(0.0);
     var continuous_error = vec3<f32>(0.0);
     if (compensated) {
-        let x = add_drift(old_pos, pos, aux[index].unwrapped_local.xyz);
-        let u = add_drift(a_data.unwrapped_local.xyz, pos, aux[index + 1u].unwrapped_local.xyz);
+        let x = add_drift(old_pos, pos, aux[wrapped_idx].unwrapped_local.xyz);
+        let u = add_drift(a_data.unwrapped_local.xyz, pos, aux[unwrapped_idx].unwrapped_local.xyz);
         error = x.error;
         continuous_error = u.error;
         pos = x.value;
@@ -156,8 +157,8 @@
             error = select(error, vec3<f32>(0.0), predicted != pos);
             continuous_error = error;
         }
-        aux[index].unwrapped_local = vec4<f32>(error, 0.0);
-        aux[index + 1u].unwrapped_local = vec4<f32>(continuous_error, 0.0);
+        aux[wrapped_idx].unwrapped_local = vec4<f32>(error, 0.0);
+        aux[unwrapped_idx].unwrapped_local = vec4<f32>(continuous_error, 0.0);
     }
 
     p.pos_radius = vec4<f32>(pos, p.pos_radius.w);

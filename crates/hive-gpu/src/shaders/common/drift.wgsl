@@ -13,9 +13,11 @@ override EXTENDED_DRIFT: bool = false;
 fn drift(v: ptr<function, vec3<f32>>, h: f32, inv_mass: f32, kind: u32) -> vec3<f32> {
     let initial = *v;
     if (kind >= uniforms.counts.y) { return h * initial; }
-    let field = species[kind].magnetic_vec;
-    if (field.w == 0.0) { return h * initial; }
-    let t = (field.xyz * field.w) * (0.5 * h * inv_mass);
+    let sp = species[kind];
+    let field = sp.magnetic_vec;
+    let charge = species_magnetic_rotation_charge(sp);
+    if (charge == 0.0) { return h * initial; }
+    let t = (field.xyz * charge) * (0.5 * h * inv_mass);
     let inv_scale = 1.0 / max(1.0, max(abs(t.x), max(abs(t.y), abs(t.z))));
     let axis = t * inv_scale;
     let factor = 2.0 / (inv_scale * inv_scale + dot(axis, axis));

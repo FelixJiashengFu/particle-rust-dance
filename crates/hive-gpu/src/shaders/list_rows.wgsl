@@ -38,10 +38,11 @@ fn settle(@builtin(global_invocation_id) gid: vec3<u32>) {
     let p = sorted[id];
     particles[id] = p;
     aux[id] = sorted_aux[id];
-    if ((uniforms.flags.z & 4u) != 0u) {
-        let index = uniforms.counts.x + id * 2u;
-        aux[index] = sorted_aux[index];
-        aux[index + 1u] = sorted_aux[index + 1u];
+    if ((uniforms.flags.z & SIM_FLAG_COMPENSATED_DRIFT) != 0u) {
+        let wrapped_idx = aux_wrapped_residual_index(uniforms.counts.x, id);
+        let unwrapped_idx = aux_unwrapped_residual_index(uniforms.counts.x, id);
+        aux[wrapped_idx] = sorted_aux[wrapped_idx];
+        aux[unwrapped_idx] = sorted_aux[unwrapped_idx];
     }
     let site = make_site(p.pos_radius.xyz, p.p_meta.x);
     sites[id] = site;

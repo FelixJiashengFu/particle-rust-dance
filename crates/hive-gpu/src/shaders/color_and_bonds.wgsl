@@ -2,6 +2,7 @@
 // with GPU workgroup min/max auto-ranging.
 
 // #include "common/sim_types.wgsl"
+// #include "common/generated_constants.wgsl"
 // #include "common/render_types.wgsl"
 // #include "common/visibility.wgsl"
 // #include "common/generated_colormaps.wgsl"
@@ -24,9 +25,9 @@ fn scalar_metric(id: u32, mode: u32) -> f32 {
     if (mode == 1u) {
         return length(p.vel_inv_mass.xyz);
     } else if (mode == 2u) {
-        if ((uniforms.flags.z & 8u) != 0u && p.p_meta.x < uniforms.counts.y) {
-            let field = species[p.p_meta.x].magnetic_vec;
-            return length(p.force_pot.xyz + cross(p.vel_inv_mass.xyz, field.xyz * field.w));
+        if ((uniforms.flags.z & SIM_FLAG_MAGNETIC_ROTATION) != 0u && p.p_meta.x < uniforms.counts.y) {
+            let sp = species[p.p_meta.x];
+            return length(p.force_pot.xyz + cross(p.vel_inv_mass.xyz, sp.magnetic_vec.xyz * species_magnetic_rotation_charge(sp)));
         }
         return length(p.force_pot.xyz);
     } else if (mode == 3u) {

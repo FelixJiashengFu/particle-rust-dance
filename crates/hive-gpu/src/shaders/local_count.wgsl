@@ -108,7 +108,7 @@ fn compute_local_count(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (id >= uniforms.counts.x) { return; }
     let z = environment_sum(id, -1.0);
     aux[id].unwrapped_local.w = z;
-    if ((uniforms.flags.z & 3u) == 2u) {
+    if ((uniforms.flags.z & COORD_MODE_MASK) == COORD_MODE_CONSERVATIVE) {
         particles[id].response = environment_sum(id, z);
     }
 }
@@ -164,7 +164,7 @@ fn compute_metal_density(@builtin(global_invocation_id) gid: vec3<u32>) {
     var slope = 0.0;
     // Only a metal atom has a density, so its like pair holds the strength.
     if (density > 0.0) {
-        let strength = pair_table[particles[id].type_id * (uniforms.counts.y + 1u)].tersoff_b.x;
+        let strength = pair_sutton_chen_strength(pair_table[particles[id].type_id * (uniforms.counts.y + 1u)]);
         slope = -0.5 * strength / sqrt(density);
     }
     particles[id].response = slope;

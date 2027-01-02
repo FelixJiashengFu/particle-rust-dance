@@ -1,20 +1,5 @@
 // Radial pair energy and outward force. Numeric bounds and the sign convention
 // follow hive-core and the shared GPU pair table, in the simulator's own units.
-enum Flag : U32 {
-    LJ = 1,
-    MORSE = 2,
-    TERSOFF = 4,
-    YUKAWA = 8,
-    WCA = 16,
-    BUCK = 32,
-    HARM = 64,
-    MIE = 128,
-    GAUSS = 256,
-    SW = 512,
-    COORD = 1024,
-    COUL = 2048,
-    METAL = 4096
-};
 struct VF {
     float e, f;
 };
@@ -143,51 +128,53 @@ GPU VF radial(const Pair &p, float r, float zi, float zj, float response, float 
             scale = taper(r, p.swa.z, p.swa.w);
     }
     float safe = fmaxf(r, 1.e-4f);
-    if (flags & LJ) {
+    if (flags & PAIR_LENNARD_JONES) {
         float rc = p.harm.z;
         VF edge = rc > 0.f ? lj(rc, p.lj.x, p.lj.y) : VF{0, 0};
-        plus(sum, lj_sf(r, p.lj.x, p.lj.y, rc, edge), cap, mask & LJ, scale);
+        plus(sum, lj_sf(r, p.lj.x, p.lj.y, rc, edge), cap, mask & PAIR_LENNARD_JONES, scale);
     }
-    if (flags & MORSE) {
+    if (flags & PAIR_MORSE) {
         float t = expf(clip(-p.morse.y * (r - p.morse.z), -60.f, 30.f)), v = 1.f - t;
-        plus(sum, {p.morse.x * (v * v - 1.f), -2.f * p.morse.y * p.morse.x * t * v}, cap, mask & MORSE,
-             scale);
+        plus(sum, {p.morse.x * (v * v - 1.f), -2.f * p.morse.y * p.morse.x * t * v}, cap,
+             mask & PAIR_MORSE, scale);
     }
-    if (flags & TERSOFF)
-        plus(sum, tersoff(r, zi, zj, flags & COORD, p.ta, p.tb), cap);
-    if ((flags & YUKAWA) && (p.yuk.z <= 0 || r < p.yuk.z)) {
+    if (flags & PAIR_TERSOFF_SIMPLE)
+        plus(sum, tersoff(r, zi, zj, flags & PAIR_COORDINATION, p.ta, p.tb), cap);
+    if ((flags & PAIR_YUKAWA) && (p.yuk.z <= 0 || r < p.yuk.z)) {
         float k = fmaxf(0.f, p.yuk.y), e = p.yuk.x * expf(clip(-k * safe, -60.f, 0.f)) / safe;
-        plus(sum, {e - p.harm.w, e * (1.f / safe + k)}, cap, mask & YUKAWA, scale);
+        plus(sum, {e - p.harm.w, e * (1.f / safe + k)}, cap, mask & PAIR_YUKAWA, scale);
     }
-    if (flags & WCA)
+    if (flags & PAIR_WCA)
         plus(sum, wca(r, p.lj.z, p.lj.w), cap);
-    if (flags & BUCK)
-        plus(sum, buckingham(safe, p.buck), cap, mask & BUCK, scale);
-    if ((flags & HARM) && (p.harm.y <= 0 || r < p.harm.y)) {
+    if (flags & PAIR_BUCKINGHAM)
+        plus(sum, buckingham(safe, p.buck), cap, mask & PAIR_BUCKINGHAM, scale);
+    if ((flags & PAIR_HARMONIC) && (p.harm.y <= 0 || r < p.harm.y)) {
         float d = r - p.harm.x;
-        plus(sum, {.5f * p.yuk.w * d * d, -p.yuk.w * d}, cap, mask & HARM, scale);
+        plus(sum, {.5f * p.yuk.w * d * d, -p.yuk.w * d}, cap, mask & PAIR_HARMONIC, scale);
     }
-    if (flags & MIE) {
+    if (flags & PAIR_MIE) {
         float l = logf(clip(p.mie.x / safe, 1.e-6f, 20.f));
         float a = expf(clip(p.mie.z * l, -60.f, 60.f)), b = expf(clip(p.mie.w * l, -60.f, 60.f));
         float fac = p.gauss.w * p.mie.y;
-        plus(sum, {fac * (a - b), fac * (p.mie.z * a - p.mie.w * b) / safe}, cap, mask & MIE, scale);
+        plus(sum, {fac * (a - b), fac * (p.mie.z * a - p.mie.w * b) / safe}, cap, mask & PAIR_MIE,
+             scale);
     }
-    if (flags & GAUSS) {
+    if (flags & PAIR_GAUSSIAN) {
         float z = fmaxf(p.gauss.y * p.gauss.y, 1.e-8f), d = r - p.gauss.z;
         float e = p.gauss.x * expf(clip(-.5f * d * d / z, -60.f, 0.f));
-        plus(sum, {e, e * d / z}, cap, mask & GAUSS, scale);
+        plus(sum, {e, e * d / z}, cap, mask & PAIR_GAUSSIAN, scale);
     }
-    if (flags & SW)
+    if (flags & PAIR_STILLINGER_WEBER)
         plus(sum, sw_pair(r, p.sw2, p.sw3), cap);
-    if (flags & COUL)
+    if (flags & PAIR_COULOMB)
         plus(sum, electro(safe, p.coul), cap);
-    if (flags & COORD)
+    if (flags & PAIR_COORDINATION)
         plus(sum, {0.f, -response * cutoff(r, p.bond.z, p.bond.w).f}, cap);
-    if (flags & METAL) {
-        float x = fminf(p.ta.y / safe, 20.f);
-        float v = p.ta.x * powf(x, p.ta.z), pull = response * powf(x, p.ta.w);
-        float force = (p.ta.z * v + p.ta.w * pull) / safe;
+    if (flags & PAIR_SUTTON_CHEN) {
+        F sc = pair_sutton_chen_params(p);
+        float x = fminf(sc.y / safe, 20.f);
+        float v = sc.x * powf(x, sc.z), pull = response * powf(x, sc.w);
+        float force = (sc.z * v + sc.w * pull) / safe;
         plus(sum, {v * scale.e, force * scale.e + (v + pull) * scale.f}, cap);
     }
     return sum;

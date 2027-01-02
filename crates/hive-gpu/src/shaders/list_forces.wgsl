@@ -99,7 +99,7 @@ fn pair_forces(id: u32, slope: f32) -> PairForces {
                 scalars = vec2<f32>(0.5 * core.w, 0.5 * dot(dr, core.xyz));
             } else {
                 var response = 0.0;
-                if ((PAIR_PRECISION & 16u) != 0u && (flags & PAIR_SUTTON_CHEN) != 0u) {
+                if ((PAIR_PRECISION & PAIR_PRECISION_METALS) != 0u && (flags & PAIR_SUTTON_CHEN) != 0u) {
                     response = slope + seeds[params.shape.y + j];
                 }
                 let vf = eval_pairwise(pair_idx, flags, r, vec2<f32>(0.0), response, max_f);
@@ -134,22 +134,22 @@ fn listed_forces(@builtin(global_invocation_id) gid: vec3<u32>) {
     var total_virial = 0.0;
     if (type_i < num_species) {
         var slope = 0.0;
-        if ((PAIR_PRECISION & 16u) != 0u) {
+        if ((PAIR_PRECISION & PAIR_PRECISION_METALS) != 0u) {
             slope = seeds[params.shape.y + id];
             // The pressure tensor and saved states expect it in the record of the atom.
-            p.p_meta.w = bitcast<u32>(slope);
+            p.p_meta.w = particle_encode_response_slope(slope);
         }
         let pairs = pair_forces(id, slope);
         total_force = pairs.force;
         total_pe = pairs.energy;
         total_virial = pairs.virial;
-        if ((PAIR_PRECISION & 16u) != 0u) {
+        if ((PAIR_PRECISION & PAIR_PRECISION_METALS) != 0u) {
             total_pe += embedding_energy(type_i * (num_species + 1u), slope);
         }
         // Energy of the charge with its own neutralizing charge
-        if ((PAIR_PRECISION & 4u) != 0u) { total_pe += species[type_i].convert_params.y; }
+        if ((PAIR_PRECISION & PAIR_PRECISION_CHARGES) != 0u) { total_pe += species_electrostatic_self_energy(species[type_i]); }
     }
-    if ((PAIR_PRECISION & 8u) != 0u) {
+    if ((PAIR_PRECISION & PAIR_PRECISION_RECIPROCAL) != 0u) {
         // The reciprocal part of an Ewald sum
         let at = 4u * id;
         total_force += vec3<f32>(seeds[at], seeds[at + 1u], seeds[at + 2u]);

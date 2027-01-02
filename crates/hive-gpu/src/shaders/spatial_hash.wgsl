@@ -118,11 +118,11 @@ fn scatter_particles(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (dst_idx < uniforms.counts.x) {
         particles_dst[dst_idx] = p;
         aux_dst[dst_idx] = aux_src[id];
-        if ((uniforms.flags.z & 4u) != 0u) {
-            let src = uniforms.counts.x + id * 2u;
-            let dst = uniforms.counts.x + dst_idx * 2u;
-            aux_dst[dst] = aux_src[src];
-            aux_dst[dst + 1u] = aux_src[src + 1u];
+        if ((uniforms.flags.z & SIM_FLAG_COMPENSATED_DRIFT) != 0u) {
+            aux_dst[aux_wrapped_residual_index(uniforms.counts.x, dst_idx)] =
+                aux_src[aux_wrapped_residual_index(uniforms.counts.x, id)];
+            aux_dst[aux_unwrapped_residual_index(uniforms.counts.x, dst_idx)] =
+                aux_src[aux_unwrapped_residual_index(uniforms.counts.x, id)];
         }
     }
 }

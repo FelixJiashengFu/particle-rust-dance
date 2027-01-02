@@ -261,7 +261,7 @@ fn eval_pairwise(pair_idx: u32, terms: u32, r: f32, z_pair: vec2<f32>, response:
     }
 
     // Absent from every pipeline without electrostatics, so that their rounding stays the same.
-    if ((PAIR_PRECISION & 4u) != 0u && (flags & PAIR_COULOMB) != 0u) {
+    if ((PAIR_PRECISION & PAIR_PRECISION_CHARGES) != 0u && (flags & PAIR_COULOMB) != 0u) {
         let vf = eval_coulomb(r, pair_table[pair_idx].coulomb);
         total_v += vf.x;
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);
@@ -272,7 +272,7 @@ fn eval_pairwise(pair_idx: u32, terms: u32, r: f32, z_pair: vec2<f32>, response:
         let dw = tersoff_cutoff(r, cut.x, cut.y).y;
         total_f += clamp(-response * dw, -max_f_pair, max_f_pair);
     }
-    if ((PAIR_PRECISION & 16u) != 0u && (flags & PAIR_SUTTON_CHEN) != 0u) {
+    if ((PAIR_PRECISION & PAIR_PRECISION_METALS) != 0u && (flags & PAIR_SUTTON_CHEN) != 0u) {
         let vf = eval_metal(pair_idx, r, response, profile);
         total_v += vf.x;
         total_f += clamp(vf.y, -max_f_pair, max_f_pair);

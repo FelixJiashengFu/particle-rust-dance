@@ -37,7 +37,7 @@ fn coordination_decay(rate: f32, r: f32) -> f32 {
 // Refine a hardware square root with its residual. Called only at r >= 1e-5.
 fn pair_distance(d2: f32) -> f32 {
     let r = sqrt(d2);
-    if ((PAIR_PRECISION & 2u) == 0u) { return r; }
+    if ((PAIR_PRECISION & PAIR_PRECISION_COORDINATION) == 0u) { return r; }
     return r + fma(-r, r, d2) * (0.5 / r);
 }
 

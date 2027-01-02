@@ -2,8 +2,7 @@
 
 use crate::gpu_types::{
     PairInteractionGpu, PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_COULOMB, PAIR_GAUSSIAN,
-    PAIR_HARMONIC, PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_TERSOFF_SIMPLE, PAIR_WCA,
-    PAIR_YUKAWA,
+    PAIR_HARMONIC, PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_WCA, PAIR_YUKAWA,
 };
 use crate::potentials::{mie_validated_norm, yukawa_v_shift, PairCutoff};
 
@@ -53,8 +52,7 @@ impl SimulationConfig {
             // Every atom contributes to z, even a neighbor without a direct pair rule.
             for entry in &mut table {
                 entry.meta[0] |= PAIR_COORDINATION;
-                entry.bond_params[2] = self.simulation.cutoff_r;
-                entry.bond_params[3] = self.simulation.cutoff_d;
+                entry.set_coordination_cutoff(self.simulation.cutoff_r, self.simulation.cutoff_d);
             }
         }
         self.pack_electrostatics(&mut table)?;
@@ -147,7 +145,7 @@ fn pack_pairwise_rule(
             entry.lj_wca[0] = get_param_any(p, &["sigma"], 1.0);
             entry.lj_wca[1] = get_param_any(p, &["epsilon"], 1.0);
             // Reuse a reserved lane without changing the shader ABI.
-            entry.harm_gauss[2] = get_param_any(p, &["shiftedForceCutoff"], 0.0);
+            entry.set_lj_shifted_force_cutoff(get_param_any(p, &["shiftedForceCutoff"], 0.0));
         }
         ForceKind::Wca => {
             entry.meta[0] |= PAIR_WCA;
@@ -164,19 +162,20 @@ fn pack_pairwise_rule(
             ];
         }
         ForceKind::TersoffSimple | ForceKind::TersoffConservative => {
-            entry.meta[0] |= PAIR_TERSOFF_SIMPLE;
-            entry.tersoff_a = [
-                get_param_any(p, &["A", "a"], 3264.7),
-                get_param_any(p, &["B", "b"], 95.373),
-                get_param_any(p, &["lambda1", "lambda_1"], 3.2394),
-                get_param_any(p, &["lambda2", "lambda_2"], 1.3258),
-            ];
-            entry.tersoff_b = [
-                get_param_any(p, &["beta"], 0.33675),
-                get_param_any(p, &["n"], 22.956),
-                get_param_any(p, &["cutoffR", "cutoffStart", "cutoff_r"], default_cutoff_r),
-                get_param_any(p, &["cutoffD", "cutoffEnd", "cutoff_d"], default_cutoff_d),
-            ];
+            entry.set_tersoff(
+                [
+                    get_param_any(p, &["A", "a"], 3264.7),
+                    get_param_any(p, &["B", "b"], 95.373),
+                    get_param_any(p, &["lambda1", "lambda_1"], 3.2394),
+                    get_param_any(p, &["lambda2", "lambda_2"], 1.3258),
+                ],
+                [
+                    get_param_any(p, &["beta"], 0.33675),
+                    get_param_any(p, &["n"], 22.956),
+                    get_param_any(p, &["cutoffR", "cutoffStart", "cutoff_r"], default_cutoff_r),
+                    get_param_any(p, &["cutoffD", "cutoffEnd", "cutoff_d"], default_cutoff_d),
+                ],
+            );
         }
         ForceKind::Yukawa => {
             entry.meta[0] |= PAIR_YUKAWA;
@@ -234,17 +233,17 @@ fn precompute_pair_invariants(table: &mut [PairInteractionGpu]) {
             continue;
         }
         if flags & PAIR_YUKAWA != 0 {
-            entry.harm_gauss[3] = yukawa_v_shift(
+            entry.set_yukawa_v_shift(yukawa_v_shift(
                 entry.yukawa_harm[0],
                 entry.yukawa_harm[1],
                 entry.yukawa_harm[2],
-            );
+            ));
         }
         if flags & PAIR_MIE != 0 {
             let (n, m, c) = mie_validated_norm(entry.mie_gauss[2], entry.mie_gauss[3]);
             entry.mie_gauss[2] = n;
             entry.mie_gauss[3] = m;
-            entry.gaussian[3] = c;
+            entry.set_mie_norm_c(c);
         }
         entry.morse[3] = PairCutoff::from_entry(entry).to_gpu_max_cutoff_sq();
     }

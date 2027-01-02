@@ -7,25 +7,25 @@ GPU void wall(float x, float size, const Uniform &u, float &f, float &pe) {
 GPU void fields(const Species &a, const Uniform &u, V x, V v, V &f, float &pe) {
     U32 mask = U32(a.convert.y);
     float charge = fabsf(a.phys.w) > 1.e-6f ? a.phys.w : 1.f;
-    if (mask & 1u) {
+    if (mask & INDIV_GRAVITY) {
         V g = xyz(a.gravity) * a.phys.y;
         f = f + g;
         pe -= dot(g, x);
     }
-    if (mask & 2u) {
+    if (mask & INDIV_ELECTRIC) {
         V e = xyz(a.electric) * charge;
         f = f + e;
         pe -= dot(e, x);
     }
-    if (mask & 4u)
+    if (mask & INDIV_MAGNETIC)
         f = f + cross(v, xyz(a.magnetic)) * charge;
-    if (mask & 8u) {
+    if (mask & INDIV_VORTEX) {
         V d = x - xyz(a.vortex);
         d.z = 0;
         float inv = rsqrtf(fmaxf(dot(d, d), 1.f));
-        f = f + v3(-d.y, d.x, 0) * (a.vortex.w * inv) - d * (a.gravity.w * inv);
+        f = f + v3(-d.y, d.x, 0) * (a.vortex.w * inv) - d * (species_vortex_inward_pull(a) * inv);
     }
-    if (mask & 16u) {
+    if (mask & INDIV_HARMONIC_TRAP) {
         V d = x - xyz(a.trap);
         if (!u.count.z)
             d.z = 0;
@@ -50,11 +50,14 @@ KERNEL(forces) {
     bool has_extra = u.flags.y || q->waves;
     F extra = has_extra ? q->extra[i] : make_float4(0, 0, 0, 0);
     V f = xyz(extra);
-    float pe = extra.w + q->species[t].rate.y, vir = has_extra ? q->virial[i] : 0.f;
+    float pe = extra.w + species_electrostatic_self_energy(q->species[t]),
+          vir = has_extra ? q->virial[i] : 0.f;
     const Pair &same = q->pairs[t * (u.count.y + 1)];
-    float slope = __uint_as_float(a.meta.w);
-    if ((same.meta.x & METAL) && slope < 0.f)
-        pe += .5f * same.tb.x * (same.tb.x / slope);
+    float slope = particle_response_slope(a);
+    if ((same.meta.x & PAIR_SUTTON_CHEN) && slope < 0.f) {
+        float strength = pair_sutton_chen_strength(same);
+        pe += .5f * strength * (strength / slope);
+    }
     neighbors(q, u, x, 0, 1, [&](U32 j) {
         const Particle &b = q->p[j];
         const Pair &entry = q->pairs[t * u.count.y + b.meta.x];
@@ -65,7 +68,7 @@ KERNEL(forces) {
         if (r2 < 1.e-10f || (entry.morse.w > 0.f && r2 >= entry.morse.w))
             return;
         float r = sqrtf(r2);
-        float response = slope + __uint_as_float(b.meta.w);
+        float response = slope + particle_response_slope(b);
         VF vf = radial(entry, r, q->aux[i].w, q->aux[j].w, response, u.step.z);
         f = f + (d / r) * vf.f;
         pe += .5f * vf.e;

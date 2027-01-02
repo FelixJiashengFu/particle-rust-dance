@@ -43,10 +43,10 @@ GPU void bound(float &x, float &v, float &continuous, float &e, float &ec, float
         ec = e;
     }
 }
-GPU V shift_particle(V &v, float dt, float inv, F field) {
-    if (field.w == 0.f)
+GPU V shift_particle(V &v, float dt, float inv, F field, float charge) {
+    if (charge == 0.f)
         return v * dt;
-    V t = xyz(field) * (field.w * 0.5f * dt * inv);
+    V t = xyz(field) * (charge * 0.5f * dt * inv);
     float scale = 1.f / fmaxf(1.f, fmaxf(fabsf(t.x), fmaxf(fabsf(t.y), fabsf(t.z))));
     V axis = t * scale;
     V old = v;
@@ -56,7 +56,8 @@ GPU V shift_particle(V &v, float dt, float inv, F field) {
 GPU void move(System *q, Particle &p, U32 id, const Uniform &u) {
     float inv = p.vel.w, dt = u.step.x, vmax = fmaxf(1.e-3f, u.step.y);
     V old = xyz(p.pos), v = xyz(p.vel), f = xyz(p.force);
-    bool comp = (u.flags.z & 4u) != 0, rotate = (u.flags.z & 8u) != 0;
+    bool comp = (u.flags.z & SIM_FLAG_COMPENSATED_DRIFT) != 0,
+         rotate = (u.flags.z & SIM_FLAG_MAGNETIC_ROTATION) != 0;
     V x = comp ? v3(0, 0, 0) : old;
     if (!u.count.z) {
         v.z = 0;
@@ -78,20 +79,22 @@ GPU void move(System *q, Particle &p, U32 id, const Uniform &u) {
     } else {
         v = v + (f * (0.5f * dt)) * inv;
         F field = rotate ? q->species[p.meta.x].magnetic : make_float4(0, 0, 0, 0);
+        float rot_charge = rotate ? species_magnetic_rotation_charge(q->species[p.meta.x]) : 0.f;
         if (u.modes.x == 1) {
             v = limit(v, vmax);
-            x = x + shift_particle(v, 0.5f * dt, inv, field);
+            x = x + shift_particle(v, 0.5f * dt, inv, field, rot_charge);
             v = langevin(u, v, inv, p.meta.y, 0);
-            x = x + shift_particle(v, 0.5f * dt, inv, field);
+            x = x + shift_particle(v, 0.5f * dt, inv, field, rot_charge);
         } else
-            x = x + shift_particle(v, dt, inv, field);
+            x = x + shift_particle(v, dt, inv, field, rot_charge);
     }
     V y = xyz(q->aux[id]);
     V e = v3(0, 0, 0), ec = e;
-    U32 r = u.count.x + 2 * id;
+    U32 wrapped_idx = aux_wrapped_residual_index(u.count.x, id);
+    U32 unwrapped_idx = aux_unwrapped_residual_index(u.count.x, id);
     if (comp) {
-        e = xyz(q->aux[r]);
-        ec = xyz(q->aux[r + 1]);
+        e = xyz(q->aux[wrapped_idx]);
+        ec = xyz(q->aux[unwrapped_idx]);
         y = v3(add_carry(y.x, x.x, ec.x), add_carry(y.y, x.y, ec.y), add_carry(y.z, x.z, ec.z));
         x = v3(add_carry(old.x, x.x, e.x), add_carry(old.y, x.y, e.y), add_carry(old.z, x.z, e.z));
     } else
@@ -103,8 +106,8 @@ GPU void move(System *q, Particle &p, U32 id, const Uniform &u) {
     else
         x.z = y.z = v.z = e.z = ec.z = 0.f;
     if (comp) {
-        q->aux[r] = v4(e, 0);
-        q->aux[r + 1] = v4(ec, 0);
+        q->aux[wrapped_idx] = v4(e, 0);
+        q->aux[unwrapped_idx] = v4(ec, 0);
     }
     if (!sane(x) || !sane(v) || !sane(y))
         atomicOr(q->total + 1, 1u);

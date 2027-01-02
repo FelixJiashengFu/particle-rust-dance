@@ -2,11 +2,8 @@ use std::path::PathBuf;
 
 use crate::common::{parse_and_validate, shader_dir};
 use crate::wgsl_preprocessor;
-use hive_core::gpu_types::{
-    INDIV_ELECTRIC, INDIV_GRAVITY, INDIV_HARMONIC_TRAP, INDIV_MAGNETIC, INDIV_VORTEX,
-    PAIR_BUCKINGHAM, PAIR_COORDINATION, PAIR_COULOMB, PAIR_GAUSSIAN, PAIR_HARMONIC,
-    PAIR_LENNARD_JONES, PAIR_MIE, PAIR_MORSE, PAIR_STILLINGER_WEBER, PAIR_SUTTON_CHEN,
-    PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
+use hive_core::gpu_flags::{
+    COORD_MODE_TABLE, INDIV_FLAG_TABLE, PAIR_FLAG_TABLE, PAIR_PRECISION_FLAG_TABLE, SIM_FLAG_TABLE,
 };
 use hive_gpu::glass::MAX_GLASS_SHAPES;
 
@@ -139,35 +136,79 @@ fn glass_shader_declares_the_entry_points_the_compositor_uses() {
 
 #[test]
 fn generated_constants_match_rust_definitions() {
-    let expected_constants: &[(&str, u32)] = &[
-        ("PAIR_LENNARD_JONES", PAIR_LENNARD_JONES),
-        ("PAIR_MORSE", PAIR_MORSE),
-        ("PAIR_TERSOFF_SIMPLE", PAIR_TERSOFF_SIMPLE),
-        ("PAIR_COORDINATION", PAIR_COORDINATION),
-        ("PAIR_COULOMB", PAIR_COULOMB),
-        ("PAIR_SUTTON_CHEN", PAIR_SUTTON_CHEN),
-        ("PAIR_YUKAWA", PAIR_YUKAWA),
-        ("PAIR_WCA", PAIR_WCA),
-        ("PAIR_BUCKINGHAM", PAIR_BUCKINGHAM),
-        ("PAIR_HARMONIC", PAIR_HARMONIC),
-        ("PAIR_MIE", PAIR_MIE),
-        ("PAIR_GAUSSIAN", PAIR_GAUSSIAN),
-        ("PAIR_STILLINGER_WEBER", PAIR_STILLINGER_WEBER),
-        ("INDIV_GRAVITY", INDIV_GRAVITY),
-        ("INDIV_ELECTRIC", INDIV_ELECTRIC),
-        ("INDIV_MAGNETIC", INDIV_MAGNETIC),
-        ("INDIV_VORTEX", INDIV_VORTEX),
-        ("INDIV_HARMONIC_TRAP", INDIV_HARMONIC_TRAP),
-        ("MAX_GLASS_SHAPES", MAX_GLASS_SHAPES as u32),
+    let tables: &[&[(&str, u32)]] = &[
+        PAIR_FLAG_TABLE,
+        INDIV_FLAG_TABLE,
+        PAIR_PRECISION_FLAG_TABLE,
+        COORD_MODE_TABLE,
+        SIM_FLAG_TABLE,
     ];
 
-    for (name, expected_val) in expected_constants {
-        let needle = format!("const {name}: u32 = {expected_val}u;");
-        assert!(
-            hive_gpu::shaders::FORCES_AND_STEP.contains(&needle),
-            "composed forces_and_step.wgsl missing expected constant `{needle}`"
-        );
+    for table in tables {
+        for (name, expected_val) in *table {
+            let needle = format!("const {name}: u32 = {expected_val}u;");
+            assert!(
+                hive_gpu::shaders::FORCES_AND_STEP.contains(&needle),
+                "composed forces_and_step.wgsl missing expected constant `{needle}`"
+            );
+        }
     }
+
+    let glass_needle = format!(
+        "const MAX_GLASS_SHAPES: u32 = {}u;",
+        MAX_GLASS_SHAPES as u32
+    );
+    assert!(
+        hive_gpu::shaders::FORCES_AND_STEP.contains(&glass_needle),
+        "composed forces_and_step.wgsl missing expected constant `{glass_needle}`"
+    );
+}
+
+#[test]
+fn wgsl_shaders_contain_no_raw_numeric_bitmasks_for_generated_flags() {
+    let mut wgsl_files = Vec::new();
+    for dir in [shader_dir(), shader_dir().join("common")] {
+        for entry in std::fs::read_dir(&dir).expect("read shader dir").flatten() {
+            let path = entry.path();
+            if path.is_file() && path.extension().is_some_and(|e| e == "wgsl") {
+                wgsl_files.push(path);
+            }
+        }
+    }
+    wgsl_files.sort();
+    assert!(!wgsl_files.is_empty());
+
+    let targets = ["PAIR_PRECISION", "flags.z", "convert_meta.y"];
+    let mut violations = Vec::new();
+    for path in &wgsl_files {
+        let source = std::fs::read_to_string(path).expect("read wgsl");
+        for (idx, line) in source.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            for target in targets {
+                let mut rest = code;
+                while let Some(pos) = rest.find(target) {
+                    rest = &rest[pos + target.len()..];
+                    let trimmed = rest.trim_start();
+                    if let Some(after_amp) = trimmed.strip_prefix('&') {
+                        let rhs = after_amp.trim_start();
+                        if rhs.starts_with(|c: char| c.is_ascii_digit()) {
+                            violations.push(format!(
+                                "{}:{}: raw numeric bitmask on `{target}`: {}",
+                                path.display(),
+                                idx + 1,
+                                line.trim()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "Found raw numeric bitmasks in WGSL shaders:\n{}",
+        violations.join("\n")
+    );
 }
 
 #[test]

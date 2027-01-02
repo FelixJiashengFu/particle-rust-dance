@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 
 use crate::fire::FireSettings;
 use crate::gpu_types::{
-    ReactionRuleGpu, SimUniformsGpu, SpeciesGpu, SwTripletGpu, INDIV_ELECTRIC, INDIV_GRAVITY,
-    INDIV_HARMONIC_TRAP, INDIV_MAGNETIC, INDIV_VORTEX,
+    ReactionRuleGpu, SimUniformsGpu, SpeciesGpu, SwTripletGpu, COORD_MODE_CONSERVATIVE,
+    COORD_MODE_NONE, COORD_MODE_SIMPLE, INDIV_ELECTRIC, INDIV_GRAVITY, INDIV_HARMONIC_TRAP,
+    INDIV_MAGNETIC, INDIV_VORTEX, SIM_FLAG_COMPENSATED_DRIFT, SIM_FLAG_MAGNETIC_ROTATION,
 };
 use crate::potentials::step_rng_key;
 
@@ -61,12 +62,22 @@ impl SimulationConfig {
             flags: [
                 0, // brush_mode
                 u32::from(self.has_stillinger_weber()),
-                (if self.has_conservative_tersoff() {
-                    2
-                } else {
-                    u32::from(self.requires_local_count())
-                }) | (u32::from(self.simulation.compensated_drift) << 2)
-                    | (u32::from(self.simulation.magnetic_rotation) << 3),
+                {
+                    let mut sim_flags = if self.has_conservative_tersoff() {
+                        COORD_MODE_CONSERVATIVE
+                    } else if self.requires_local_count() {
+                        COORD_MODE_SIMPLE
+                    } else {
+                        COORD_MODE_NONE
+                    };
+                    if self.simulation.compensated_drift {
+                        sim_flags |= SIM_FLAG_COMPENSATED_DRIFT;
+                    }
+                    if self.simulation.magnetic_rotation {
+                        sim_flags |= SIM_FLAG_MAGNETIC_ROTATION;
+                    }
+                    sim_flags
+                },
                 self.gpu_reaction_count() as u32,
             ],
             box_size: [box_arr[0], box_arr[1], box_arr[2], grid_size],
@@ -177,31 +188,33 @@ impl SimulationConfig {
                     }
                 }
 
-                if self.simulation.magnetic_rotation && indiv_flags & INDIV_MAGNETIC != 0 {
-                    // Keep v×B out of the cached position kick. The rotation
-                    // uses the same effective charge as the legacy force.
-                    indiv_flags &= !INDIV_MAGNETIC;
-                    mag[3] = if sp.def.charge.abs() > 1e-6 {
-                        sp.def.charge
-                    } else {
-                        1.0
-                    };
-                    if !self.simulation.three_dimensions {
-                        mag[0] = 0.0;
-                        mag[1] = 0.0;
-                    }
-                }
-                SpeciesGpu {
+                let mut species = SpeciesGpu {
                     color: sp.def.color_rgba(),
                     phys: [sp.def.radius, mass, 1.0 / mass, sp.def.charge],
-                    convert_meta: [conv_type, indiv_flags as i32, 0, 0],
+                    convert_meta: [conv_type, 0, 0, 0],
                     convert_params: [conv_chance, 0.0, 0.0, 0.0],
                     gravity_vec: grav,
                     electric_vec: elec,
                     magnetic_vec: mag,
                     vortex_params: vortex,
                     trap_params: trap,
+                };
+                if self.simulation.magnetic_rotation && indiv_flags & INDIV_MAGNETIC != 0 {
+                    // Keep v×B out of the cached position kick. The rotation
+                    // uses the same effective charge as the legacy force.
+                    indiv_flags &= !INDIV_MAGNETIC;
+                    species.set_magnetic_rotation_charge(if sp.def.charge.abs() > 1e-6 {
+                        sp.def.charge
+                    } else {
+                        1.0
+                    });
+                    if !self.simulation.three_dimensions {
+                        species.magnetic_vec[0] = 0.0;
+                        species.magnetic_vec[1] = 0.0;
+                    }
                 }
+                species.set_indiv_flags(indiv_flags);
+                species
             })
             .collect()
     }

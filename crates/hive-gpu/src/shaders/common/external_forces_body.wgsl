@@ -27,7 +27,7 @@
                 let r_xy = vec3<f32>(d_v.x, d_v.y, 0.0);
                 let dist = sqrt(max(dot(r_xy, r_xy), 1.0));
                 let tang = vec3<f32>(-d_v.y, d_v.x, 0.0) / dist;
-                total_force += tang * sp.vortex_params.w - r_xy * (sp.gravity_vec.w / dist);
+                total_force += tang * sp.vortex_params.w - r_xy * (species_vortex_inward_pull(sp) / dist);
             }
             if ((indiv_flags & INDIV_HARMONIC_TRAP) != 0u) {
                 var d_t = pos_i - sp.trap_params.xyz;

@@ -64,3 +64,40 @@ struct ThermoStateGpu {
     state: vec4<f32>,  // [nose_hoover_xi, scale, last_target_v2, 0.0]
     bounds: vec4<f32>, // [metric_min, metric_max, 0.0, 0.0]
 };
+
+// Typed accessors for overloaded lanes and 3x compensated aux indexing (matching `hive-core::gpu_types`).
+fn particle_response_slope(p: ParticleGpu) -> f32 {
+    return bitcast<f32>(p.p_meta.w);
+}
+
+fn particle_encode_response_slope(slope: f32) -> u32 {
+    return bitcast<u32>(slope);
+}
+
+fn species_electrostatic_self_energy(sp: SpeciesGpu) -> f32 {
+    return sp.convert_params.y;
+}
+
+fn species_vortex_inward_pull(sp: SpeciesGpu) -> f32 {
+    return sp.gravity_vec.w;
+}
+
+fn species_magnetic_rotation_charge(sp: SpeciesGpu) -> f32 {
+    return sp.magnetic_vec.w;
+}
+
+fn pair_sutton_chen_params(p: PairInteractionGpu) -> vec4<f32> {
+    return p.tersoff_a;
+}
+
+fn pair_sutton_chen_strength(p: PairInteractionGpu) -> f32 {
+    return p.tersoff_b.x;
+}
+
+fn aux_wrapped_residual_index(particle_count: u32, id: u32) -> u32 {
+    return particle_count + 2u * id;
+}
+
+fn aux_unwrapped_residual_index(particle_count: u32, id: u32) -> u32 {
+    return particle_count + 2u * id + 1u;
+}

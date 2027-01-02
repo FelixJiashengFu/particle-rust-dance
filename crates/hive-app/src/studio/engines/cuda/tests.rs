@@ -1,6 +1,9 @@
 use super::super::{EngineChoice, Live, Solver, DEMO};
 use super::*;
-use hive_core::{builtin_presets, parse_yaml_config};
+use hive_core::{
+    builtin_presets, gpu_flags, parse_yaml_config, AuxParticleGpu, PairInteractionGpu, ParticleGpu,
+    SimUniformsGpu, SpeciesGpu,
+};
 use std::path::Path;
 use std::time::Instant;
 
@@ -18,8 +21,12 @@ fn check_frame(a: &EngineState, b: &EngineState) {
             let aux = s.aux[i].unwrapped_local;
             let carry = if s.aux.len() > n {
                 [
-                    s.aux[n + 2 * i].unwrapped_local.map(f32::to_bits),
-                    s.aux[n + 2 * i + 1].unwrapped_local.map(f32::to_bits),
+                    s.aux[AuxParticleGpu::wrapped_residual_index(n, i)]
+                        .unwrapped_local
+                        .map(f32::to_bits),
+                    s.aux[AuxParticleGpu::unwrapped_residual_index(n, i)]
+                        .unwrapped_local
+                        .map(f32::to_bits),
                 ]
             } else {
                 [[0; 4]; 2]
@@ -409,4 +416,79 @@ fn cuda_all_four_gpu_solvers_share_one_uninterrupted_run() {
         assert_eq!(live.gpu.step_count(), step);
     }
     assert_eq!(step, 480);
+}
+
+#[test]
+fn cuda_generated_flags_and_headers_match_rust_without_raw_bitmasks() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/studio/engines/cuda");
+    let generated = std::fs::read_to_string(dir.join("generated_flags.cuh")).unwrap();
+    for table in [
+        gpu_flags::PAIR_FLAG_TABLE,
+        gpu_flags::INDIV_FLAG_TABLE,
+        gpu_flags::COORD_MODE_TABLE,
+        gpu_flags::SIM_FLAG_TABLE,
+    ] {
+        for (name, val) in table {
+            let needle = format!("static constexpr unsigned int {name} = {val}u;");
+            assert!(generated.contains(&needle), "missing `{needle}`");
+        }
+    }
+
+    let layout = std::fs::read_to_string(dir.join("layout.cuh")).unwrap();
+    macro_rules! check_off {
+        ($c:expr, $cf:expr, $t:ty, $rf:ident) => {
+            let n = format!(
+                "ASSERT_OFFSET({}, {}, {});",
+                $c,
+                $cf,
+                std::mem::offset_of!($t, $rf)
+            );
+            assert!(layout.contains(&n), "layout.cuh missing `{n}`");
+        };
+    }
+    check_off!("Particle", "pos", ParticleGpu, pos_radius);
+    check_off!("Particle", "vel", ParticleGpu, vel_inv_mass);
+    check_off!("Particle", "force", ParticleGpu, force_pot);
+    check_off!("Particle", "meta", ParticleGpu, meta);
+    check_off!("Species", "color", SpeciesGpu, color);
+    check_off!("Species", "phys", SpeciesGpu, phys);
+    check_off!("Species", "convert", SpeciesGpu, convert_meta);
+    check_off!("Species", "rate", SpeciesGpu, convert_params);
+    check_off!("Species", "gravity", SpeciesGpu, gravity_vec);
+    check_off!("Species", "electric", SpeciesGpu, electric_vec);
+    check_off!("Species", "magnetic", SpeciesGpu, magnetic_vec);
+    check_off!("Species", "vortex", SpeciesGpu, vortex_params);
+    check_off!("Species", "trap", SpeciesGpu, trap_params);
+    check_off!("Pair", "meta", PairInteractionGpu, meta);
+    check_off!("Pair", "coul", PairInteractionGpu, coulomb);
+    check_off!("Uniform", "grid", SimUniformsGpu, grid_cells);
+    check_off!("Uniform", "flags", SimUniformsGpu, flags);
+    check_off!("Uniform", "dynamics", SimUniformsGpu, dynamics);
+
+    let mut bad = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("cuh") {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path).unwrap();
+        assert!(!src.contains("enum Flag"), "{}: enum Flag", path.display());
+        for (i, line) in src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            for target in ["flags.z", "convert.y", "mask"] {
+                let mut rest = code;
+                while let Some(pos) = rest.find(target) {
+                    rest = &rest[pos + target.len()..];
+                    let has_num = rest
+                        .trim_start()
+                        .strip_prefix('&')
+                        .is_some_and(|s| s.trim_start().starts_with(|c: char| c.is_ascii_digit()));
+                    if has_num {
+                        bad.push(format!("{}:{}: {}", path.display(), i + 1, line.trim()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "Raw CUDA bitmasks:\n{}", bad.join("\n"));
 }

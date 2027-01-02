@@ -3,7 +3,7 @@
 // Carry the roundoff of the steep exponential until the Cartesian projection.
 // The full switch and mixed-potential paths continue to use eval_pairwise.
 fn use_morse_core(pair_idx: u32, flags: u32, r: f32) -> bool {
-    if (!RADIAL_SWITCHES || (PAIR_PRECISION & 1u) == 0u || flags != PAIR_MORSE) {
+    if (!RADIAL_SWITCHES || (PAIR_PRECISION & PAIR_PRECISION_IMAGES) == 0u || flags != PAIR_MORSE) {
         return false;
     }
     return pair_table[pair_idx].p_meta.w == PAIR_MORSE &&

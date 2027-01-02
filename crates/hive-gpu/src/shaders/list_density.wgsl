@@ -114,7 +114,7 @@ fn listed_density(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Only a metal atom has a density, so its like pair holds the strength.
     if (density > 0.0) {
         let like_pair = site_kind(sites[id]) * (max(uniforms.counts.y, 1u) + 1u);
-        slope = -0.5 * pair_table[like_pair].tersoff_b.x / sqrt(density);
+        slope = -0.5 * pair_sutton_chen_strength(pair_table[like_pair]) / sqrt(density);
     }
     seeds[params.shape.y + id] = slope;
 }

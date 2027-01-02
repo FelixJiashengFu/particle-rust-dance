@@ -39,7 +39,7 @@ fn metal_ratio(a: f32, r: f32) -> f32 {
 fn metal_density(pair_idx: u32, r: f32) -> f32 {
     let interval = pair_table[pair_idx].sw_angle.zw;
     if (r >= interval.y) { return 0.0; }
-    let args = pair_table[pair_idx].tersoff_a;
+    let args = pair_sutton_chen_params(pair_table[pair_idx]);
     let density = metal_power(metal_ratio(args.y, r), args.w);
     if (r <= interval.x) { return density; }
     return density * switch_profile(r, interval.x, interval.y).x;
@@ -48,7 +48,7 @@ fn metal_density(pair_idx: u32, r: f32) -> f32 {
 // Energy of the repulsion and force of the pair. `slopes` is the sum of dF/drho at both atoms. The
 // repulsion and the pull of the densities nearly cancel, so the caller caps their sum only.
 fn eval_metal(pair_idx: u32, r: f32, slopes: f32, profile: vec2<f32>) -> vec2<f32> {
-    let args = pair_table[pair_idx].tersoff_a;
+    let args = pair_sutton_chen_params(pair_table[pair_idx]);
     let x = metal_ratio(args.y, r);
     let v = args.x * metal_power(x, args.z);
     let pull = slopes * metal_power(x, args.w);
@@ -59,6 +59,6 @@ fn eval_metal(pair_idx: u32, r: f32, slopes: f32, profile: vec2<f32>) -> vec2<f3
 // F(rho) from its slope at the atom, F = strength^2 / (2 F'). Zero without neighbors.
 fn embedding_energy(like_pair: u32, slope: f32) -> f32 {
     if (slope >= 0.0 || (pair_table[like_pair].p_meta.x & PAIR_SUTTON_CHEN) == 0u) { return 0.0; }
-    let strength = pair_table[like_pair].tersoff_b.x;
+    let strength = pair_sutton_chen_strength(pair_table[like_pair]);
     return 0.5 * strength * (strength / slope);
 }

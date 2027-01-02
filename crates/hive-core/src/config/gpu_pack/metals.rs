@@ -191,10 +191,7 @@ impl SimulationConfig {
         let n = self.particles.len();
         for ((i, j), pair) in self.metal_pairs()? {
             for idx in [i * n + j, j * n + i] {
-                let entry = &mut table[idx];
-                entry.meta[0] |= PAIR_SUTTON_CHEN;
-                entry.tersoff_a = [pair.epsilon, pair.a, pair.n, pair.m];
-                entry.tersoff_b = [pair.strength, 0.0, 0.0, 0.0];
+                table[idx].set_sutton_chen(pair.epsilon, pair.a, pair.n, pair.m, pair.strength);
             }
         }
         Ok(())
