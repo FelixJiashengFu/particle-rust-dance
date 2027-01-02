@@ -6,7 +6,9 @@ use crate::gpu_types::{
     PAIR_SUTTON_CHEN, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
 };
 
-use super::coulomb::coulomb_shift;
+use super::coulomb::{coulomb_shift, coulomb_shift_real};
+use super::pairwise::{lennard_jones_real, mie_validated_norm_real, yukawa_v_shift_real};
+use super::scalar::Real;
 use super::{lennard_jones, mie_validated_norm, yukawa_v_shift, R_SAFE_MIN, SIGMA_RATIO_MAX};
 
 /// Canonical `2^(1/6) = 1.122462048309373` WCA cutoff factor shared across CPU and GPU paths.
@@ -176,6 +178,78 @@ impl PairCutoff {
                     0.0
                 }
             }
+        }
+    }
+}
+
+/// Scalar-generic precomputed pair-invariant constants derived from a [`PairInteractionGpu`] entry.
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct PairInvariantsReal<R: Real> {
+    pub flags: u32,
+    pub cutoff: R,
+    pub lj_vc: R,
+    pub lj_fc: R,
+    pub yukawa_v_shift: R,
+    pub coulomb_lanes: [R; 4],
+    pub coulomb_shift: R,
+    pub mie_n: R,
+    pub mie_m: R,
+    pub mie_c: R,
+}
+
+impl<R: Real> PairInvariantsReal<R> {
+    /// Precomputes invariants from `entry`, using explicit `coulomb_lanes` so f64 runs retain
+    /// full double-precision electrostatics parameters.
+    pub fn from_entry_with_coulomb(entry: &PairInteractionGpu, coulomb_lanes: [R; 4]) -> Self {
+        let flags = entry.meta[0];
+        let mut cutoff = match PairCutoff::from_entry(entry) {
+            PairCutoff::Finite(r) => R::from_f32(r),
+            PairCutoff::Unbounded => R::INFINITY,
+            PairCutoff::Empty => R::ZERO,
+        };
+        let [sigma, eps, wca_sigma, _] = entry.lj_wca.map(R::from_f32);
+        if flags & !entry.meta[3] & PAIR_WCA != 0 {
+            cutoff = cutoff.max(R::TWO_POW_1_6 * wca_sigma);
+        }
+        let rc = R::from_f32(entry.harm_gauss[2]);
+        let (lj_vc, lj_fc) = if flags & PAIR_LENNARD_JONES != 0 && rc > R::ZERO {
+            lennard_jones_real(rc, sigma, eps)
+        } else {
+            (R::ZERO, R::ZERO)
+        };
+        let yukawa_v_shift = if flags & PAIR_YUKAWA != 0 {
+            yukawa_v_shift_real(
+                R::from_f32(entry.yukawa_harm[0]),
+                R::from_f32(entry.yukawa_harm[1]),
+                R::from_f32(entry.yukawa_harm[2]),
+            )
+        } else {
+            R::ZERO
+        };
+        let coulomb_shift = if flags & PAIR_COULOMB != 0 {
+            coulomb_shift_real(coulomb_lanes)
+        } else {
+            R::ZERO
+        };
+        let (mie_n, mie_m, mie_c) = if flags & PAIR_MIE != 0 {
+            mie_validated_norm_real(
+                R::from_f32(entry.mie_gauss[2]),
+                R::from_f32(entry.mie_gauss[3]),
+            )
+        } else {
+            (R::from_f64(12.0), R::from_f64(6.0), R::from_f64(4.0))
+        };
+        Self {
+            flags,
+            cutoff,
+            lj_vc,
+            lj_fc,
+            yukawa_v_shift,
+            coulomb_lanes,
+            coulomb_shift,
+            mie_n,
+            mie_m,
+            mie_c,
         }
     }
 }

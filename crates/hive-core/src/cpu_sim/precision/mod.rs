@@ -4,16 +4,20 @@
 #![forbid(unsafe_code)]
 
 mod advance;
+mod backend;
 mod forces;
 mod radial;
 mod search;
 mod sums;
 
+pub(super) use backend::F64Sim;
+
 use anyhow::{ensure, Result};
 use glam::DVec3;
 use serde::Serialize;
 
-use super::{CpuEngine, CpuSimulation, FarField};
+use super::shared_dynamics::wrap_axis;
+use super::{CpuEngine, FarField};
 use crate::{
     AuxParticleGpu, BarostatMode, ForceKind, GpuStatsOut, IntegratorMode, PairInteractionGpu,
     ParticleF64, ParticleGpu, PrecisionState, SimulationConfig, SpeciesGpu, ThermostatMode,
@@ -141,7 +145,7 @@ impl Precision {
             }
             if geom.boundary == crate::BoundaryMode::Periodic {
                 for k in 0..geom.axes {
-                    position[k] = advance::wrap(position[k], geom.edges[k]);
+                    position[k] = wrap_axis(position[k], geom.edges[k]);
                 }
             }
             state.particles.push(ParticleF64 {
@@ -173,7 +177,7 @@ impl Precision {
         if self.geom.boundary == crate::BoundaryMode::Periodic {
             for p in &mut self.state.particles {
                 for k in 0..self.geom.axes {
-                    p.position[k] = advance::wrap(p.position[k], self.geom.edges[k]);
+                    p.position[k] = wrap_axis(p.position[k], self.geom.edges[k]);
                 }
             }
         }
@@ -222,40 +226,5 @@ pub(super) fn mass(p: &ParticleGpu, sp: &SpeciesGpu) -> f64 {
         f64::from(sp.phys[1])
     } else {
         1.0 / f64::from(p.vel_inv_mass[3])
-    }
-}
-
-impl CpuSimulation {
-    /// Both double-precision engines use the same forces and checkpoint layout.
-    /// Switch the integration schedule without round-tripping through a viewport.
-    pub fn switch_precision_engine(&mut self, engine: CpuEngine) -> Result<()> {
-        ensure!(
-            self.precise.is_some() && engine.uses_f64(),
-            "Both engines must use double precision"
-        );
-        engine.validate_precision(&self.effective_config)?;
-        self.grid.engine = engine;
-        Ok(())
-    }
-
-    pub fn precision_state(&self) -> Option<&PrecisionState> {
-        self.precise.as_ref().map(|p| &p.state)
-    }
-
-    pub fn precision_totals(&self) -> Option<PrecisionTotals> {
-        self.precise
-            .as_ref()
-            .map(|p| p.totals(&self.effective_config))
-    }
-
-    pub(super) fn initialize_precise(&mut self) {
-        let p = self.precise.as_mut().expect("cpu-f64 state");
-        p.compute(
-            &self.effective_config,
-            &self.species_gpu,
-            self.far_field.as_mut(),
-        );
-        self.last_virial = p.state.virial as f32;
-        p.project(&mut self.particles, &mut self.aux);
     }
 }

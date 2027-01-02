@@ -8,7 +8,8 @@ use crate::dynamics::books_energy;
 use crate::gpu_types::{AuxParticleGpu, ParticleGpu};
 use crate::potentials::derive_rng_seed;
 
-use super::CpuSimulation;
+use super::backend::CpuBackendOps;
+use super::f32_backend::F32Sim;
 
 /// Move counters and the saved configuration that a refused volume move returns to.
 #[derive(Default)]
@@ -18,12 +19,7 @@ pub(super) struct VolumeMoves {
     aux: Vec<AuxParticleGpu>,
 }
 
-impl CpuSimulation {
-    /// Volume moves made since the run started.
-    pub fn barostat_counts(&self) -> BarostatCounts {
-        self.volume_moves.counts
-    }
-
+impl F32Sim {
     fn box_state(&self) -> BoxState {
         let mut kinetic = 0.0f64;
         let mut potential = 0.0f64;

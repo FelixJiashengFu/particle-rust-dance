@@ -4,9 +4,9 @@
 use crate::gpu_types::GpuStatsOut;
 use crate::state::ParticleSnapshot;
 
-use super::{exact, CpuSimulation};
+use super::{exact, F32Sim};
 
-impl CpuSimulation {
+impl F32Sim {
     /// `[Σv², kinetic, potential]` in a form that does not depend on the storage order.
     pub(super) fn exact_totals(&self) -> [f64; 3] {
         exact::total(&self.particles, |p| {
@@ -16,10 +16,7 @@ impl CpuSimulation {
         })
     }
 
-    pub fn stats(&self) -> GpuStatsOut {
-        if let Some(totals) = self.precision_totals() {
-            return totals.portable();
-        }
+    pub(super) fn f32_stats(&self) -> GpuStatsOut {
         if self.neighbors.is_some() {
             let [sum_v2, sum_ke, sum_pe] = self.exact_totals().map(|x| x as f32);
             return GpuStatsOut {
@@ -65,10 +62,10 @@ impl CpuSimulation {
 
     /// The current frame. With a neighbor list the particles come in the order of their persistent
     /// numbers, so that sums over a frame do not depend on when the list was built.
-    pub fn snapshot(&self) -> ParticleSnapshot {
+    pub(super) fn f32_snapshot(&self) -> ParticleSnapshot {
         let cfg = &self.effective_config;
         let fields = &self.species_gpu;
-        if self.neighbors.is_some() && self.precise.is_none() {
+        if self.neighbors.is_some() {
             let records = self
                 .record_order()
                 .into_iter()

@@ -34,7 +34,7 @@ pub(super) use scatter::ForceChunkScratch;
 
 use super::ordered_sum::fill_and_sum;
 use super::spatial_grid::{min_image_vec, SpatialGrid, VisitOrder};
-use super::{clamp_vec3_finite, CpuSimulation};
+use super::{clamp_vec3_finite, f32_backend::F32Sim};
 
 /// CPU-only cached pair invariants and per-species Tersoff flags synchronized with `pair_table`.
 pub(super) struct CpuPairCache {
@@ -287,7 +287,7 @@ fn eval_particle_forces<const HALF: bool, const SW: bool>(
     (pos_i, acc.net_force, acc.pe, acc.virial)
 }
 
-impl CpuSimulation {
+impl F32Sim {
     /// With no interparticle potentials only external fields and walls remain.
     /// The grid is still built for reactions and to preserve particle order.
     fn compute_external_only(&mut self, params: ForceEvalParams) -> f32 {

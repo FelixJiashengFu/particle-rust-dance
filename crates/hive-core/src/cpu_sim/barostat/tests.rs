@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::{RuntimeOverrides, SimulationConfig};
+use crate::cpu_sim::CpuSimulation;
 use crate::yaml_compat::{ensure_valid_config, parse_yaml_config};
 
 fn config(simulation: &str, interactions: &str) -> SimulationConfig {
@@ -43,7 +44,7 @@ fn sample_ideal_gas() {
         let (mut sum, mut square) = (0.0, 0.0);
         for _ in 0..samples {
             sim.step(every);
-            let volume = sim.box_state().volume;
+            let volume = sim.f32_sim().box_state().volume;
             sum += volume;
             square += volume * volume;
         }
@@ -74,7 +75,7 @@ fn rescaling_moves_the_box_but_not_the_accumulated_displacement() {
     let before = sim.snapshot();
     let size = sim.config().simulation.size;
     let factor = 1.03f32;
-    sim.rescale(factor, size.scaled(factor, true));
+    sim.f32_sim_mut().rescale(factor, size.scaled(factor, true));
     let after = sim.snapshot();
 
     let order: std::collections::BTreeMap<u32, usize> = after
@@ -96,9 +97,9 @@ fn rescaling_moves_the_box_but_not_the_accumulated_displacement() {
     assert_eq!(after.box_size[0], size.width * factor);
 
     // Forces and virial belong to the new box: a run started there agrees with them.
-    let moved = sim.box_state();
-    sim.initialize_forces();
-    let fresh = sim.box_state();
+    let moved = sim.f32_sim().box_state();
+    sim.f32_sim_mut().initialize_forces();
+    let fresh = sim.f32_sim().box_state();
     assert_eq!(moved.volume, fresh.volume);
     assert!((moved.potential / fresh.potential - 1.0).abs() < 1e-6);
     assert!((moved.virial / fresh.virial - 1.0).abs() < 1e-6);
@@ -116,20 +117,20 @@ fn a_refused_move_restores_the_configuration_exactly() {
     let mut sim = CpuSimulation::new(&cfg, 5);
     sim.step(9);
     let size = sim.config().simulation.size;
-    let particles = bytemuck::cast_slice::<_, u8>(&sim.particles).to_vec();
-    let aux = bytemuck::cast_slice::<_, u8>(&sim.aux).to_vec();
-    let virial = sim.last_virial;
+    let particles = bytemuck::cast_slice::<_, u8>(&sim.f32_sim().particles).to_vec();
+    let aux = bytemuck::cast_slice::<_, u8>(&sim.f32_sim().aux).to_vec();
+    let virial = sim.f32_sim().last_virial;
     for due in 1..=20 {
-        sim.step = 10 * due;
-        sim.apply_barostat();
+        sim.f32_sim_mut().step = 10 * due;
+        sim.f32_sim_mut().apply_barostat();
     }
     let counts = sim.barostat_counts();
     assert_eq!((counts.attempted, counts.accepted), (20, 0), "{counts:?}");
     assert!(counts.too_small < 10, "most moves reach the energy test");
     assert_eq!(sim.config().simulation.size, size);
-    assert_eq!(sim.last_virial, virial);
-    assert!(bytemuck::cast_slice::<_, u8>(&sim.particles) == particles);
-    assert!(bytemuck::cast_slice::<_, u8>(&sim.aux) == aux);
+    assert_eq!(sim.f32_sim().last_virial, virial);
+    assert!(bytemuck::cast_slice::<_, u8>(&sim.f32_sim().particles) == particles);
+    assert!(bytemuck::cast_slice::<_, u8>(&sim.f32_sim().aux) == aux);
 }
 
 #[test]

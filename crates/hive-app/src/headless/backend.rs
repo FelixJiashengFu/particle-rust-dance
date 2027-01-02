@@ -194,7 +194,7 @@ impl<'a> SimBackend<'a> {
 
     pub(super) fn precise_cpu(&self) -> Option<&CpuSimulation> {
         match self {
-            Self::Cpu(cpu) if cpu.engine().uses_f64() => Some(cpu),
+            Self::Cpu(cpu) if cpu.precision_state().is_some() => Some(cpu),
             _ => None,
         }
     }

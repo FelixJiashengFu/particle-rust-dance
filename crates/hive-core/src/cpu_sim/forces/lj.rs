@@ -119,6 +119,7 @@ pub(super) fn accumulate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cpu_sim::CpuSimulation;
     use crate::{init_particles, parse_yaml_config, SimulationConfig};
 
     fn compare(cfg: &SimulationConfig, clustered: bool) {

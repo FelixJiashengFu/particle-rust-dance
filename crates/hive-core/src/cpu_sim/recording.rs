@@ -18,11 +18,11 @@ impl CpuSimulation {
     pub fn step_recording_stats(&mut self, passes: u32, every: u32, series: &mut Vec<StatsSample>) {
         let every = u64::from(every.max(1));
         self.advance(passes, |sim| {
-            if sim.step.is_multiple_of(every) {
+            if sim.step_count().is_multiple_of(every) {
                 series.push(StatsSample {
-                    step: sim.step,
-                    sim_time: sim.sim_time,
-                    box_size: sim.effective_config.simulation.size,
+                    step: sim.step_count(),
+                    sim_time: sim.sim_time(),
+                    box_size: sim.config().simulation.size,
                     stats: sim.stats(),
                 });
             }

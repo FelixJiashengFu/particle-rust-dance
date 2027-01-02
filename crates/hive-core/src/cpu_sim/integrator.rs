@@ -8,24 +8,19 @@ use crate::config::{BoundaryMode, IntegratorMode, ThermostatMode};
 use crate::fire::FireMove;
 use crate::gpu_types::{AuxParticleGpu, ParticleGpu, SpeciesGpu};
 use crate::potentials::rotate_drift;
-use crate::potentials::{derive_rng_seed, rand_normal3, step_rng_key, SOFT_WALL_CLAMP_EPS};
+use crate::potentials::{derive_rng_seed, step_rng_key};
 
+use super::f32_backend::F32Sim;
 use super::ordered_sum::ordered_sum;
-use super::{clamp_vec3_finite, sanitize_vec3, CpuSimulation};
+use super::shared_dynamics::{
+    apply_boundary_real, apply_langevin_kick, berendsen_scale, langevin_bath_factors,
+};
+use super::{clamp_vec3_finite, sanitize_vec3};
 
 mod compensated;
 
 const VELOCITY_GRAIN: usize = 2048;
 const DRIFT_GRAIN: usize = 512;
-
-#[inline]
-fn wrap(x: f32, edge: f32) -> f32 {
-    if x >= 0.0 && x < edge {
-        x
-    } else {
-        x.rem_euclid(edge)
-    }
-}
 
 #[derive(Copy, Clone)]
 struct StepParams {
@@ -40,34 +35,12 @@ struct StepParams {
     dof_per_particle: f32,
     target_kt: f32,
     c1: f32,
+    variance: f32,
     step_idx: u32,
     rng_key: u32,
     max_vel: f32,
     min_grid_size: f32,
     search: FireMove,
-}
-
-#[inline]
-fn reflect_axis(position: f32, velocity: f32, size: f32) -> (f32, f32) {
-    let size = size.max(1e-3);
-    let (position, velocity) = if !(position <= 0.0 || position >= size) {
-        (position, velocity)
-    } else if position.is_infinite() {
-        (0.0, -velocity.abs())
-    } else {
-        let mut phase = position.abs();
-        // Only multiple-crossing steps need a remainder. This comparison also
-        // keeps 2*size finite for an overshoot in a very large box.
-        if phase - size >= size {
-            phase %= 2.0 * size;
-        }
-        if phase >= size {
-            (size - (phase - size), -velocity.abs())
-        } else {
-            (phase, velocity.abs())
-        }
-    };
-    (position.clamp(1e-5, size - 1e-5), velocity)
 }
 
 #[inline]
@@ -79,33 +52,10 @@ fn apply_boundary(
     box_arr: [f32; 3],
     is_3d: bool,
 ) {
-    match boundary {
-        BoundaryMode::Periodic => {
-            pos.x = wrap(pos.x, box_arr[0]);
-            pos.y = wrap(pos.y, box_arr[1]);
-            if is_3d {
-                pos.z = wrap(pos.z, box_arr[2]);
-            }
-        }
-        BoundaryMode::SoftWall => {
-            let eps = SOFT_WALL_CLAMP_EPS;
-            pos.x = pos.x.clamp(eps, (box_arr[0] - eps).max(eps));
-            pos.y = pos.y.clamp(eps, (box_arr[1] - eps).max(eps));
-            if is_3d {
-                pos.z = pos.z.clamp(eps, (box_arr[2] - eps).max(eps));
-            }
-            *unwrapped = *pos;
-        }
-        BoundaryMode::Reflect => {
-            for axis in 0..if is_3d { 3 } else { 2 } {
-                (pos[axis], vel[axis]) = reflect_axis(pos[axis], vel[axis], box_arr[axis]);
-            }
-            *unwrapped = *pos;
-        }
-    }
+    apply_boundary_real(pos, vel, unwrapped, boundary, box_arr, is_3d);
 }
 
-impl CpuSimulation {
+impl F32Sim {
     fn build_step_params(&self) -> StepParams {
         let cfg = &self.effective_config;
         let dt = cfg.simulation.dt;
@@ -114,6 +64,7 @@ impl CpuSimulation {
         let dof_per_particle = if is_3d { 3.0 } else { 2.0 };
         let target_kt = (target_v2 / dof_per_particle).max(0.0);
         let gamma = cfg.simulation.langevin_gamma.max(0.0);
+        let (c1, variance) = langevin_bath_factors(gamma, dt, target_kt);
         StepParams {
             dt,
             is_3d,
@@ -125,7 +76,8 @@ impl CpuSimulation {
             target_strength,
             dof_per_particle,
             target_kt,
-            c1: (-(gamma * dt).clamp(0.0, 40.0)).exp(),
+            c1,
+            variance,
             step_idx: self.step as u32,
             rng_key: step_rng_key(derive_rng_seed(self.seed), self.step),
             max_vel: cfg.simulation.max_velocity.max(1e-3),
@@ -264,18 +216,15 @@ impl CpuSimulation {
                 vel += acc * (0.5 * p.dt);
                 vel = clamp_vec3_finite(vel, p.max_vel);
                 pos += rotate_drift(&mut vel, 0.5 * p.dt, inv_mass, field);
-                let sigma_v = ((1.0 - p.c1 * p.c1) * p.target_kt * inv_mass)
-                    .max(0.0)
-                    .sqrt();
-                let noise = rand_normal3(
+                apply_langevin_kick(
+                    &mut vel,
+                    inv_mass,
+                    p.c1,
+                    p.variance,
                     part.meta[1] ^ p.step_idx.wrapping_mul(747_796_405) ^ p.rng_key,
                     p.is_3d,
                 );
-                vel = vel * p.c1 + noise * sigma_v;
                 vel = clamp_vec3_finite(vel, p.max_vel);
-                if !p.is_3d {
-                    vel.z = 0.0;
-                }
                 pos += rotate_drift(&mut vel, 0.5 * p.dt, inv_mass, field);
             }
             IntegratorMode::Minimize => {
@@ -397,10 +346,7 @@ impl CpuSimulation {
         if !avg_v2.is_finite() {
             return;
         }
-        let factor = (1.0
-            + (params.dt * params.target_strength) * (params.target_v2 / avg_v2.max(0.1) - 1.0))
-            .max(0.01)
-            .sqrt();
+        let factor = berendsen_scale(params.dt, params.target_strength, params.target_v2, avg_v2);
         if factor.is_finite() {
             let is_3d = params.is_3d;
             for_each_mut(&mut self.particles, VELOCITY_GRAIN, |p| {
@@ -415,22 +361,18 @@ impl CpuSimulation {
 
     fn apply_langevin_thermostat(&mut self, params: StepParams) {
         for_each_mut(&mut self.particles, DRIFT_GRAIN, |p| {
-            let inv_mass = p.vel_inv_mass[3];
-            let sigma_v = ((1.0 - params.c1 * params.c1) * params.target_kt * inv_mass)
-                .max(0.0)
-                .sqrt();
-            let noise = rand_normal3(
+            let mut vel = Vec3::new(p.vel_inv_mass[0], p.vel_inv_mass[1], p.vel_inv_mass[2]);
+            apply_langevin_kick(
+                &mut vel,
+                p.vel_inv_mass[3],
+                params.c1,
+                params.variance,
                 p.meta[1]
                     ^ params.step_idx.wrapping_mul(747_796_405)
                     ^ params.rng_key
                     ^ 0x517c_c1b7,
                 params.is_3d,
             );
-            let mut vel = Vec3::new(p.vel_inv_mass[0], p.vel_inv_mass[1], p.vel_inv_mass[2]);
-            vel = vel * params.c1 + noise * sigma_v;
-            if !params.is_3d {
-                vel.z = 0.0;
-            }
             p.vel_inv_mass[0] = vel.x;
             p.vel_inv_mass[1] = vel.y;
             p.vel_inv_mass[2] = vel.z;

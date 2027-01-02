@@ -5,7 +5,7 @@ use crate::presets::find_preset;
 use crate::state::EngineState;
 use crate::yaml_compat::{ensure_valid_config, parse_yaml_config};
 
-use super::CpuSimulation;
+use crate::cpu_sim::CpuSimulation;
 
 const FLUID: &str = r"
 simulation:

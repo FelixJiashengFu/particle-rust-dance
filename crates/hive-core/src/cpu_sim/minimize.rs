@@ -4,7 +4,7 @@
 use rayon::prelude::*;
 
 use super::ensemble::velocity;
-use super::CpuSimulation;
+use super::f32_backend::F32Sim;
 use crate::config::IntegratorMode;
 use crate::fire::{FireMove, FireSettings, Minimization, Totals};
 use crate::gpu_types::ParticleGpu;
@@ -44,7 +44,7 @@ pub(super) fn unit(largest_square: f64) -> f64 {
     }
 }
 
-impl CpuSimulation {
+impl F32Sim {
     /// Sums for the next step of the search. The sums of a run with a neighbor list are integers
     /// of a fixed unit, in which small forces would vanish. Powers of two bring them to a common
     /// size first and do not round.
@@ -88,7 +88,7 @@ impl CpuSimulation {
     }
 
     /// How far `integrator: fire` has come. `None` for other integrators.
-    pub fn minimization(&self) -> Option<Minimization> {
+    pub(super) fn f32_minimization(&self) -> Option<Minimization> {
         let s = &self.effective_config.simulation;
         (s.integrator == IntegratorMode::Fire).then(|| {
             let max_force = largest(&self.particles, force).sqrt();

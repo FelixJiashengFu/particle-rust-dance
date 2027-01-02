@@ -2,10 +2,8 @@
 
 use crate::gpu_types::PairInteractionGpu;
 
-use super::{
-    BUCKINGHAM_R6_MIN, EXP_CLAMP_MAX, EXP_CLAMP_MIN, EXP_REPULSIVE_MAX, MIE_RATIO_MIN, R_SAFE_MIN,
-    SIGMA_RATIO_MAX, SW_DENOM_EPS, SW_S_MIN, TERSOFF_BZ_MIN, TWO_POW_1_6,
-};
+use super::scalar::Real;
+use super::{EXP_CLAMP_MAX, EXP_CLAMP_MIN, EXP_REPULSIVE_MAX, TERSOFF_BZ_MIN};
 
 /// Smooth Tersoff cutoff `f_c(r)` and derivative `df_c/dr`.
 #[inline]
@@ -25,17 +23,73 @@ pub fn tersoff_cutoff(r: f32, cutoff_r: f32, cutoff_d: f32) -> (f32, f32) {
     }
 }
 
-/// 1. Lennard-Jones 12-6 potential: `(V(r), F(r) = -dV/dr)`.
-#[inline]
-pub fn lennard_jones(r: f32, sigma: f32, epsilon: f32) -> (f32, f32) {
-    let inv_r = 1.0 / r.max(R_SAFE_MIN);
-    let sr = (sigma * inv_r).min(SIGMA_RATIO_MAX);
+/// Generic Lennard-Jones 12-6 potential: `(V(r), F(r) = -dV/dr)`.
+#[inline(always)]
+pub(crate) fn lennard_jones_real<R: Real>(r: R, sigma: R, epsilon: R) -> (R, R) {
+    let inv_r = R::ONE / r.max(R::R_SAFE_MIN);
+    let sr = (sigma * inv_r).min(R::SIGMA_RATIO_MAX);
     let sr2 = sr * sr;
     let sr6 = sr2 * sr2 * sr2;
     let sr12 = sr6 * sr6;
-    let v = 4.0 * epsilon * (sr12 - sr6);
-    let f = 24.0 * epsilon * (2.0 * sr12 - sr6) * inv_r;
+    let v = R::from_f64(4.0) * epsilon * (sr12 - sr6);
+    let f = R::from_f64(24.0) * epsilon * (R::TWO * sr12 - sr6) * inv_r;
     (v, f)
+}
+
+/// 1. Lennard-Jones 12-6 potential: `(V(r), F(r) = -dV/dr)`.
+#[inline(always)]
+pub fn lennard_jones(r: f32, sigma: f32, epsilon: f32) -> (f32, f32) {
+    lennard_jones_real(r, sigma, epsilon)
+}
+
+/// `z = (rc - r) / r`. The force-shifted power at the cutoff is
+/// `((1 + z)^(N + 1) - 1 - (N + 1) z) / (1 + z)`. Factor out `z^2` before
+/// evaluating so rounding cannot overwhelm the remaining potential.
+#[inline]
+fn shifted_power<R: Real, const N: u32>(z: R) -> R {
+    let mut coefficient = R::ONE;
+    let mut polynomial = R::ONE;
+    for k in (2..N).rev() {
+        coefficient *= R::from_u32(k + 1) / R::from_u32(N - k);
+        polynomial = polynomial * z + coefficient;
+    }
+    z * z * polynomial / (R::ONE + z)
+}
+
+/// Generic truncated, force-shifted LJ using precomputed `(vc, fc) = lennard_jones_real(rc, sigma, epsilon)`.
+#[inline(always)]
+pub(crate) fn shifted_force_lj_with_cut_real<R: Real>(
+    r: R,
+    sigma: R,
+    epsilon: R,
+    rc: R,
+    vc: R,
+    fc: R,
+) -> (R, R) {
+    if r >= rc {
+        return (R::ZERO, R::ZERO);
+    }
+    if R::USE_HIGH_PRECISION_SERIES
+        && rc - r < R::from_f64(1e-4) * rc
+        && r >= R::R_SAFE_MIN
+        && sigma < R::SIGMA_RATIO_MAX * r
+    {
+        let z = (rc - r) / r;
+        let q = (sigma / rc).powi(6);
+        let increment = |n: R| (n * z.ln_1p()).exp_m1();
+        let v = R::from_f64(4.0)
+            * epsilon
+            * q
+            * (q * shifted_power::<R, 13>(z) - shifted_power::<R, 7>(z));
+        let f = R::from_f64(24.0)
+            * epsilon
+            * q
+            * (R::TWO * q * increment(R::from_f64(13.0)) - increment(R::from_f64(7.0)))
+            / rc;
+        return (v, f);
+    }
+    let (v, f) = lennard_jones_real(r, sigma, epsilon);
+    (v - vc + (r - rc) * fc, f - fc)
 }
 
 /// Truncated, force-shifted LJ. At rc both V and -dV/dr vanish.
@@ -50,7 +104,7 @@ pub fn shifted_force_lj(r: f32, sigma: f32, epsilon: f32, rc: f32) -> (f32, f32)
 }
 
 /// Truncated, force-shifted LJ using precomputed `(vc, fc) = lennard_jones(rc, sigma, epsilon)`.
-#[inline]
+#[inline(always)]
 pub fn shifted_force_lj_with_cut(
     r: f32,
     sigma: f32,
@@ -59,22 +113,35 @@ pub fn shifted_force_lj_with_cut(
     vc: f32,
     fc: f32,
 ) -> (f32, f32) {
-    if r >= rc {
-        return (0.0, 0.0);
+    shifted_force_lj_with_cut_real(r, sigma, epsilon, rc, vc, fc)
+}
+
+/// Generic Morse potential: `V(r) = De * ((1 - exp(-a*(r - re)))^2 - 1)`, `F(r) = -dV/dr`.
+#[inline(always)]
+pub(crate) fn morse_real<R: Real>(r: R, de: R, a: R, re: R) -> (R, R) {
+    let exp_arg = (-a * (r - re)).clamp(R::EXP_CLAMP_MIN, R::EXP_REPULSIVE_MAX);
+    let e = exp_arg.exp();
+    if R::USE_HIGH_PRECISION_SERIES {
+        let diff = if exp_arg.abs() < R::from_f64(1e-4) {
+            exp_arg.exp_m1()
+        } else {
+            e - R::ONE
+        };
+        let v = de * e * (e - R::TWO);
+        let f = R::TWO * a * de * e * diff;
+        (v, f)
+    } else {
+        let one_minus_e = R::ONE - e;
+        let v = de * (one_minus_e * one_minus_e - R::ONE);
+        let f = -R::TWO * a * de * e * one_minus_e;
+        (v, f)
     }
-    let (v, f) = lennard_jones(r, sigma, epsilon);
-    (v - vc + (r - rc) * fc, f - fc)
 }
 
 /// 2. Morse potential: `V(r) = De * ((1 - exp(-a*(r - re)))^2 - 1)`, `F(r) = -dV/dr`.
-#[inline]
+#[inline(always)]
 pub fn morse(r: f32, de: f32, a: f32, re: f32) -> (f32, f32) {
-    let exp_arg = (-a * (r - re)).clamp(EXP_CLAMP_MIN, EXP_REPULSIVE_MAX);
-    let e = exp_arg.exp();
-    let one_minus_e = 1.0 - e;
-    let v = de * (one_minus_e * one_minus_e - 1.0);
-    let f = -2.0 * a * de * e * one_minus_e;
-    (v, f)
+    morse_real(r, de, a, re)
 }
 
 /// Precomputes the Tersoff bond-order factor `b_ij(local_count, beta, n)`.
@@ -188,18 +255,48 @@ pub fn tersoff_simple(r: f32, local_count: f32, params: TersoffSimpleParams) -> 
     tersoff_simple_with_b_ij(r, b_ij, params)
 }
 
-/// Precomputes the Yukawa cutoff potential shift `V(cutoff)` (or `0.0` if `cutoff <= 0.0`).
+/// Generic Yukawa cutoff potential shift `V(cutoff)` (or `0` if `cutoff <= 0`).
 #[inline]
-pub fn yukawa_v_shift(strength: f32, kappa: f32, cutoff: f32) -> f32 {
-    if cutoff > 0.0 {
-        strength * (-kappa.max(0.0) * cutoff).clamp(-60.0, 0.0).exp() / cutoff
+pub(crate) fn yukawa_v_shift_real<R: Real>(strength: R, kappa: R, cutoff: R) -> R {
+    if cutoff > R::ZERO {
+        strength
+            * (-kappa.max(R::ZERO) * cutoff)
+                .clamp(R::EXP_CLAMP_MIN, R::ZERO)
+                .exp()
+            / cutoff
     } else {
-        0.0
+        R::ZERO
     }
 }
 
-/// Screened Coulomb / Yukawa potential using a precomputed `v_shift = yukawa_v_shift(strength, kappa, cutoff)`.
+/// Precomputes the Yukawa cutoff potential shift `V(cutoff)` (or `0.0` if `cutoff <= 0.0`).
 #[inline]
+pub fn yukawa_v_shift(strength: f32, kappa: f32, cutoff: f32) -> f32 {
+    yukawa_v_shift_real(strength, kappa, cutoff)
+}
+
+/// Generic screened Coulomb / Yukawa potential using precomputed `v_shift`.
+#[inline(always)]
+pub(crate) fn yukawa_with_shift_real<R: Real>(
+    r: R,
+    strength: R,
+    kappa: R,
+    cutoff: R,
+    v_shift: R,
+) -> (R, R) {
+    if cutoff > R::ZERO && r >= cutoff {
+        return (R::ZERO, R::ZERO);
+    }
+    let r_safe = r.max(R::R_SAFE_MIN);
+    let k = kappa.max(R::ZERO);
+    let e = (-k * r_safe).clamp(R::EXP_CLAMP_MIN, R::ZERO).exp();
+    let vr = strength * e / r_safe;
+    let f = vr * (R::ONE / r_safe + k);
+    (vr - v_shift, f)
+}
+
+/// Screened Coulomb / Yukawa potential using a precomputed `v_shift = yukawa_v_shift(strength, kappa, cutoff)`.
+#[inline(always)]
 pub fn yukawa_with_shift(
     r: f32,
     strength: f32,
@@ -207,15 +304,7 @@ pub fn yukawa_with_shift(
     cutoff: f32,
     v_shift: f32,
 ) -> (f32, f32) {
-    if cutoff > 0.0 && r >= cutoff {
-        return (0.0, 0.0);
-    }
-    let r_safe = r.max(1e-4);
-    let k = kappa.max(0.0);
-    let e = (-k * r_safe).clamp(-60.0, 0.0).exp();
-    let vr = strength * e / r_safe;
-    let f = vr * (1.0 / r_safe + k);
-    (vr - v_shift, f)
+    yukawa_with_shift_real(r, strength, kappa, cutoff, v_shift)
 }
 
 /// 4. Screened Coulomb / Yukawa potential: `V(r) = strength * exp(-kappa * r) / r` (shifted if `cutoff > 0`).
@@ -228,75 +317,119 @@ pub fn yukawa(r: f32, strength: f32, kappa: f32, cutoff: f32) -> (f32, f32) {
     yukawa_with_shift(r, strength, kappa, cutoff, v_shift)
 }
 
-/// 5. Weeks-Chandler-Andersen purely repulsive potential (`r_cut = 2^(1/6) * sigma`).
-#[inline]
-pub fn wca(r: f32, sigma: f32, epsilon: f32) -> (f32, f32) {
-    let r_cut = TWO_POW_1_6 * sigma;
+/// Generic Weeks-Chandler-Andersen purely repulsive potential (`r_cut = 2^(1/6) * sigma`).
+#[inline(always)]
+pub(crate) fn wca_real<R: Real>(r: R, sigma: R, epsilon: R) -> (R, R) {
+    let r_cut = R::TWO_POW_1_6 * sigma;
     if r >= r_cut {
-        return (0.0, 0.0);
+        return (R::ZERO, R::ZERO);
     }
-    let (v_lj, f_lj) = lennard_jones(r, sigma, epsilon);
-    (v_lj + epsilon, f_lj)
+    if R::USE_HIGH_PRECISION_SERIES {
+        let r_safe = r.max(R::R_SAFE_MIN);
+        let q = (sigma / r_safe).min(R::SIGMA_RATIO_MAX).powi(6);
+        let q_minus_half = q - R::HALF;
+        (
+            R::from_f64(4.0) * epsilon * q_minus_half * q_minus_half,
+            R::from_f64(48.0) * epsilon * q * q_minus_half / r_safe,
+        )
+    } else {
+        let (v_lj, f_lj) = lennard_jones_real(r, sigma, epsilon);
+        (v_lj + epsilon, f_lj)
+    }
+}
+
+/// 5. Weeks-Chandler-Andersen purely repulsive potential (`r_cut = 2^(1/6) * sigma`).
+#[inline(always)]
+pub fn wca(r: f32, sigma: f32, epsilon: f32) -> (f32, f32) {
+    wca_real(r, sigma, epsilon)
+}
+
+/// Generic Buckingham exp-6 potential: `V(r) = A * exp(-B * r) - C / r^6`.
+#[inline(always)]
+pub(crate) fn buckingham_real<R: Real>(r: R, a: R, b: R, c: R, r_min: R) -> (R, R) {
+    let r_safe = r.max(R::R_SAFE_MIN);
+    if r_min > R::ZERO && r_safe < r_min {
+        let e_min = (-b * r_min)
+            .clamp(R::EXP_CLAMP_MIN, R::EXP_REPULSIVE_MAX)
+            .exp();
+        let inv6_min = R::ONE / r_min.powi(6).max(R::BUCKINGHAM_R6_MIN);
+        let v_min = a * e_min - c * inv6_min;
+        let f_min = a * b * e_min - R::from_f64(6.0) * c * inv6_min / r_min;
+        let gap = r_min - r_safe;
+        let f_floor = f_min.max(R::from_f64(10.0));
+        let f_wall = f_floor + R::from_f64(500.0) * gap;
+        let v_wall = v_min + f_floor * gap + R::from_f64(250.0) * gap * gap;
+        return (v_wall, f_wall);
+    }
+    let e = (-b * r_safe)
+        .clamp(R::EXP_CLAMP_MIN, R::EXP_REPULSIVE_MAX)
+        .exp();
+    let inv6 = R::ONE / r_safe.powi(6).max(R::BUCKINGHAM_R6_MIN);
+    let v = a * e - c * inv6;
+    let f = a * b * e - R::from_f64(6.0) * c * inv6 / r_safe;
+    (v, f)
 }
 
 /// 6. Buckingham exp-6 potential: `V(r) = A * exp(-B * r) - C / r^6`.
-#[inline]
+#[inline(always)]
 pub fn buckingham(r: f32, a: f32, b: f32, c: f32, r_min: f32) -> (f32, f32) {
-    let r_safe = r.max(1e-4);
-    if r_min > 0.0 && r_safe < r_min {
-        let e_min = (-b * r_min).clamp(-60.0, 30.0).exp();
-        let inv6_min = 1.0 / r_min.powi(6).max(BUCKINGHAM_R6_MIN);
-        let v_min = a * e_min - c * inv6_min;
-        let f_min = a * b * e_min - 6.0 * c * inv6_min / r_min;
-        let f_wall = f_min.max(10.0) + 500.0 * (r_min - r_safe);
-        let v_wall = v_min + f_min.max(10.0) * (r_min - r_safe) + 250.0 * (r_min - r_safe).powi(2);
-        return (v_wall, f_wall);
+    buckingham_real(r, a, b, c, r_min)
+}
+
+/// Generic harmonic spring potential: `V(r) = 0.5 * k * (r - r0)^2` inside `cutoff`.
+#[inline(always)]
+pub(crate) fn harmonic_real<R: Real>(r: R, k: R, r0: R, cutoff: R) -> (R, R) {
+    if cutoff > R::ZERO && r >= cutoff {
+        return (R::ZERO, R::ZERO);
     }
-    let e = (-b * r_safe).clamp(-60.0, 30.0).exp();
-    let inv6 = 1.0 / r_safe.powi(6).max(BUCKINGHAM_R6_MIN);
-    let v = a * e - c * inv6;
-    let f = a * b * e - 6.0 * c * inv6 / r_safe;
-    (v, f)
+    let dr = r - r0;
+    (R::HALF * k * dr * dr, -k * dr)
 }
 
 /// 7. Harmonic spring potential: `V(r) = 0.5 * k * (r - r0)^2` inside `cutoff`.
-#[inline]
+#[inline(always)]
 pub fn harmonic(r: f32, k: f32, r0: f32, cutoff: f32) -> (f32, f32) {
-    if cutoff > 0.0 && r >= cutoff {
-        return (0.0, 0.0);
-    }
-    let dr = r - r0;
-    let v = 0.5 * k * dr * dr;
-    let f = -k * dr;
-    (v, f)
+    harmonic_real(r, k, r0, cutoff)
 }
 
-/// Precomputes validated Mie exponents `(n, m)` and normalization constant `C`.
+/// Generic Mie exponents `(n, m)` validation and normalization constant `C`.
 #[inline]
-pub fn mie_validated_norm(n: f32, m: f32) -> (f32, f32, f32) {
-    let (n, m) = if (n - m).abs() < 1e-3 || n <= 0.0 || m <= 0.0 {
-        (12.0, 6.0)
+pub(crate) fn mie_validated_norm_real<R: Real>(n: R, m: R) -> (R, R, R) {
+    let (n, m) = if (n - m).abs() < R::from_f64(1e-3) || n <= R::ZERO || m <= R::ZERO {
+        (R::from_f64(12.0), R::from_f64(6.0))
     } else {
         (n, m)
     };
     let c = (n / (n - m))
         * ((m / (n - m)) * (n / m).ln())
-            .clamp(EXP_CLAMP_MIN, EXP_CLAMP_MAX)
+            .clamp(R::EXP_CLAMP_MIN, R::EXP_CLAMP_MAX)
             .exp();
     (n, m, c)
 }
 
-/// Generalized Mie (n, m) potential using precomputed validated `(n, m, c)` from [`mie_validated_norm`].
+/// Precomputes validated Mie exponents `(n, m)` and normalization constant `C`.
 #[inline]
-pub fn mie_with_norm(r: f32, sigma: f32, epsilon: f32, n: f32, m: f32, c: f32) -> (f32, f32) {
-    let r_safe = r.max(R_SAFE_MIN);
-    let sr = (sigma / r_safe).clamp(MIE_RATIO_MIN, SIGMA_RATIO_MAX);
+pub fn mie_validated_norm(n: f32, m: f32) -> (f32, f32, f32) {
+    mie_validated_norm_real(n, m)
+}
+
+/// Generic generalized Mie (n, m) potential using precomputed validated `(n, m, c)`.
+#[inline(always)]
+pub(crate) fn mie_with_norm_real<R: Real>(r: R, sigma: R, epsilon: R, n: R, m: R, c: R) -> (R, R) {
+    let r_safe = r.max(R::R_SAFE_MIN);
+    let sr = (sigma / r_safe).clamp(R::MIE_RATIO_MIN, R::SIGMA_RATIO_MAX);
     let log_sr = sr.ln();
-    let sr_n = (n * log_sr).clamp(EXP_CLAMP_MIN, EXP_CLAMP_MAX).exp();
-    let sr_m = (m * log_sr).clamp(EXP_CLAMP_MIN, EXP_CLAMP_MAX).exp();
+    let sr_n = (n * log_sr).clamp(R::EXP_CLAMP_MIN, R::EXP_CLAMP_MAX).exp();
+    let sr_m = (m * log_sr).clamp(R::EXP_CLAMP_MIN, R::EXP_CLAMP_MAX).exp();
     let v = c * epsilon * (sr_n - sr_m);
     let f = c * epsilon * (n * sr_n - m * sr_m) / r_safe;
     (v, f)
+}
+
+/// Generalized Mie (n, m) potential using precomputed validated `(n, m, c)` from [`mie_validated_norm`].
+#[inline(always)]
+pub fn mie_with_norm(r: f32, sigma: f32, epsilon: f32, n: f32, m: f32, c: f32) -> (f32, f32) {
+    mie_with_norm_real(r, sigma, epsilon, n, m, c)
 }
 
 /// 8. Generalized Mie (n, m) potential: `V(r) = C * eps * ((sigma/r)^n - (sigma/r)^m)`.
@@ -306,77 +439,21 @@ pub fn mie(r: f32, sigma: f32, epsilon: f32, n: f32, m: f32) -> (f32, f32) {
     mie_with_norm(r, sigma, epsilon, n, m, c)
 }
 
-/// 9. Gaussian potential: `V(r) = A * exp(-(r - r0)^2 / (2 * sigma^2))`.
-#[inline]
-pub fn gaussian(r: f32, a: f32, sigma: f32, r0: f32) -> (f32, f32) {
-    let s2 = (sigma * sigma).max(1e-8);
+/// Generic Gaussian potential: `V(r) = A * exp(-(r - r0)^2 / (2 * sigma^2))`.
+#[inline(always)]
+pub(crate) fn gaussian_real<R: Real>(r: R, a: R, sigma: R, r0: R) -> (R, R) {
+    let s2 = (sigma * sigma).max(R::from_f64(1e-8));
     let d = r - r0;
-    let e = (-0.5 * d * d / s2).clamp(EXP_CLAMP_MIN, 0.0).exp();
+    let e = (-R::HALF * d * d / s2)
+        .clamp(R::EXP_CLAMP_MIN, R::ZERO)
+        .exp();
     let v = a * e;
     let f = a * (d / s2) * e;
     (v, f)
 }
 
-/// Parameters for [`stillinger_weber_two_body`].
-#[derive(Copy, Clone, Debug)]
-pub struct StillingerWeberTwoBodyParams {
-    pub epsilon: f32,
-    pub sigma: f32,
-    pub a_cut: f32,
-    pub big_a: f32,
-    pub big_b: f32,
-    pub p: f32,
-    pub q: f32,
-}
-
-impl StillingerWeberTwoBodyParams {
-    #[inline]
-    pub fn from_pair_entry(entry: &PairInteractionGpu) -> Self {
-        Self {
-            epsilon: entry.sw_two[0],
-            sigma: entry.sw_two[1],
-            a_cut: entry.sw_two[2],
-            big_a: entry.sw_two[3],
-            big_b: entry.sw_three[0],
-            p: entry.sw_three[1],
-            q: entry.sw_three[2],
-        }
-    }
-}
-
-/// 10a. Stillinger-Weber 2-body term: `(V2(r), F2(r) = -dV2/dr)`.
-#[inline]
-pub fn stillinger_weber_two_body(r: f32, params: StillingerWeberTwoBodyParams) -> (f32, f32) {
-    let sig = params.sigma.max(R_SAFE_MIN);
-    let r_cut = params.a_cut * sig;
-    if r >= r_cut {
-        return (0.0, 0.0);
-    }
-    let denom = r - r_cut;
-    if denom >= SW_DENOM_EPS {
-        return (0.0, 0.0);
-    }
-    let r_safe = r.max(R_SAFE_MIN);
-    let s = (r_safe / sig).max(SW_S_MIN);
-    let StillingerWeberTwoBodyParams { p, q, big_b, .. } = params;
-    let (sp, sq) = if p == 4.0 && q == 0.0 {
-        let inv_s = 1.0 / s;
-        let inv_s2 = inv_s * inv_s;
-        (inv_s2 * inv_s2, 1.0)
-    } else {
-        let log_s = s.ln();
-        (
-            (-p * log_s).clamp(EXP_CLAMP_MIN, EXP_CLAMP_MAX).exp(),
-            (-q * log_s).clamp(EXP_CLAMP_MIN, EXP_CLAMP_MAX).exp(),
-        )
-    };
-    let g = big_b * sp - sq;
-    let dg = (-p * big_b * (sp / s) + q * (sq / s)) / sig;
-    let exp_term = (sig / denom).clamp(EXP_CLAMP_MIN, 0.0).exp();
-    let dexp = exp_term * (-sig / (denom * denom));
-
-    let pref = params.epsilon * params.big_a;
-    let v = pref * g * exp_term;
-    let f = -pref * (dg * exp_term + g * dexp);
-    (v, f)
+/// 9. Gaussian potential: `V(r) = A * exp(-(r - r0)^2 / (2 * sigma^2))`.
+#[inline(always)]
+pub fn gaussian(r: f32, a: f32, sigma: f32, r0: f32) -> (f32, f32) {
+    gaussian_real(r, a, sigma, r0)
 }
