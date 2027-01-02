@@ -311,12 +311,8 @@ interactions:
         stats.sum_virial,
         ref_stats.sum_virial
     );
-    for (p, rp) in sim
-        .f32_sim()
-        .particles
-        .iter()
-        .zip(&ref_sim.f32_sim().particles)
-    {
+    let (sim_ps, ref_ps) = (&sim.f32_sim().particles, &ref_sim.f32_sim().particles);
+    for (p, rp) in sim_ps.iter().zip(ref_ps) {
         for k in 0..4 {
             assert!(
                 rel_close(p.force_pot[k], rp.force_pot[k]),
@@ -370,12 +366,8 @@ interactions:
         s1.sum_virial,
         s2.sum_virial
     );
-    for (p, rp) in sim
-        .f32_sim()
-        .particles
-        .iter()
-        .zip(&fresh_tersoff.f32_sim().particles)
-    {
+    let (sim_ps, fresh_ps) = (&sim.f32_sim().particles, &fresh_tersoff.f32_sim().particles);
+    for (p, rp) in sim_ps.iter().zip(fresh_ps) {
         for k in 0..4 {
             assert!(
                 rel_close(p.force_pot[k], rp.force_pot[k]),

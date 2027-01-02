@@ -6,8 +6,7 @@ use glam::Vec4;
 
 /// Reference full-shell force, potential energy, and virial evaluator over the `3^d`
 /// neighborhood (matching the pre-half-shell `compute_all_forces` semantics).
-fn reference_full_shell_forces(sim: &CpuSimulation) -> (Vec<[f32; 4]>, f32) {
-    let sim = sim.f32_sim();
+fn reference_full_shell_forces(sim: &F32Sim) -> (Vec<[f32; 4]>, f32) {
     let cfg = &sim.effective_config;
     let is_3d = cfg.simulation.three_dimensions;
     let is_pbc = cfg.simulation.boundary == BoundaryMode::Periodic;
@@ -161,8 +160,8 @@ fn reference_full_shell_forces(sim: &CpuSimulation) -> (Vec<[f32; 4]>, f32) {
 }
 
 fn assert_matches_reference_full_shell(label: &str, sim: &CpuSimulation, tol: f32) {
-    let (ref_force_pot, ref_virial) = reference_full_shell_forces(sim);
     let sim = sim.f32_sim();
+    let (ref_force_pot, ref_virial) = reference_full_shell_forces(sim);
     assert_eq!(sim.particles.len(), ref_force_pot.len());
 
     for (i, (p, expected)) in sim.particles.iter().zip(ref_force_pot.iter()).enumerate() {
@@ -338,13 +337,10 @@ fn tersoff_simple_keeps_full_shell_path_bit_identical() {
     let mut sim = CpuSimulation::new(&cfg, 42);
     sim.step(5);
 
-    assert!(
-        sim.f32_sim().chunk_scratch.is_empty(),
-        "tersoff_simple uses full-shell path"
-    );
-
-    let (ref_force_pot, ref_virial) = reference_full_shell_forces(&sim);
     let f32s = sim.f32_sim();
+    assert!(f32s.chunk_scratch.is_empty(), "tersoff uses full-shell");
+
+    let (ref_force_pot, ref_virial) = reference_full_shell_forces(f32s);
     assert_eq!(f32s.particles.len(), ref_force_pot.len());
     for (i, (p, expected)) in f32s.particles.iter().zip(ref_force_pot.iter()).enumerate() {
         for d in 0..4 {
