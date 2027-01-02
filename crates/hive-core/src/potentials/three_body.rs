@@ -1,6 +1,73 @@
-//! Stillinger-Weber 3-body angular potential evaluators and precomputed pair terms.
+//! Stillinger-Weber 2-body and 3-body potential evaluators and precomputed pair terms.
 
 use glam::Vec3;
+
+use super::{EXP_CLAMP_MAX, EXP_CLAMP_MIN, R_SAFE_MIN, SW_DENOM_EPS, SW_S_MIN};
+use crate::gpu_types::PairInteractionGpu;
+
+/// Parameters for [`stillinger_weber_two_body`].
+#[derive(Copy, Clone, Debug)]
+pub struct StillingerWeberTwoBodyParams {
+    pub epsilon: f32,
+    pub sigma: f32,
+    pub a_cut: f32,
+    pub big_a: f32,
+    pub big_b: f32,
+    pub p: f32,
+    pub q: f32,
+}
+
+impl StillingerWeberTwoBodyParams {
+    #[inline]
+    pub fn from_pair_entry(entry: &PairInteractionGpu) -> Self {
+        Self {
+            epsilon: entry.sw_two[0],
+            sigma: entry.sw_two[1],
+            a_cut: entry.sw_two[2],
+            big_a: entry.sw_two[3],
+            big_b: entry.sw_three[0],
+            p: entry.sw_three[1],
+            q: entry.sw_three[2],
+        }
+    }
+}
+
+/// 10a. Stillinger-Weber 2-body term: `(V2(r), F2(r) = -dV2/dr)`.
+#[inline]
+pub fn stillinger_weber_two_body(r: f32, params: StillingerWeberTwoBodyParams) -> (f32, f32) {
+    let sig = params.sigma.max(R_SAFE_MIN);
+    let r_cut = params.a_cut * sig;
+    if r >= r_cut {
+        return (0.0, 0.0);
+    }
+    let denom = r - r_cut;
+    if denom >= SW_DENOM_EPS {
+        return (0.0, 0.0);
+    }
+    let r_safe = r.max(R_SAFE_MIN);
+    let s = (r_safe / sig).max(SW_S_MIN);
+    let StillingerWeberTwoBodyParams { p, q, big_b, .. } = params;
+    let (sp, sq) = if p == 4.0 && q == 0.0 {
+        let inv_s = 1.0 / s;
+        let inv_s2 = inv_s * inv_s;
+        (inv_s2 * inv_s2, 1.0)
+    } else {
+        let log_s = s.ln();
+        (
+            (-p * log_s).clamp(EXP_CLAMP_MIN, EXP_CLAMP_MAX).exp(),
+            (-q * log_s).clamp(EXP_CLAMP_MIN, EXP_CLAMP_MAX).exp(),
+        )
+    };
+    let g = big_b * sp - sq;
+    let dg = (-p * big_b * (sp / s) + q * (sq / s)) / sig;
+    let exp_term = (sig / denom).clamp(EXP_CLAMP_MIN, 0.0).exp();
+    let dexp = exp_term * (-sig / (denom * denom));
+
+    let pref = params.epsilon * params.big_a;
+    let v = pref * g * exp_term;
+    let f = -pref * (dg * exp_term + g * dexp);
+    (v, f)
+}
 
 /// Parameters for [`stillinger_weber_three_body`].
 #[derive(Copy, Clone, Debug)]

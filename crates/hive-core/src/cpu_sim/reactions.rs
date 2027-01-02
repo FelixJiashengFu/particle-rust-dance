@@ -8,8 +8,8 @@ use crate::config::BoundaryMode;
 use crate::gpu_types::{ParticleGpu, SpeciesGpu};
 use crate::potentials::{derive_rng_seed, rand_f32, step_rng_key};
 
+use super::f32_backend::F32Sim;
 use super::spatial_grid::{min_image_vec, VisitOrder};
-use super::CpuSimulation;
 
 #[inline]
 fn set_particle_species(
@@ -25,7 +25,7 @@ fn set_particle_species(
     }
 }
 
-impl CpuSimulation {
+impl F32Sim {
     /// Whether any rule can change the species of a particle.
     pub(super) fn has_reactions(&self) -> bool {
         !self.reactions_gpu.is_empty()

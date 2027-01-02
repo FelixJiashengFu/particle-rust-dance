@@ -29,23 +29,7 @@ impl Symmetric {
     }
 }
 
-impl CpuSimulation {
-    /// Advances `passes` steps like [`Self::step`] and appends the pressure tensor after every
-    /// step whose number is a multiple of `every`, before a volume move that is due there.
-    pub fn step_recording_stress(
-        &mut self,
-        passes: u32,
-        every: u32,
-        series: &mut Vec<PressureTensor>,
-    ) {
-        let every = u64::from(every.max(1));
-        self.advance(passes, |sim| {
-            if sim.step.is_multiple_of(every) {
-                series.push(sim.pressure_tensor());
-            }
-        });
-    }
-
+impl F32Sim {
     /// `sum` with the reciprocal part of an Ewald sum.
     fn with_far_stress(&self, mut sum: [f64; 6]) -> [f64; 6] {
         let s = &self.effective_config.simulation;
@@ -77,13 +61,7 @@ impl CpuSimulation {
     }
 
     /// Instantaneous pressure tensor `(Σ m·v⊗v + Σ r⊗f)/V`.
-    ///
-    /// Its trace gives the scalar pressure: pair and three-body forces count, walls and external
-    /// fields do not. In 2D the `z` components are zero.
-    pub fn pressure_tensor(&self) -> PressureTensor {
-        if let Some(engine) = &self.precise {
-            return engine.tensor(&self.effective_config, self.far_field.as_ref());
-        }
+    pub(in crate::cpu_sim) fn f32_pressure_tensor(&self) -> PressureTensor {
         let cfg = &self.effective_config;
         let s = &cfg.simulation;
         let params = self.force_params();

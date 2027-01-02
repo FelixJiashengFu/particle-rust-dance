@@ -1,12 +1,12 @@
 //! The pair term of the `electrostatics` block. Kept in parity with `common/coulomb.wgsl`.
 
-use super::R_SAFE_MIN;
+use super::scalar::Real;
 
 /// `erfc(x)·exp(x²)` for `x ≥ 0`: Abramowitz and Stegun, Handbook of Mathematical Functions, formula
 /// 7.1.26. Its own error of `erfc` is below `1.5e-7`. Rounding to single precision raises the largest
 /// error on `0 ≤ x ≤ 4` to about `4e-7`.
 #[inline(always)]
-fn scaled_erfc(x: f32) -> f32 {
+pub(super) fn scaled_erfc(x: f32) -> f32 {
     let t = 1.0 / (1.0 + 0.327_591_1 * x);
     let p = -1.453_152_1 + t * 1.061_405_4;
     t * (0.254_829_6 + t * (-0.284_496_72 + t * (1.421_413_8 + t * p)))
@@ -14,47 +14,65 @@ fn scaled_erfc(x: f32) -> f32 {
 
 /// `erfc(αr)/r` and its negative derivative.
 #[inline(always)]
-fn damped(r: f32, alpha: f32) -> (f32, f32) {
-    let inv_r = 1.0 / r;
-    if alpha <= 0.0 {
+fn damped_real<R: Real>(r: R, alpha: R) -> (R, R) {
+    let inv_r = R::ONE / r;
+    if alpha <= R::ZERO {
         return (inv_r, inv_r * inv_r);
     }
     let x = alpha * r;
     let gauss = (-x * x).exp();
-    let potential = scaled_erfc(x) * gauss * inv_r;
-    let slope = std::f32::consts::FRAC_2_SQRT_PI * alpha * gauss;
+    let potential = x.erfc() * inv_r;
+    let slope = R::FRAC_2_SQRT_PI * alpha * gauss;
     (potential, (potential + slope) * inv_r)
 }
 
 /// Energy that is subtracted from a pair so that it vanishes at the cutoff. An Ewald sum needs
 /// none, because the reciprocal part continues the interaction.
-pub(super) fn coulomb_shift([strength, alpha, cutoff, edge]: [f32; 4]) -> f32 {
-    if edge > 0.0 {
-        let (potential, _) = damped(cutoff, alpha);
-        strength * (potential + edge * cutoff)
-    } else if alpha > 0.0 {
-        0.0
-    } else {
-        strength * (1.0 / cutoff - 0.5 * edge * cutoff * cutoff)
+#[inline]
+pub(crate) fn coulomb_shift_real<R: Real>([strength, alpha, cutoff, edge]: [R; 4]) -> R {
+    if cutoff <= R::ZERO {
+        return R::ZERO;
     }
+    if edge > R::ZERO {
+        let (potential, _) = damped_real(cutoff, alpha);
+        strength * (potential + edge * cutoff)
+    } else if alpha > R::ZERO {
+        R::ZERO
+    } else {
+        strength * (R::ONE / cutoff - R::HALF * edge * cutoff * cutoff)
+    }
+}
+
+pub(super) fn coulomb_shift(lanes: [f32; 4]) -> f32 {
+    coulomb_shift_real(lanes)
+}
+
+/// Generic damped/reaction-field/Ewald real-space Coulomb evaluator for `[k_e·q_i·q_j, α, cutoff, w]`.
+#[inline(always)]
+pub(crate) fn coulomb_real<R: Real>(
+    r: R,
+    [strength, alpha, cutoff, edge]: [R; 4],
+    shift: R,
+) -> (R, R) {
+    if r >= cutoff {
+        return (R::ZERO, R::ZERO);
+    }
+    let r = r.max(R::R_SAFE_MIN);
+    let (v, f) = damped_real(r, alpha);
+    let (v, f) = if edge > R::ZERO {
+        (v + edge * r, f - edge)
+    } else {
+        (v - R::HALF * edge * r * r, f + edge * r)
+    };
+    (strength * v - shift, strength * f)
 }
 
 /// Energy and force for the lanes `[k_e·q_i·q_j, α, cutoff, w]`.
 ///
 /// See `Electrostatics::pair_lanes` for the meaning of `w`. `shift` is [`coulomb_shift`].
 #[inline]
-pub fn coulomb(r: f32, [strength, alpha, cutoff, edge]: [f32; 4], shift: f32) -> (f32, f32) {
-    if r >= cutoff {
-        return (0.0, 0.0);
-    }
-    let r = r.max(R_SAFE_MIN);
-    let (v, f) = damped(r, alpha);
-    let (v, f) = if edge > 0.0 {
-        (v + edge * r, f - edge)
-    } else {
-        (v - 0.5 * edge * r * r, f + edge * r)
-    };
-    (strength * v - shift, strength * f)
+pub fn coulomb(r: f32, lanes: [f32; 4], shift: f32) -> (f32, f32) {
+    coulomb_real(r, lanes, shift)
 }
 
 #[cfg(test)]

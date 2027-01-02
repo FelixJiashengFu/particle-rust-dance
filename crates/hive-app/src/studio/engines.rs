@@ -274,8 +274,7 @@ impl Live {
         let gpu = &mut self.gpu;
         choice.check(gpu.config(), gpu.particle_count())?;
         if let (Some(engine), Solver::Cpu(active, Some(cpu))) = (choice.cpu(), &mut self.solver) {
-            if engine.uses_f64() && cpu.engine().uses_f64() {
-                cpu.switch_precision_engine(engine)?;
+            if cpu.try_switch_in_place(engine)? {
                 *active = choice;
                 return Ok(());
             }

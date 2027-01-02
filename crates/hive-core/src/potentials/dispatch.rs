@@ -6,37 +6,70 @@ use crate::gpu_types::{
     PAIR_SUTTON_CHEN, PAIR_TERSOFF_SIMPLE, PAIR_WCA, PAIR_YUKAWA,
 };
 
+use super::coulomb::coulomb_real;
+use super::metal::metal_terms_real;
+use super::pair_cache::PairInvariantsReal;
+use super::pairwise::{
+    buckingham_real, gaussian_real, harmonic_real, lennard_jones_real, mie_with_norm_real,
+    morse_real, shifted_force_lj_with_cut_real, wca_real, yukawa_with_shift_real,
+};
+use super::scalar::Real;
 use super::{
-    buckingham, coulomb, gaussian, harmonic, lennard_jones, mie_with_norm, morse,
-    shifted_force_lj_with_cut, stillinger_weber_two_body, tersoff_b_ij, tersoff_simple_with_b_ij,
-    wca, yukawa_with_shift, CachedPairInvariants, StillingerWeberTwoBodyParams,
-    TersoffSimpleParams,
+    stillinger_weber_two_body, tersoff_b_ij, tersoff_simple_with_b_ij, CachedPairInvariants,
+    StillingerWeberTwoBodyParams, TersoffSimpleParams,
 };
 
 /// The quintic smooth step and its negative radial derivative. Use the
 /// nearer endpoint to retain precision as the potential approaches zero.
-#[inline]
-pub(super) fn switch(r: f32, on: f32, off: f32) -> (f32, f32) {
+#[inline(always)]
+pub(crate) fn switch_real<R: Real>(r: R, on: R, off: R) -> (R, R) {
     let width = off - on;
-    let t = ((r - on).min(off - r) / width).clamp(0.0, 0.5);
-    let y = t * t * t * (10.0 + t * (6.0 * t - 15.0));
-    let s = if r - on <= off - r { 1.0 - y } else { y };
-    let ds = 30.0 * t * t * (1.0 - t) * (1.0 - t) / width;
+    let t = ((r - on).min(off - r) / width).clamp(R::ZERO, R::HALF);
+    let y = t * t * t * (R::from_f64(10.0) + t * (R::from_f64(6.0) * t - R::from_f64(15.0)));
+    let s = if r - on <= off - r { R::ONE - y } else { y };
+    let one_minus_t = R::ONE - t;
+    let ds = R::from_f64(30.0) * t * t * one_minus_t * one_minus_t / width;
     (s, ds)
 }
 
-struct PairSum {
-    energy: f32,
-    force: f32,
-    cap: f32,
+struct PairSum<R: Real> {
+    energy: R,
+    force: R,
+    cap: R,
     mask: u32,
-    weight: f32,
-    slope: f32,
+    weight: R,
+    slope: R,
 }
 
-impl PairSum {
+impl<R: Real> PairSum<R> {
     #[inline(always)]
-    fn add(&mut self, term: u32, (v, f): (f32, f32)) {
+    fn new(cap: R) -> Self {
+        Self {
+            energy: R::ZERO,
+            force: R::ZERO,
+            cap,
+            mask: 0,
+            weight: R::ONE,
+            slope: R::ZERO,
+        }
+    }
+
+    #[inline(always)]
+    fn configure_switch(&mut self, entry: &PairInteractionGpu, r: R, flags: &mut u32) {
+        let mask = entry.meta[3];
+        if mask != 0 {
+            let [_, _, on, off] = entry.sw_angle.map(R::from_f32);
+            if r >= off {
+                *flags &= !mask;
+            } else if r > on {
+                self.mask = mask;
+                (self.weight, self.slope) = switch_real(r, on, off);
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn add(&mut self, term: u32, (v, f): (R, R)) {
         let (v, f) = if self.mask & term == 0 {
             (v, f)
         } else {
@@ -49,7 +82,7 @@ impl PairSum {
     /// Repulsion of a metal pair and the pull of both densities, whose slopes add up to `slopes`.
     /// The two nearly cancel at a lattice site, so that only their sum is capped.
     #[inline(always)]
-    fn add_metal(&mut self, [v, f, density, thinning]: [f32; 4], slopes: f32) {
+    fn add_metal(&mut self, [v, f, density, thinning]: [R; 4], slopes: R) {
         let force = f + slopes * thinning;
         let (v, f) = if self.mask & PAIR_SUTTON_CHEN == 0 {
             (v, force)
@@ -62,126 +95,176 @@ impl PairSum {
     }
 }
 
+/// Evaluates the LJ term (shifted-force when `harm_gauss[2] > 0`, otherwise unshifted) for `entry`.
 #[inline(always)]
-fn eval_primary_pairwise_cached(
+pub(crate) fn eval_lj_entry_real<R: Real>(
     entry: &PairInteractionGpu,
-    cache: &CachedPairInvariants,
-    r: f32,
-    tersoff_b_ij: f32,
-    flags: u32,
-    sum: &mut PairSum,
-) {
-    if flags & PAIR_LENNARD_JONES != 0 {
-        let rc = entry.harm_gauss[2];
-        let vf = if rc > 0.0 {
-            shifted_force_lj_with_cut(
-                r,
-                entry.lj_wca[0],
-                entry.lj_wca[1],
-                rc,
-                cache.lj_vc,
-                cache.lj_fc,
-            )
-        } else {
-            lennard_jones(r, entry.lj_wca[0], entry.lj_wca[1])
-        };
-        sum.add(PAIR_LENNARD_JONES, vf);
-    }
-    if flags & PAIR_MORSE != 0 {
-        sum.add(
-            PAIR_MORSE,
-            morse(r, entry.morse[0], entry.morse[1], entry.morse[2]),
-        );
-    }
-    if flags & PAIR_TERSOFF_SIMPLE != 0 {
-        let params = TersoffSimpleParams::from_pair_entry(entry);
-        let radial = if flags & PAIR_COORDINATION != 0 {
-            super::pairwise::tersoff_radial::<true>(r, tersoff_b_ij, params)
-        } else {
-            tersoff_simple_with_b_ij(r, tersoff_b_ij, params)
-        };
-        sum.add(PAIR_TERSOFF_SIMPLE, radial);
-    }
-    if flags & PAIR_YUKAWA != 0 {
-        sum.add(
-            PAIR_YUKAWA,
-            yukawa_with_shift(
-                r,
-                entry.yukawa_harm[0],
-                entry.yukawa_harm[1],
-                entry.yukawa_harm[2],
-                cache.yukawa_v_shift,
-            ),
-        );
-    }
-    if flags & PAIR_COULOMB != 0 {
-        sum.add(PAIR_COULOMB, coulomb(r, entry.coulomb, cache.coulomb_shift));
-    }
-    if flags & PAIR_WCA != 0 {
-        sum.add(PAIR_WCA, wca(r, entry.lj_wca[2], entry.lj_wca[3]));
+    lj_vc: R,
+    lj_fc: R,
+    r: R,
+) -> (R, R) {
+    let rc = R::from_f32(entry.harm_gauss[2]);
+    let sigma = R::from_f32(entry.lj_wca[0]);
+    let eps = R::from_f32(entry.lj_wca[1]);
+    if rc > R::ZERO {
+        shifted_force_lj_with_cut_real(r, sigma, eps, rc, lj_vc, lj_fc)
+    } else {
+        lennard_jones_real(r, sigma, eps)
     }
 }
 
 #[inline(always)]
-fn eval_secondary_pairwise_cached(
+fn eval_primary_radial_terms<R: Real>(
     entry: &PairInteractionGpu,
-    cache: &CachedPairInvariants,
-    r: f32,
-    environment: f32,
+    inv: &PairInvariantsReal<R>,
+    r: R,
     flags: u32,
-    sum: &mut PairSum,
+    sum: &mut PairSum<R>,
+) {
+    if flags & PAIR_LENNARD_JONES != 0 {
+        sum.add(
+            PAIR_LENNARD_JONES,
+            eval_lj_entry_real(entry, inv.lj_vc, inv.lj_fc, r),
+        );
+    }
+    if flags & PAIR_MORSE != 0 {
+        sum.add(
+            PAIR_MORSE,
+            morse_real(
+                r,
+                R::from_f32(entry.morse[0]),
+                R::from_f32(entry.morse[1]),
+                R::from_f32(entry.morse[2]),
+            ),
+        );
+    }
+    if flags & PAIR_YUKAWA != 0 {
+        sum.add(
+            PAIR_YUKAWA,
+            yukawa_with_shift_real(
+                r,
+                R::from_f32(entry.yukawa_harm[0]),
+                R::from_f32(entry.yukawa_harm[1]),
+                R::from_f32(entry.yukawa_harm[2]),
+                inv.yukawa_v_shift,
+            ),
+        );
+    }
+    if flags & PAIR_COULOMB != 0 {
+        sum.add(
+            PAIR_COULOMB,
+            coulomb_real(r, inv.coulomb_lanes, inv.coulomb_shift),
+        );
+    }
+    if flags & PAIR_WCA != 0 {
+        sum.add(
+            PAIR_WCA,
+            wca_real(
+                r,
+                R::from_f32(entry.lj_wca[2]),
+                R::from_f32(entry.lj_wca[3]),
+            ),
+        );
+    }
+}
+
+#[inline(always)]
+fn eval_secondary_radial_terms<R: Real>(
+    entry: &PairInteractionGpu,
+    inv: &PairInvariantsReal<R>,
+    r: R,
+    slopes: R,
+    flags: u32,
+    sum: &mut PairSum<R>,
 ) {
     if flags & PAIR_SUTTON_CHEN != 0 {
-        sum.add_metal(super::metal::metal_terms(entry, r), environment);
+        sum.add_metal(metal_terms_real(entry, r), slopes);
     }
     if flags & PAIR_BUCKINGHAM != 0 {
         sum.add(
             PAIR_BUCKINGHAM,
-            buckingham(
+            buckingham_real(
                 r,
-                entry.buckingham[0],
-                entry.buckingham[1],
-                entry.buckingham[2],
-                entry.buckingham[3],
+                R::from_f32(entry.buckingham[0]),
+                R::from_f32(entry.buckingham[1]),
+                R::from_f32(entry.buckingham[2]),
+                R::from_f32(entry.buckingham[3]),
             ),
         );
     }
     if flags & PAIR_HARMONIC != 0 {
         sum.add(
             PAIR_HARMONIC,
-            harmonic(
+            harmonic_real(
                 r,
-                entry.yukawa_harm[3],
-                entry.harm_gauss[0],
-                entry.harm_gauss[1],
+                R::from_f32(entry.yukawa_harm[3]),
+                R::from_f32(entry.harm_gauss[0]),
+                R::from_f32(entry.harm_gauss[1]),
             ),
         );
     }
     if flags & PAIR_MIE != 0 {
         sum.add(
             PAIR_MIE,
-            mie_with_norm(
+            mie_with_norm_real(
                 r,
-                entry.mie_gauss[0],
-                entry.mie_gauss[1],
-                cache.mie_n,
-                cache.mie_m,
-                cache.mie_c,
+                R::from_f32(entry.mie_gauss[0]),
+                R::from_f32(entry.mie_gauss[1]),
+                inv.mie_n,
+                inv.mie_m,
+                inv.mie_c,
             ),
         );
     }
     if flags & PAIR_GAUSSIAN != 0 {
         sum.add(
             PAIR_GAUSSIAN,
-            gaussian(r, entry.gaussian[0], entry.gaussian[1], entry.gaussian[2]),
+            gaussian_real(
+                r,
+                R::from_f32(entry.gaussian[0]),
+                R::from_f32(entry.gaussian[1]),
+                R::from_f32(entry.gaussian[2]),
+            ),
         );
     }
-    if flags & PAIR_STILLINGER_WEBER != 0 {
-        sum.add(
-            PAIR_STILLINGER_WEBER,
-            stillinger_weber_two_body(r, StillingerWeberTwoBodyParams::from_pair_entry(entry)),
-        );
+}
+
+/// Evaluates all 10 shared radial potentials (LJ, Morse, Yukawa, Coulomb, WCA, Sutton-Chen,
+/// Buckingham, Harmonic, Mie, Gaussian) from `entry` and precomputed `invariants`.
+#[inline(always)]
+fn eval_shared_radial_terms<R: Real>(
+    entry: &PairInteractionGpu,
+    inv: &PairInvariantsReal<R>,
+    r: R,
+    slopes: R,
+    flags: u32,
+    sum: &mut PairSum<R>,
+) {
+    eval_primary_radial_terms(entry, inv, r, flags, sum);
+    eval_secondary_radial_terms(entry, inv, r, slopes, flags, sum);
+}
+
+/// Scalar-generic radial pair evaluator for all 10 shared radial potentials and quintic taper.
+#[inline(always)]
+pub(crate) fn eval_radial_entry_real<R: Real>(
+    entry: &PairInteractionGpu,
+    inv: &PairInvariantsReal<R>,
+    r: R,
+    slopes: R,
+    max_force_per_pair: R,
+) -> (R, R) {
+    if inv.flags == 0 {
+        return (R::ZERO, R::ZERO);
     }
+    let mut flags = inv.flags;
+    if flags == PAIR_LENNARD_JONES && entry.meta[3] == 0 {
+        let (v, f) = eval_lj_entry_real(entry, inv.lj_vc, inv.lj_fc, r);
+        return (v, f.clamp(-max_force_per_pair, max_force_per_pair));
+    }
+    let mut sum = PairSum::new(max_force_per_pair);
+    sum.configure_switch(entry, r, &mut flags);
+    eval_shared_radial_terms(entry, inv, r, slopes, flags, &mut sum);
+    (sum.energy, sum.force)
 }
 
 /// Radial part of the pairwise potentials at fixed bond order. Conservative
@@ -202,26 +285,36 @@ pub fn eval_pairwise_entry_cached(
         return (0.0, 0.0);
     }
     let mut flags = cache.flags;
-    let mut sum = PairSum {
-        energy: 0.0,
-        force: 0.0,
-        cap: max_force_per_pair,
-        mask: 0,
-        weight: 1.0,
-        slope: 0.0,
+    let mut sum = PairSum::new(max_force_per_pair);
+    sum.configure_switch(entry, r, &mut flags);
+    let inv = PairInvariantsReal {
+        flags,
+        cutoff: 0.0,
+        lj_vc: cache.lj_vc,
+        lj_fc: cache.lj_fc,
+        yukawa_v_shift: cache.yukawa_v_shift,
+        coulomb_lanes: entry.coulomb,
+        coulomb_shift: cache.coulomb_shift,
+        mie_n: cache.mie_n,
+        mie_m: cache.mie_m,
+        mie_c: cache.mie_c,
     };
-    let mask = entry.meta[3];
-    if mask != 0 {
-        let [_, _, on, off] = entry.sw_angle;
-        if r >= off {
-            flags &= !mask;
-        } else if r > on {
-            sum.mask = mask;
-            (sum.weight, sum.slope) = switch(r, on, off);
-        }
+    eval_shared_radial_terms(entry, &inv, r, environment, flags, &mut sum);
+    if flags & PAIR_TERSOFF_SIMPLE != 0 {
+        let params = TersoffSimpleParams::from_pair_entry(entry);
+        let radial = if flags & PAIR_COORDINATION != 0 {
+            super::pairwise::tersoff_radial::<true>(r, environment, params)
+        } else {
+            tersoff_simple_with_b_ij(r, environment, params)
+        };
+        sum.add(PAIR_TERSOFF_SIMPLE, radial);
     }
-    eval_primary_pairwise_cached(entry, cache, r, environment, flags, &mut sum);
-    eval_secondary_pairwise_cached(entry, cache, r, environment, flags, &mut sum);
+    if flags & PAIR_STILLINGER_WEBER != 0 {
+        sum.add(
+            PAIR_STILLINGER_WEBER,
+            stillinger_weber_two_body(r, StillingerWeberTwoBodyParams::from_pair_entry(entry)),
+        );
+    }
     (sum.energy, sum.force)
 }
 

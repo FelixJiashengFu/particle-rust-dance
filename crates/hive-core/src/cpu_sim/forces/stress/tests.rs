@@ -121,6 +121,7 @@ fn every_component_is_the_strain_derivative_of_the_energy() {
                     p.pos_radius[row] = x[row] + strain * x[column];
                 }
                 simulation(&cfg, moved)
+                    .f32_sim()
                     .particles
                     .iter()
                     .map(|p| f64::from(p.force_pot[3]))

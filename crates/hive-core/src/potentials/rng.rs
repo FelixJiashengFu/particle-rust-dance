@@ -2,6 +2,8 @@
 
 use glam::Vec3;
 
+use super::scalar::{Real, Vec3Real};
+
 /// Derives the 32-bit simulation RNG seed shared between CPU and GPU backends.
 #[inline]
 pub fn derive_rng_seed(seed: u64) -> u32 {
@@ -32,26 +34,42 @@ pub fn rand_f32(seed: u32) -> f32 {
     (pcg_hash(seed) as f32) / 4_294_967_296.0
 }
 
+/// Generic pair of standard normal variates via Box-Muller using precision-appropriate uniform mapping.
+#[inline]
+pub(crate) fn rand_normal2_real<R: Real>(s0: u32, s1: u32) -> [R; 2] {
+    let u1 = R::box_muller_u1(pcg_hash(s0));
+    let u2 = R::box_muller_u2(pcg_hash(s1));
+    let r = (-R::TWO * u1.ln()).sqrt();
+    let (sin_ang, cos_ang) = (R::TAU * u2).sin_cos();
+    [r * cos_ang, r * sin_ang]
+}
+
+/// Generic 2D/3D standard normal vector derived from `base_seed`.
+#[inline]
+pub(crate) fn rand_normal3_real<R: Real>(base_seed: u32, is_3d: bool) -> R::Vec3 {
+    let mix0 = pcg_hash(base_seed);
+    let mix1 = pcg_hash(mix0 ^ 0x9e37_79b9);
+    let g01 = rand_normal2_real::<R>(mix0, mix1);
+    let z = if is_3d {
+        let mix2 = pcg_hash(mix1 ^ 0x85eb_ca6b);
+        let mix3 = pcg_hash(mix2 ^ 0xc2b2_ae35);
+        rand_normal2_real::<R>(mix2, mix3)[0]
+    } else {
+        R::ZERO
+    };
+    R::Vec3::new(g01[0], g01[1], z)
+}
+
 /// Pair of standard normal `f32` variates via Box-Muller matching `rand_normal2` in `common_physics.wgsl`.
 #[inline]
 pub fn rand_normal2(s0: u32, s1: u32) -> [f32; 2] {
-    let u1 = rand_f32(s0).clamp(1e-6, 0.999_999);
-    let u2 = rand_f32(s1);
-    let r = (-2.0 * u1.ln()).sqrt();
-    let ang = std::f32::consts::TAU * u2;
-    [r * ang.cos(), r * ang.sin()]
+    rand_normal2_real(s0, s1)
 }
 
 /// 2D/3D standard normal vector derived from `base_seed` matching GPU Langevin noise generation.
 #[inline]
 pub fn rand_normal3(base_seed: u32, is_3d: bool) -> Vec3 {
-    let mix0 = pcg_hash(base_seed);
-    let mix1 = pcg_hash(mix0 ^ 0x9e37_79b9);
-    let mix2 = pcg_hash(mix1 ^ 0x85eb_ca6b);
-    let mix3 = pcg_hash(mix2 ^ 0xc2b2_ae35);
-    let g01 = rand_normal2(mix0, mix1);
-    let g23 = rand_normal2(mix2, mix3);
-    Vec3::new(g01[0], g01[1], if is_3d { g23[0] } else { 0.0 })
+    rand_normal3_real::<f32>(base_seed, is_3d)
 }
 
 #[cfg(test)]

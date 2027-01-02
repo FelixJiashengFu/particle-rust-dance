@@ -5,7 +5,7 @@ use rayon::prelude::*;
 
 use super::angular::SwNeighbor;
 use super::{eval_particle_forces, ForceBuffers, ForceEvalParams};
-use crate::cpu_sim::CpuSimulation;
+use crate::cpu_sim::f32_backend::F32Sim;
 use crate::gpu_types::ParticleGpu;
 
 /// Smallest part of the particle list that gets a workspace of its own.
@@ -82,7 +82,7 @@ impl ForceSlots {
     }
 }
 
-impl CpuSimulation {
+impl F32Sim {
     /// Single pass over all pairs (`HALF`) and Stillinger-Weber triplets (`SW`). Every part of the
     /// particle list collects forces in its own workspace, and the workspaces are then added up.
     pub(super) fn compute_scattered_forces<const HALF: bool, const SW: bool>(

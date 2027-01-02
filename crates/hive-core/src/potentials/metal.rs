@@ -14,8 +14,8 @@
 
 use crate::gpu_types::PairInteractionGpu;
 
-use super::dispatch::switch;
-use super::{R_SAFE_MIN, SIGMA_RATIO_MAX};
+use super::dispatch::switch_real;
+use super::scalar::Real;
 
 /// Exponents up to this one can be multiplied out if they are whole or half numbers.
 const MULTIPLIED_POWER_MAX: f32 = 32.0;
@@ -23,12 +23,13 @@ const MULTIPLIED_POWER_MAX: f32 = 32.0;
 /// `x^p`. The published exponents are whole numbers, and the mean of two of them is a multiple of
 /// one half. Multiplication is then faster than a logarithm and rounds less.
 #[inline(always)]
-fn power(x: f32, p: f32) -> f32 {
-    let halves = (2.0 * p) as u32;
-    if halves as f32 != 2.0 * p || p > MULTIPLIED_POWER_MAX {
+fn power<R: Real>(x: R, p: R) -> R {
+    let two_p = R::TWO * p;
+    let halves = two_p.to_u32_trunc();
+    if R::from_u32(halves) != two_p || p > R::from_f32(MULTIPLIED_POWER_MAX) {
         return x.powf(p);
     }
-    let mut result = if halves & 1 == 1 { x.sqrt() } else { 1.0 };
+    let mut result = if halves & 1 == 1 { x.sqrt() } else { R::ONE };
     let mut square = x;
     let mut rest = halves >> 1;
     while rest > 0 {
@@ -43,16 +44,16 @@ fn power(x: f32, p: f32) -> f32 {
 
 /// `a/r` with the short-distance guards of the Lennard-Jones kernel.
 #[inline(always)]
-fn ratio(a: f32, r: f32) -> f32 {
-    (a / r.max(R_SAFE_MIN)).min(SIGMA_RATIO_MAX)
+fn ratio<R: Real>(a: R, r: R) -> R {
+    (a / r.max(R::R_SAFE_MIN)).min(R::SIGMA_RATIO_MAX)
 }
 
 /// `(V, -dV/dr, phi, -dphi/dr)` before switching.
 #[inline(always)]
-pub(super) fn metal_terms(entry: &PairInteractionGpu, r: f32) -> [f32; 4] {
-    let [epsilon, a, n, m] = entry.tersoff_a;
+pub(super) fn metal_terms_real<R: Real>(entry: &PairInteractionGpu, r: R) -> [R; 4] {
+    let [epsilon, a, n, m] = entry.tersoff_a.map(R::from_f32);
     let x = ratio(a, r);
-    let inv_r = 1.0 / r.max(R_SAFE_MIN);
+    let inv_r = R::ONE / r.max(R::R_SAFE_MIN);
     let v = epsilon * power(x, n);
     let density = power(x, m);
     [v, n * v * inv_r, density, m * density * inv_r]
@@ -60,40 +61,56 @@ pub(super) fn metal_terms(entry: &PairInteractionGpu, r: f32) -> [f32; 4] {
 
 /// What one neighbor at distance `r` adds to the density of an atom.
 #[inline(always)]
-pub(crate) fn metal_density(entry: &PairInteractionGpu, r: f32) -> f32 {
-    let [_, _, on, off] = entry.sw_angle;
+pub(crate) fn metal_density_real<R: Real>(entry: &PairInteractionGpu, r: R) -> R {
+    let [_, _, on, off] = entry.sw_angle.map(R::from_f32);
     if r >= off {
-        return 0.0;
+        return R::ZERO;
     }
-    let [_, a, _, m] = entry.tersoff_a;
+    let [_, a, _, m] = entry.tersoff_a.map(R::from_f32);
     let density = power(ratio(a, r), m);
     if r > on {
-        density * switch(r, on, off).0
+        density * switch_real(r, on, off).0
     } else {
         density
     }
+}
+
+/// What one neighbor at distance `r` adds to the density of an atom.
+#[inline(always)]
+pub(crate) fn metal_density(entry: &PairInteractionGpu, r: f32) -> f32 {
+    metal_density_real(entry, r)
 }
 
 /// `dF/drho` of the embedding energy `F = -strength sqrt(rho)`, with `strength = c eps`. The slope
 /// grows without limit as the density vanishes. An atom without neighbors has no bond that could
 /// use it and gets zero.
 #[inline]
-pub(crate) fn embedding_slope(strength: f32, density: f64) -> f32 {
+pub(crate) fn embedding_slope_real<R: Real>(strength: R, density: f64) -> R {
     if density > 0.0 && density.is_finite() {
-        (-0.5 * f64::from(strength) / density.sqrt()) as f32
+        R::from_f64(-0.5 * strength.to_f64() / density.sqrt())
     } else {
-        0.0
+        R::ZERO
     }
+}
+
+#[inline]
+pub(crate) fn embedding_slope(strength: f32, density: f64) -> f32 {
+    embedding_slope_real(strength, density)
 }
 
 /// `F(rho)`, recovered from the slope that travels with the atom: `F = strength^2 / (2 F')`.
 #[inline]
-pub(crate) fn embedding_energy(strength: f32, slope: f32) -> f32 {
-    if slope < 0.0 {
-        0.5 * strength * (strength / slope)
+pub(crate) fn embedding_energy_real<R: Real>(strength: R, slope: R) -> R {
+    if slope < R::ZERO {
+        R::HALF * strength * (strength / slope)
     } else {
-        0.0
+        R::ZERO
     }
+}
+
+#[inline]
+pub(crate) fn embedding_energy(strength: f32, slope: f32) -> f32 {
+    embedding_energy_real(strength, slope)
 }
 
 #[cfg(test)]

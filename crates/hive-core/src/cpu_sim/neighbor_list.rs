@@ -20,8 +20,8 @@ use crate::neighbor_range::NeighborRange;
 
 use self::motion::MotionBounds;
 use super::exact::FixedPoint;
+use super::f32_backend::F32Sim;
 use super::spatial_grid::{SpatialGrid, VisitOrder};
-use super::CpuSimulation;
 
 /// Particles per block of the force workspaces.
 pub(super) const BLOCK: usize = 256;
@@ -224,16 +224,7 @@ impl NeighborList {
     }
 }
 
-impl CpuSimulation {
-    /// How often the neighbor list was built, or `None` without one.
-    pub fn neighbor_list_builds(&self) -> Option<u64> {
-        self.neighbors.as_ref().map(|list| {
-            self.precise
-                .as_ref()
-                .map_or_else(|| list.builds(), |e| e.builds())
-        })
-    }
-
+impl F32Sim {
     /// Sorts the particles into the cells of their current positions.
     pub(super) fn rebuild_grid(&mut self) {
         let (particles, aux) = (&mut self.particles, &mut self.aux);

@@ -40,7 +40,7 @@ pub(super) fn energy(p: &ParticleGpu, table: &[PairInteractionGpu], n_species: u
     }
 }
 
-impl CpuSimulation {
+impl F32Sim {
     /// Updates the slopes from the cells. The sum over the neighbors is in double precision.
     pub(super) fn update_embedding_slopes(&mut self) {
         let params = self.force_params();

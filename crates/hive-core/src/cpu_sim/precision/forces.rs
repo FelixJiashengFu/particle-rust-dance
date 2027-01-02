@@ -1,12 +1,15 @@
 //! One ordered row per particle. Both partners see the same radial evaluation,
 //! with opposite directions and half the energy and virial. No atomic sums.
-use super::radial::{wca, Pair};
+use super::radial::Pair;
 use super::search::{Geometry, Search};
 use super::sums::{total, Sum};
 use super::{FarField, Precision};
 use crate::cpu_sim::parallel::for_each_pair_mut;
-use crate::gpu_flags::{
-    INDIV_ELECTRIC, INDIV_GRAVITY, INDIV_HARMONIC_TRAP, PAIR_LENNARD_JONES, PAIR_SUTTON_CHEN,
+use crate::cpu_sim::shared_dynamics::clamp_vec3_finite_real;
+use crate::gpu_flags::{PAIR_LENNARD_JONES, PAIR_SUTTON_CHEN};
+use crate::potentials::{
+    embedding_energy_real, embedding_slope_real, eval_individual_forces_real,
+    eval_soft_wall_forces_real,
 };
 use crate::{BoundaryMode, ParticleF64, PressureTensor, SimulationConfig, SpeciesGpu};
 use glam::DVec3;
@@ -19,16 +22,6 @@ pub(super) struct Resultant {
     virial: f64,
 }
 
-pub(super) fn capped(v: DVec3, cap: f64) -> DVec3 {
-    if !v.is_finite() {
-        return DVec3::ZERO;
-    }
-    if v.abs().max_element() <= 0.5 * cap {
-        return v;
-    }
-    v.clamp_length_max(cap)
-}
-
 fn external(
     p: &ParticleF64,
     sp: &SpeciesGpu,
@@ -36,48 +29,21 @@ fn external(
     geom: Geometry,
     cap: f64,
 ) -> (DVec3, f64) {
-    let flags = sp.convert_meta[1] as u32;
-    let v = |a: [f32; 4]| DVec3::new(a[0].into(), a[1].into(), a[2].into());
-    let mut force = DVec3::ZERO;
-    if flags & INDIV_GRAVITY != 0 {
-        force += v(sp.gravity_vec) * f64::from(sp.phys[1]);
-    }
-    if flags & INDIV_ELECTRIC != 0 {
-        let charge = if sp.phys[3].abs() > 1e-6 {
-            sp.phys[3]
-        } else {
-            1.0
-        };
-        force += v(sp.electric_vec) * f64::from(charge);
-    }
-    let mut energy = -force.dot(p.position);
-    if flags & INDIV_HARMONIC_TRAP != 0 {
-        let mut d = p.position - v(sp.trap_params);
-        if geom.axes == 2 {
-            d.z = 0.0;
-        }
-        let k = f64::from(sp.trap_params[3]);
-        force -= k * d;
-        energy += 0.5 * k * d.length_squared();
-    }
-    if geom.axes == 2 {
-        force.z = 0.0;
-    }
+    let is_3d = geom.axes == 3;
+    let (mut energy, mut force) =
+        eval_individual_forces_real::<f64>(sp, p.position, p.velocity, is_3d);
     if geom.boundary == BoundaryMode::SoftWall {
         let s = &cfg.simulation;
-        let wall = |r: f64| {
-            wca(
-                r.max(-0.09) + 0.1,
-                s.wall_sigma.into(),
-                s.wall_epsilon.into(),
-            )
-        };
-        for k in 0..geom.axes {
-            let (lo, push) = wall(p.position[k]);
-            let (hi, pull) = wall(geom.edges[k] - p.position[k]);
-            energy += lo + hi;
-            force[k] += push.clamp(-cap, cap) - pull.clamp(-cap, cap);
-        }
+        let (wall_e, wall_f) = eval_soft_wall_forces_real::<f64>(
+            p.position,
+            geom.edges.to_array(),
+            is_3d,
+            f64::from(s.wall_sigma),
+            f64::from(s.wall_epsilon),
+            cap,
+        );
+        force += wall_f;
+        energy += wall_e;
     }
     (force, energy)
 }
@@ -123,12 +89,9 @@ impl Rows<'_> {
                 density.add([pair.density(r)]);
             }
         });
-        let root = density.finish()[0].sqrt();
-        if root == 0.0 {
-            return (0., 0.);
-        }
         let strength = f64::from(site.tersoff_b[0]);
-        (-0.5 * strength / root, -strength * root)
+        let slope = embedding_slope_real(strength, density.finish()[0]);
+        (slope, embedding_energy_real(strength, slope))
     }
 
     #[inline]
@@ -243,7 +206,7 @@ impl Precision {
                 }
                 rows.evaluate(i, &slopes, |_, f, e, w| sum.add([f.x, f.y, f.z, e, w]));
                 let [x, y, z, energy, virial] = sum.finish();
-                out.force = capped(DVec3::new(x, y, z), cap);
+                out.force = clamp_vec3_finite_real(DVec3::new(x, y, z), cap);
                 out.energy = energy;
                 out.virial = virial;
             });

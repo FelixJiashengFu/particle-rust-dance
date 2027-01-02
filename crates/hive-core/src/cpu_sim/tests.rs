@@ -56,14 +56,14 @@ interactions:
         );
         let cfg = parse_yaml_config(&yaml).unwrap();
         let mut sim = CpuSimulation::new(&cfg, 42);
-        sim.particles[0].vel_inv_mass[0] = f32::NAN;
-        sim.particles[1].force_pot[1] = f32::NAN;
-        sim.particles[2].vel_inv_mass[0] = 1e25;
-        sim.particles[2].vel_inv_mass[1] = 1e25;
+        sim.f32_sim_mut().particles[0].vel_inv_mass[0] = f32::NAN;
+        sim.f32_sim_mut().particles[1].force_pot[1] = f32::NAN;
+        sim.f32_sim_mut().particles[2].vel_inv_mass[0] = 1e25;
+        sim.f32_sim_mut().particles[2].vel_inv_mass[1] = 1e25;
 
         sim.step(5);
 
-        assert!(sim.nose_hoover_xi.is_finite());
+        assert!(sim.f32_sim().nose_hoover_xi.is_finite());
         let stats = sim.stats();
         assert!(
             stats.sum_v2.is_finite()
@@ -123,8 +123,8 @@ interactions:
 
     let before_step = sim.step_count();
     let before_time = sim.sim_time();
-    let mut before_by_orig = vec![([0.0f32; 3], [0.0f32; 3]); sim.particles.len()];
-    for p in &sim.particles {
+    let mut before_by_orig = vec![([0.0f32; 3], [0.0f32; 3]); sim.f32_sim().particles.len()];
+    for p in &sim.f32_sim().particles {
         let oid = p.meta[1] as usize;
         before_by_orig[oid] = (
             [p.pos_radius[0], p.pos_radius[1], p.pos_radius[2]],
@@ -150,7 +150,7 @@ interactions:
     assert_eq!(sim.sim_time(), before_time);
 
     let mut expected_ke = 0.0f64;
-    for p in &sim.particles {
+    for p in &sim.f32_sim().particles {
         let oid = p.meta[1] as usize;
         let (prev_pos, prev_vel) = before_by_orig[oid];
         assert_eq!(
@@ -193,7 +193,7 @@ interactions:
     // Verify mass floor clamping at 1e-4 (inv_mass = 1e4).
     overrides.params.insert("particles.A.mass".into(), 0.0);
     sim.update_overrides(&overrides).expect("valid overrides");
-    for p in &sim.particles {
+    for p in &sim.f32_sim().particles {
         if p.meta[0] == 0 {
             assert!(p.vel_inv_mass[3].is_finite());
             assert!((p.vel_inv_mass[3] - 1e4).abs() < 1e-1);
@@ -229,8 +229,8 @@ interactions:
     overrides.params.insert("particles.A.mass".into(), 5.0);
     sim.update_overrides(&overrides).expect("valid overrides");
 
-    let vy_before = sim.particles[0].vel_inv_mass[1];
-    let fy = sim.particles[0].force_pot[1];
+    let vy_before = sim.f32_sim().particles[0].vel_inv_mass[1];
+    let fy = sim.f32_sim().particles[0].force_pot[1];
     assert!(
         (fy - (-9.8 * 5.0)).abs() < 1e-4,
         "expected gravitational force -49.0, got {fy}"
@@ -238,7 +238,7 @@ interactions:
 
     let steps = 10u32;
     sim.step(steps);
-    let vy_after = sim.particles[0].vel_inv_mass[1];
+    let vy_after = sim.f32_sim().particles[0].vel_inv_mass[1];
     let accel_y = (vy_after - vy_before) / (steps as f32 * cfg.simulation.dt);
     assert!(
         (accel_y - (-9.8)).abs() < 1e-3,
@@ -293,8 +293,8 @@ interactions:
         .expect("valid cache test override");
 
     // Build a fresh reference simulation from the exact same particles and effective config.
-    let ref_sim =
-        CpuSimulation::from_particles(sim.config(), sim.particles.clone(), sim.aux.clone(), 99);
+    let (ps, aux) = (sim.f32_sim().particles.clone(), sim.f32_sim().aux.clone());
+    let ref_sim = CpuSimulation::from_particles(sim.config(), ps, aux, 99);
 
     let stats = sim.stats();
     let ref_stats = ref_sim.stats();
@@ -311,7 +311,12 @@ interactions:
         stats.sum_virial,
         ref_stats.sum_virial
     );
-    for (p, rp) in sim.particles.iter().zip(ref_sim.particles.iter()) {
+    for (p, rp) in sim
+        .f32_sim()
+        .particles
+        .iter()
+        .zip(&ref_sim.f32_sim().particles)
+    {
         for k in 0..4 {
             assert!(
                 rel_close(p.force_pot[k], rp.force_pot[k]),
@@ -365,7 +370,12 @@ interactions:
         s1.sum_virial,
         s2.sum_virial
     );
-    for (p, rp) in sim.particles.iter().zip(fresh_tersoff.particles.iter()) {
+    for (p, rp) in sim
+        .f32_sim()
+        .particles
+        .iter()
+        .zip(&fresh_tersoff.f32_sim().particles)
+    {
         for k in 0..4 {
             assert!(
                 rel_close(p.force_pot[k], rp.force_pot[k]),
@@ -407,15 +417,15 @@ interactions:
         let mut sim = CpuSimulation::new(&cfg, 42);
 
         // Particle 0: force * inv_mass overflows f32::MAX to +inf.
-        sim.particles[0].force_pot[0] = f32::MAX * 0.5;
-        sim.particles[0].vel_inv_mass[3] = 10.0;
+        sim.f32_sim_mut().particles[0].force_pot[0] = f32::MAX * 0.5;
+        sim.f32_sim_mut().particles[0].vel_inv_mass[3] = 10.0;
         // Particle 1: large finite velocity whose squared length overflows f32::MAX.
-        sim.particles[1].vel_inv_mass[0] = 3e25;
-        sim.particles[1].vel_inv_mass[1] = 4e25;
+        sim.f32_sim_mut().particles[1].vel_inv_mass[0] = 3e25;
+        sim.f32_sim_mut().particles[1].vel_inv_mass[1] = 4e25;
         // Particle 2: mixed-sign force overflow.
-        sim.particles[2].force_pot[0] = -f32::MAX * 0.5;
-        sim.particles[2].force_pot[1] = f32::MAX * 0.5;
-        sim.particles[2].vel_inv_mass[3] = 10.0;
+        sim.f32_sim_mut().particles[2].force_pot[0] = -f32::MAX * 0.5;
+        sim.f32_sim_mut().particles[2].force_pot[1] = f32::MAX * 0.5;
+        sim.f32_sim_mut().particles[2].vel_inv_mass[3] = 10.0;
 
         sim.step(5);
 
@@ -474,11 +484,11 @@ particles:
     let cfg = parse_yaml_config(yaml).unwrap();
     let mut sim = CpuSimulation::new(&cfg, 7);
     // Particle 0: large finite velocity should clamp to (6.0, 8.0, 0.0), not zero or NaN.
-    sim.particles[0].vel_inv_mass = [3e25, 4e25, 0.0, 1.0];
-    sim.particles[0].force_pot = [0.0; 4];
+    sim.f32_sim_mut().particles[0].vel_inv_mass = [3e25, 4e25, 0.0, 1.0];
+    sim.f32_sim_mut().particles[0].force_pot = [0.0; 4];
     // Particle 1: overflowed force * inv_mass should zero velocity instead of producing NaN.
-    sim.particles[1].vel_inv_mass = [0.0, 0.0, 0.0, 10.0];
-    sim.particles[1].force_pot = [f32::MAX * 0.5, 0.0, 0.0, 0.0];
+    sim.f32_sim_mut().particles[1].vel_inv_mass = [0.0, 0.0, 0.0, 10.0];
+    sim.f32_sim_mut().particles[1].force_pot = [f32::MAX * 0.5, 0.0, 0.0, 0.0];
 
     sim.step(1);
 

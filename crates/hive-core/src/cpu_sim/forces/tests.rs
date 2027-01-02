@@ -1,4 +1,5 @@
 use super::*;
+use crate::cpu_sim::CpuSimulation;
 use crate::potentials::eval_pairwise_entry;
 use crate::yaml_compat::parse_yaml_config;
 use glam::Vec4;
@@ -6,6 +7,7 @@ use glam::Vec4;
 /// Reference full-shell force, potential energy, and virial evaluator over the `3^d`
 /// neighborhood (matching the pre-half-shell `compute_all_forces` semantics).
 fn reference_full_shell_forces(sim: &CpuSimulation) -> (Vec<[f32; 4]>, f32) {
+    let sim = sim.f32_sim();
     let cfg = &sim.effective_config;
     let is_3d = cfg.simulation.three_dimensions;
     let is_pbc = cfg.simulation.boundary == BoundaryMode::Periodic;
@@ -160,6 +162,7 @@ fn reference_full_shell_forces(sim: &CpuSimulation) -> (Vec<[f32; 4]>, f32) {
 
 fn assert_matches_reference_full_shell(label: &str, sim: &CpuSimulation, tol: f32) {
     let (ref_force_pot, ref_virial) = reference_full_shell_forces(sim);
+    let sim = sim.f32_sim();
     assert_eq!(sim.particles.len(), ref_force_pot.len());
 
     for (i, (p, expected)) in sim.particles.iter().zip(ref_force_pot.iter()).enumerate() {
@@ -306,10 +309,10 @@ interactions:
                 );
                 let cfg = parse_yaml_config(&yaml).unwrap();
                 let mut sim = CpuSimulation::new(&cfg, 2026);
-                assert_eq!(sim.grid.cells()[0], cell_count);
-                assert_eq!(sim.grid.cells()[1], cell_count);
+                assert_eq!(sim.f32_sim().grid.cells()[0], cell_count);
+                assert_eq!(sim.f32_sim().grid.cells()[1], cell_count);
                 if is_3d {
-                    assert_eq!(sim.grid.cells()[2], cell_count);
+                    assert_eq!(sim.f32_sim().grid.cells()[2], cell_count);
                 }
                 sim.step(2);
                 let label = format!(
@@ -336,13 +339,14 @@ fn tersoff_simple_keeps_full_shell_path_bit_identical() {
     sim.step(5);
 
     assert!(
-        sim.chunk_scratch.is_empty(),
-        "tersoff_simple should use the asymmetric full-shell path, not chunk_scratch"
+        sim.f32_sim().chunk_scratch.is_empty(),
+        "tersoff_simple uses full-shell path"
     );
 
     let (ref_force_pot, ref_virial) = reference_full_shell_forces(&sim);
-    assert_eq!(sim.particles.len(), ref_force_pot.len());
-    for (i, (p, expected)) in sim.particles.iter().zip(ref_force_pot.iter()).enumerate() {
+    let f32s = sim.f32_sim();
+    assert_eq!(f32s.particles.len(), ref_force_pot.len());
+    for (i, (p, expected)) in f32s.particles.iter().zip(ref_force_pot.iter()).enumerate() {
         for d in 0..4 {
             assert_eq!(
                 p.force_pot[d].to_bits(),
@@ -352,9 +356,9 @@ fn tersoff_simple_keeps_full_shell_path_bit_identical() {
         }
     }
     assert!(
-        (sim.last_virial - ref_virial).abs() <= 1e-6 * ref_virial.abs().max(1.0),
+        (f32s.last_virial - ref_virial).abs() <= 1e-6 * ref_virial.abs().max(1.0),
         "tersoff_simple virial mismatch: actual={} expected={}",
-        sim.last_virial,
+        f32s.last_virial,
         ref_virial
     );
 }
@@ -399,7 +403,7 @@ interactions:
     ];
     let aux = vec![AuxParticleGpu::default(); particles.len()];
     let sim = CpuSimulation::from_particles(&cfg, particles, aux, 7);
-    assert!(sim.pair_cache.entries[0].r2_only);
+    assert!(sim.f32_sim().pair_cache.entries[0].r2_only);
     assert_matches_reference_full_shell("lj_wca_tiny_and_clamped", &sim, 1e-5);
 }
 
@@ -461,7 +465,7 @@ interactions:
 
     pool.install(|| {
         let mut sim = CpuSimulation::from_particles(&cfg, particles, aux, 99);
-        assert_eq!(sim.chunk_scratch.len(), 8);
+        assert_eq!(sim.f32_sim().chunk_scratch.len(), 8);
         assert!(all_workspaces_are_zero(&sim));
         assert_matches_reference_full_shell("skewed_density_init", &sim, 1e-5);
 
@@ -469,12 +473,12 @@ interactions:
         assert_matches_reference_full_shell("skewed_density_step3", &sim, 1e-5);
 
         // Simulate panic-interrupted scatter leaving dirty non-zero scratch data.
-        for scratch in &mut sim.chunk_scratch {
+        for scratch in &mut sim.f32_sim_mut().chunk_scratch {
             for i in 0..512 {
                 scratch.slots.add(i, Vec4::splat(9999.0));
             }
         }
-        sim.last_virial = sim.compute_all_forces();
+        sim.f32_sim_mut().last_virial = sim.f32_sim_mut().compute_all_forces();
         assert!(all_workspaces_are_zero(&sim));
         assert_matches_reference_full_shell("skewed_density_dirty_recovery", &sim, 1e-5);
     });
@@ -484,7 +488,7 @@ interactions:
     let small_cfg = parse_yaml_config(&small_yaml).expect("small config");
     pool.install(|| {
         let mut small_sim = CpuSimulation::new(&small_cfg, 7);
-        assert_eq!(small_sim.chunk_scratch.len(), 1);
+        assert_eq!(small_sim.f32_sim().chunk_scratch.len(), 1);
         assert!(all_workspaces_are_zero(&small_sim));
         small_sim.step(2);
         assert_matches_reference_full_shell("small_n_lt_64", &small_sim, 1e-5);
@@ -492,7 +496,7 @@ interactions:
 }
 
 fn all_workspaces_are_zero(sim: &CpuSimulation) -> bool {
-    sim.chunk_scratch.iter().all(|part| {
+    sim.f32_sim().chunk_scratch.iter().all(|part| {
         part.slots.touched == 0 && part.slots.force_pot.iter().all(|&slot| slot == Vec4::ZERO)
     })
 }

@@ -7,7 +7,7 @@ use super::*;
 use crate::gpu_types::PAIR_COORDINATION;
 use crate::potentials::coordination_order;
 
-impl CpuSimulation {
+impl F32Sim {
     pub(super) fn update_coordination_response(&mut self) {
         let s = &self.effective_config.simulation;
         let is_3d = s.three_dimensions;
