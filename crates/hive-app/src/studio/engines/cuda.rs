@@ -9,13 +9,14 @@ pub(super) use session::Cache;
 mod tests;
 
 use anyhow::{ensure, Context, Result};
-use driver::{Device, Kernel, Scope};
+use driver::{CuDevicePtr, Device, Kernel, Scope};
 use hive_core::barostat::Barostat;
 use hive_core::{
     CpuEngine, CpuSimulation, EngineState, GpuStatsOut, IntegratorMode, SimUniformsGpu,
     SimulationConfig,
 };
 use hive_gpu::GpuSimulation;
+use setup::{SystemBindings, Wave};
 
 const CHUNK: usize = 1024;
 const HEADER: usize = 5;
@@ -27,11 +28,11 @@ pub(super) fn supported(cfg: &SimulationConfig, n: u32) -> bool {
 
 #[derive(Clone, Copy)]
 struct Buffers {
-    system: u64,
-    frame: u64,
-    uniforms: u64,
+    system: CuDevicePtr<SystemBindings>,
+    frame: CuDevicePtr<[u32; 4]>,
+    uniforms: CuDevicePtr<SimUniformsGpu>,
     cells: u32,
-    waves: u64,
+    waves: CuDevicePtr<Wave>,
     wave_count: u32,
 }
 

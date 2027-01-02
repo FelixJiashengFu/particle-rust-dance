@@ -55,4 +55,19 @@ impl Cache {
             self.ready = Some(device);
         }
     }
+
+    #[cfg(test)]
+    pub(super) fn is_waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_ready(&self) -> bool {
+        self.ready.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_waiting(&mut self, receiver: Receiver<Result<Device>>, started: Instant) {
+        self.waiting = Some((receiver, started));
+    }
 }

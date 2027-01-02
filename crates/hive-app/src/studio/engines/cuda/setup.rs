@@ -1,21 +1,63 @@
 //! Allocate the native kernels from an existing committed state. No random
 //! initialization or configuration reload occurs on a switch.
+use super::driver::CuDevicePtr;
 use super::{supported, Buffers, Cache, Kernel, Plan, Simulation, CHUNK, HEADER};
 use anyhow::{ensure, Result};
 use hive_core::barostat::Barostat;
+use hive_core::electrostatics::EwaldPlan;
 use hive_core::gpu_flags::{PAIR_LENNARD_JONES, PAIR_SUTTON_CHEN};
 use hive_core::{
-    BoxSize, EngineState, PairInteractionGpu, SimUniformsGpu, SimulationConfig, SpeciesGpu,
-    SwTripletGpu, MAX_GRID_CELLS,
+    AuxParticleGpu, BoxSize, EngineState, PairInteractionGpu, ParticleGpu, SimUniformsGpu,
+    SimulationConfig, SpeciesGpu, SwTripletGpu, MAX_GRID_CELLS,
 };
 use hive_gpu::GpuSimulation;
 
+/// 64-byte Ewald reciprocal wave vector record matching `layout.cuh::Wave`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub(super) struct Wave {
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) z: f64,
+    pub(super) energy: f64,
+    pub(super) virial: f64,
+    pub(super) self_e: f64,
+    pub(super) self_v: f64,
+    pub(super) pad: f64,
+}
+
+/// 128-byte device pointer table matching `layout.cuh::System`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(super) struct SystemBindings {
+    pub(super) p: CuDevicePtr<ParticleGpu>,
+    pub(super) aux: CuDevicePtr<AuxParticleGpu>,
+    pub(super) pairs: CuDevicePtr<PairInteractionGpu>,
+    pub(super) species: CuDevicePtr<SpeciesGpu>,
+    pub(super) triplets: CuDevicePtr<SwTripletGpu>,
+    pub(super) heads: CuDevicePtr<i32>,
+    pub(super) next: CuDevicePtr<i32>,
+    pub(super) order: CuDevicePtr<u32>,
+    pub(super) ranges: CuDevicePtr<[u32; 2]>,
+    pub(super) total: CuDevicePtr<[u32; 4]>,
+    pub(super) virial: CuDevicePtr<f32>,
+    pub(super) stats: CuDevicePtr<[f32; 4]>,
+    pub(super) steps: CuDevicePtr<SimUniformsGpu>,
+    pub(super) extra: CuDevicePtr<[f32; 4]>,
+    pub(super) waves: CuDevicePtr<Wave>,
+    pub(super) density: CuDevicePtr<[f64; 2]>,
+}
+
 type Tables = (Vec<SpeciesGpu>, Vec<PairInteractionGpu>, Vec<SwTripletGpu>);
-fn tables(gpu: &GpuSimulation, frame: &EngineState) -> Result<Tables> {
-    let cfg = gpu.config();
+
+pub(super) fn build_tables(
+    cfg: &SimulationConfig,
+    ewald: Option<&EwaldPlan>,
+    frame: &EngineState,
+) -> Result<Tables> {
     let mut pairs = cfg.try_to_gpu_pair_table()?;
     let mut species = cfg.to_gpu_species();
-    if let Some(ewald) = gpu.ewald_plan() {
+    if let Some(ewald) = ewald {
         ewald.adopt(&mut pairs);
     }
     if cfg.electrostatics.is_some() {
@@ -24,6 +66,17 @@ fn tables(gpu: &GpuSimulation, frame: &EngineState) -> Result<Tables> {
         }
     }
     let triplets = cfg.try_to_gpu_sw_triplets()?;
+    validate_tables(cfg, &species, &pairs, &triplets, frame)?;
+    Ok((species, pairs, triplets))
+}
+
+pub(super) fn validate_tables(
+    cfg: &SimulationConfig,
+    species: &[SpeciesGpu],
+    pairs: &[PairInteractionGpu],
+    triplets: &[SwTripletGpu],
+    frame: &EngineState,
+) -> Result<()> {
     ensure!(
         !species.is_empty() && pairs.len() == species.len() * species.len(),
         "Invalid CUDA interaction table"
@@ -45,15 +98,45 @@ fn tables(gpu: &GpuSimulation, frame: &EngineState) -> Result<Tables> {
             "Invalid CUDA input particle"
         );
     }
-    Ok((species, pairs, triplets))
+    Ok(())
 }
 
 impl Plan {
-    fn new(
+    pub(super) fn select_team(
+        simple: bool,
+        count: u32,
+        override_team: Option<&str>,
+    ) -> (Kernel, u32) {
+        if !simple {
+            return (Kernel::General, 1);
+        }
+        match override_team {
+            Some("1") => (Kernel::Lj1, 1),
+            Some("4") => (Kernel::Lj4, 4),
+            Some("8") => (Kernel::Lj8, 8),
+            Some("16") => (Kernel::Lj16, 16),
+            _ if count <= 1024 => (Kernel::Lj16, 16),
+            _ if count > 4096 => (Kernel::Lj4, 4),
+            _ => (Kernel::Lj8, 8),
+        }
+    }
+
+    pub(super) fn new(
         cfg: &SimulationConfig,
         u: &SimUniformsGpu,
-        species: &[hive_core::SpeciesGpu],
-        pairs: &[hive_core::PairInteractionGpu],
+        species: &[SpeciesGpu],
+        pairs: &[PairInteractionGpu],
+    ) -> Self {
+        let team_env = std::env::var("PARTICLE_DANCE_CUDA_TEAM").ok();
+        Self::with_team_override(cfg, u, species, pairs, team_env.as_deref())
+    }
+
+    pub(super) fn with_team_override(
+        cfg: &SimulationConfig,
+        u: &SimUniformsGpu,
+        species: &[SpeciesGpu],
+        pairs: &[PairInteractionGpu],
+        override_team: Option<&str>,
     ) -> Self {
         // The fluid specialization has no species fields, switched terms or
         // wall forces. It keeps the same complete cell neighborhood and LJ law.
@@ -64,19 +147,7 @@ impl Plan {
             && pairs[0].harm_gauss[2] > 0.
             && u.counts[3] == 0
             && cfg.electrostatics.is_none();
-        let (force, team) = if simple {
-            match std::env::var("PARTICLE_DANCE_CUDA_TEAM").as_deref() {
-                Ok("1") => (Kernel::Lj1, 1),
-                Ok("4") => (Kernel::Lj4, 4),
-                Ok("8") => (Kernel::Lj8, 8),
-                Ok("16") => (Kernel::Lj16, 16),
-                _ if u.counts[0] <= 1024 => (Kernel::Lj16, 16),
-                _ if u.counts[0] > 4096 => (Kernel::Lj4, 4),
-                _ => (Kernel::Lj8, 8),
-            }
-        } else {
-            (Kernel::General, 1)
-        };
+        let (force, team) = Self::select_team(simple, u.counts[0], override_team);
         Self {
             force,
             team,
@@ -102,7 +173,7 @@ impl Simulation {
             "CUDA input count changed"
         );
         frame.ensure_layout(n, cfg.simulation.compensated_drift)?;
-        let (species, pairs, triplets) = tables(gpu, &frame)?;
+        let (species, pairs, triplets) = build_tables(cfg, gpu.ewald_plan(), &frame)?;
         let mut device = cache.take()?;
         let u = gpu.build_step_uniforms(frame.step);
         let plan = Plan::new(cfg, &u, &species, &pairs);
@@ -118,9 +189,9 @@ impl Simulation {
         let mem = {
             let mut ctx = device.enter()?;
             let totals = ctx.alloc::<[u32; 4]>(staging.len())?;
-            let stats = totals + 16;
-            let particles = totals + (16 * HEADER) as u64;
-            let aux = particles + std::mem::size_of_val(frame.particles.as_slice()) as u64;
+            let stats = totals.offset_cast::<[f32; 4]>(1)?;
+            let particles = totals.offset_cast::<ParticleGpu>(HEADER)?;
+            let aux = particles.offset_cast::<AuxParticleGpu>(n)?;
             let uniforms = ctx.alloc::<SimUniformsGpu>(CHUNK)?;
             let c = cells as usize;
             let table = waves(gpu, frame.box_size);
@@ -128,31 +199,31 @@ impl Simulation {
             let waves = if wave_count > 0 {
                 ctx.upload(&table)?
             } else {
-                0
+                CuDevicePtr::null()
             };
-            let bindings: [u64; 16] = [
-                particles,
+            let bindings = SystemBindings {
+                p: particles,
                 aux,
-                ctx.upload(&pairs)?,
-                ctx.upload(&species)?,
-                ctx.upload(&triplets)?,
-                ctx.alloc::<i32>(c)?,
-                ctx.alloc::<i32>(n)?,
-                ctx.alloc::<u32>(n)?,
-                ctx.alloc::<[u32; 2]>(c)?,
-                totals,
-                ctx.alloc::<f32>(n)?,
+                pairs: ctx.upload(&pairs)?,
+                species: ctx.upload(&species)?,
+                triplets: ctx.upload(&triplets)?,
+                heads: ctx.alloc::<i32>(c)?,
+                next: ctx.alloc::<i32>(n)?,
+                order: ctx.alloc::<u32>(n)?,
+                ranges: ctx.alloc::<[u32; 2]>(c)?,
+                total: totals,
+                virial: ctx.alloc::<f32>(n)?,
                 stats,
-                uniforms,
-                ctx.alloc::<[f32; 4]>(if cfg.has_stillinger_weber() || wave_count > 0 {
+                steps: uniforms,
+                extra: ctx.alloc::<[f32; 4]>(if cfg.has_stillinger_weber() || wave_count > 0 {
                     n
                 } else {
                     1
                 })?,
                 waves,
-                ctx.alloc::<[f64; 2]>(table.len())?,
-            ];
-            let system = ctx.upload(&bindings)?;
+                density: ctx.alloc::<[f64; 2]>(table.len())?,
+            };
+            let system = ctx.upload(&[bindings])?;
             let mem = Buffers {
                 system,
                 frame: totals,
@@ -181,26 +252,38 @@ impl Simulation {
     }
 }
 
-pub(super) fn waves(gpu: &GpuSimulation, size: BoxSize) -> Vec<[f64; 8]> {
-    let Some(plan) = gpu.ewald_plan() else {
+pub(super) fn waves(gpu: &GpuSimulation, size: BoxSize) -> Vec<Wave> {
+    waves_from_plan(
+        gpu.ewald_plan(),
+        gpu.config().simulation.three_dimensions,
+        size,
+    )
+}
+
+pub(super) fn waves_from_plan(
+    plan: Option<&EwaldPlan>,
+    three_dimensions: bool,
+    size: BoxSize,
+) -> Vec<Wave> {
+    let Some(plan) = plan else {
         return Vec::new();
     };
-    let weights = plan.table(size.as_array(gpu.config().simulation.three_dimensions));
+    let weights = plan.table(size.as_array(three_dimensions));
     plan.vectors()
         .iter()
         .enumerate()
         .map(|(index, &mode)| {
             let [x, y, z] = weights.wave_vector(mode);
-            [
+            Wave {
                 x,
                 y,
                 z,
-                weights.energy[index],
-                weights.virial[index],
-                weights.own_energy,
-                weights.own_virial,
-                0.,
-            ]
+                energy: weights.energy[index],
+                virial: weights.virial[index],
+                self_e: weights.own_energy,
+                self_v: weights.own_virial,
+                pad: 0.,
+            }
         })
         .collect()
 }

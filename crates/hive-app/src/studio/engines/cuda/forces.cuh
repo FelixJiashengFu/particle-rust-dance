@@ -4,28 +4,36 @@ GPU void wall(float x, float size, const Uniform &u, float &f, float &pe) {
     f += clip(a.f, -u.step.z, u.step.z) - clip(b.f, -u.step.z, u.step.z);
     pe += a.e + b.e;
 }
+// Individual species force bitflags; must match crates/hive-core/src/gpu_flags.rs.
+enum IndivFlag : U32 {
+    INDIV_GRAVITY = 1,
+    INDIV_ELECTRIC = 2,
+    INDIV_MAGNETIC = 4,
+    INDIV_VORTEX = 8,
+    INDIV_HARMONIC_TRAP = 16
+};
 GPU void fields(const Species &a, const Uniform &u, V x, V v, V &f, float &pe) {
     U32 mask = U32(a.convert.y);
     float charge = fabsf(a.phys.w) > 1.e-6f ? a.phys.w : 1.f;
-    if (mask & 1u) {
+    if (mask & INDIV_GRAVITY) {
         V g = xyz(a.gravity) * a.phys.y;
         f = f + g;
         pe -= dot(g, x);
     }
-    if (mask & 2u) {
+    if (mask & INDIV_ELECTRIC) {
         V e = xyz(a.electric) * charge;
         f = f + e;
         pe -= dot(e, x);
     }
-    if (mask & 4u)
+    if (mask & INDIV_MAGNETIC)
         f = f + cross(v, xyz(a.magnetic)) * charge;
-    if (mask & 8u) {
+    if (mask & INDIV_VORTEX) {
         V d = x - xyz(a.vortex);
         d.z = 0;
         float inv = rsqrtf(fmaxf(dot(d, d), 1.f));
         f = f + v3(-d.y, d.x, 0) * (a.vortex.w * inv) - d * (a.gravity.w * inv);
     }
-    if (mask & 16u) {
+    if (mask & INDIV_HARMONIC_TRAP) {
         V d = x - xyz(a.trap);
         if (!u.count.z)
             d.z = 0;
