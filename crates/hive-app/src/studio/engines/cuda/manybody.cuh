@@ -17,14 +17,15 @@ KERNEL(coordination) {
             sum += cutoff(r, u.wall.z, u.wall.w).e;
         } else {
             const Pair &p = q->pairs[t * u.count.y + q->p[j].meta.x];
-            if (option == 1 && (p.meta.x & TERSOFF)) {
+            if (option == 1 && (p.meta.x & PAIR_TERSOFF_SIMPLE)) {
                 float w = cutoff(r, p.tb.z, p.tb.w).e;
                 float db = bond_order(q->aux[i].w, p.tb.x, p.tb.y).f;
                 sum -= .5f * w * p.ta.y * expf(-p.ta.w * r) * db;
             }
-            if (option == 2 && (p.meta.x & METAL) && r < p.swa.w) {
-                float x = fminf(p.ta.y / fmaxf(r, 1.e-4f), 20.f);
-                sum += powf(x, p.ta.w) * taper(r, p.swa.z, p.swa.w).e;
+            if (option == 2 && (p.meta.x & PAIR_SUTTON_CHEN) && r < p.swa.w) {
+                F sc = pair_sutton_chen_params(p);
+                float x = fminf(sc.y / fmaxf(r, 1.e-4f), 20.f);
+                sum += powf(x, sc.w) * taper(r, p.swa.z, p.swa.w).e;
             }
         }
     });
@@ -32,8 +33,10 @@ KERNEL(coordination) {
         q->aux[i].w = sum;
     else {
         if (option == 2)
-            sum = sum > 0.f ? -.5f * q->pairs[t * (u.count.y + 1)].tb.x * rsqrtf(sum) : 0.f;
-        q->p[i].meta.w = __float_as_uint(sum);
+            sum = sum > 0.f
+                      ? -.5f * pair_sutton_chen_strength(q->pairs[t * (u.count.y + 1)]) * rsqrtf(sum)
+                      : 0.f;
+        q->p[i].meta.w = particle_encode_response_slope(sum);
     }
 }
 struct Arm {
@@ -46,7 +49,7 @@ GPU bool make_arm(System *q, U32 apex, U32 i, const Uniform &u, Arm &arm) {
         return false;
     arm.type = q->p[i].meta.x;
     const Pair &p = q->pairs[q->p[apex].meta.x * u.count.y + arm.type];
-    if (!(p.meta.x & SW))
+    if (!(p.meta.x & PAIR_STILLINGER_WEBER))
         return false;
     V d = delta(xyz(q->p[i].pos), xyz(q->p[apex].pos), u);
     float r2 = dot(d, d);

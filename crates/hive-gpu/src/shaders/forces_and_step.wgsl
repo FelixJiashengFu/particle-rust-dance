@@ -59,7 +59,7 @@ fn compute_particle_forces(id: u32, p_i: ParticleGpu, local_i: f32) -> ForceEval
 
     // Seed with precomputed 3-body Stillinger-Weber force/PE/virial from `sw_eval_three_body`,
     // and with the reciprocal part of an Ewald sum from `kspace_forces`.
-    if (sw_enabled || (PAIR_PRECISION & 8u) != 0u) {
+    if (sw_enabled || (PAIR_PRECISION & PAIR_PRECISION_RECIPROCAL) != 0u) {
         let sw_fp = particles_out[id].force_pot;
         total_force = sw_fp.xyz;
         total_pe = sw_fp.w;
@@ -113,10 +113,10 @@ fn compute_particle_forces(id: u32, p_i: ParticleGpu, local_i: f32) -> ForceEval
                     var response = 0.0;
                     if ((flags & PAIR_COORDINATION) != 0u) {
                         z_j = aux_in[j].unwrapped_local.w;
-                        response = bitcast<f32>(p_i.p_meta.w) + bitcast<f32>(particles_in[j].p_meta.w);
+                        response = particle_response_slope(p_i) + particle_response_slope(particles_in[j]);
                     }
-                    if ((PAIR_PRECISION & 16u) != 0u && (flags & PAIR_SUTTON_CHEN) != 0u) {
-                        response = bitcast<f32>(p_i.p_meta.w) + bitcast<f32>(particles_in[j].p_meta.w);
+                    if ((PAIR_PRECISION & PAIR_PRECISION_METALS) != 0u && (flags & PAIR_SUTTON_CHEN) != 0u) {
+                        response = particle_response_slope(p_i) + particle_response_slope(particles_in[j]);
                     }
                     let vf = eval_pairwise(pair_idx, flags, r, vec2<f32>(local_i, z_j), response, max_f);
                     let dir = dr / r;
@@ -128,12 +128,12 @@ fn compute_particle_forces(id: u32, p_i: ParticleGpu, local_i: f32) -> ForceEval
         }
     }
 
-    if ((PAIR_PRECISION & 16u) != 0u && type_i < num_species) {
-        total_pe += embedding_energy(type_i * (num_species + 1u), bitcast<f32>(p_i.p_meta.w));
+    if ((PAIR_PRECISION & PAIR_PRECISION_METALS) != 0u && type_i < num_species) {
+        total_pe += embedding_energy(type_i * (num_species + 1u), particle_response_slope(p_i));
     }
     // Energy of the charge with its own neutralizing charge.
-    if ((PAIR_PRECISION & 4u) != 0u && type_i < num_species) {
-        total_pe += species[type_i].convert_params.y;
+    if ((PAIR_PRECISION & PAIR_PRECISION_CHARGES) != 0u && type_i < num_species) {
+        total_pe += species_electrostatic_self_energy(species[type_i]);
     }
 
 // #include "common/external_forces_body.wgsl"

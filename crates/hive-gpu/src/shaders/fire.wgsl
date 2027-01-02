@@ -153,7 +153,7 @@ struct Place {
 // Position, velocity and rounding error along one axis after the boundary has been applied
 fn bounded(x: f32, velocity: f32, error: f32, edge: f32) -> vec3<f32> {
     let boundary = uniforms.counts.w;
-    if (boundary == 0u && (uniforms.flags.z & 4u) != 0u) {
+    if (boundary == 0u && (uniforms.flags.z & SIM_FLAG_COMPENSATED_DRIFT) != 0u) {
         let wrapped = wrap_drift(x, edge, error);
         return vec3<f32>(wrapped.x, velocity, wrapped.y);
     }
@@ -167,16 +167,17 @@ fn bounded(x: f32, velocity: f32, error: f32, edge: f32) -> vec3<f32> {
 fn place(id: u32, old: vec3<f32>, shift: vec3<f32>, velocity: vec3<f32>) -> Place {
     let is_3d = uniforms.counts.z != 0u;
     let boundary = uniforms.counts.w;
-    let compensated = (uniforms.flags.z & 4u) != 0u;
-    let index = uniforms.counts.x + 2u * id;
+    let compensated = (uniforms.flags.z & SIM_FLAG_COMPENSATED_DRIFT) != 0u;
+    let wrapped_idx = aux_wrapped_residual_index(uniforms.counts.x, id);
+    let unwrapped_idx = aux_unwrapped_residual_index(uniforms.counts.x, id);
     var pos = old + shift;
     var unwrapped = aux[id].unwrapped_local.xyz + shift;
     var error = vec3<f32>(0.0);
     var continuous_error = vec3<f32>(0.0);
     if (compensated) {
-        let x = add_drift(old, shift, aux[index].unwrapped_local.xyz);
+        let x = add_drift(old, shift, aux[wrapped_idx].unwrapped_local.xyz);
         let u = add_drift(
-            aux[id].unwrapped_local.xyz, shift, aux[index + 1u].unwrapped_local.xyz);
+            aux[id].unwrapped_local.xyz, shift, aux[unwrapped_idx].unwrapped_local.xyz);
         pos = x.value;
         error = x.error;
         unwrapped = u.value;
@@ -198,8 +199,8 @@ fn place(id: u32, old: vec3<f32>, shift: vec3<f32>, velocity: vec3<f32>) -> Plac
             error = select(error, vec3<f32>(0.0), predicted != pos);
             continuous_error = error;
         }
-        aux[index].unwrapped_local = vec4<f32>(error, 0.0);
-        aux[index + 1u].unwrapped_local = vec4<f32>(continuous_error, 0.0);
+        aux[wrapped_idx].unwrapped_local = vec4<f32>(error, 0.0);
+        aux[unwrapped_idx].unwrapped_local = vec4<f32>(continuous_error, 0.0);
     }
     return Place(pos, vel, unwrapped);
 }

@@ -78,7 +78,7 @@ impl GpuSimulation {
         }
         let energies = self.effective_config.electrostatic_self_energies();
         for (species, energy) in species.iter_mut().zip(energies) {
-            species.convert_params[1] = energy as f32;
+            species.set_electrostatic_self_energy(energy as f32);
         }
         Some((species, pair_table))
     }

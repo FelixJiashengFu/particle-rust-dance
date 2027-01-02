@@ -68,10 +68,10 @@ fn sort_members(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (dst >= uniforms.counts.x) { return; }
     particles_dst[dst] = particles_src[id];
     aux_dst[dst] = aux_src[id];
-    if ((uniforms.flags.z & 4u) != 0u) {
-        let from_pair = uniforms.counts.x + id * 2u;
-        let to_pair = uniforms.counts.x + dst * 2u;
-        aux_dst[to_pair] = aux_src[from_pair];
-        aux_dst[to_pair + 1u] = aux_src[from_pair + 1u];
+    if ((uniforms.flags.z & SIM_FLAG_COMPENSATED_DRIFT) != 0u) {
+        aux_dst[aux_wrapped_residual_index(uniforms.counts.x, dst)] =
+            aux_src[aux_wrapped_residual_index(uniforms.counts.x, id)];
+        aux_dst[aux_unwrapped_residual_index(uniforms.counts.x, dst)] =
+            aux_src[aux_unwrapped_residual_index(uniforms.counts.x, id)];
     }
 }

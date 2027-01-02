@@ -20,7 +20,7 @@ fn tables(gpu: &GpuSimulation, frame: &EngineState) -> Result<Tables> {
     }
     if cfg.electrostatics.is_some() {
         for (p, e) in species.iter_mut().zip(cfg.electrostatic_self_energies()) {
-            p.convert_params[1] = e as f32;
+            p.set_electrostatic_self_energy(e as f32);
         }
     }
     let triplets = cfg.try_to_gpu_sw_triplets()?;

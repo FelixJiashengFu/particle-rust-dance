@@ -57,8 +57,8 @@ fn barostat_rescale(@builtin(global_invocation_id) gid: vec3<u32>) {
         select(p.vel_inv_mass.xyz, p.vel_inv_mass.xyz / factor, axes),
         p.vel_inv_mass.w,
     );
-    if ((uniforms.flags.z & 4u) != 0u) {
-        let index = uniforms.counts.x + 2u * id;
+    if ((uniforms.flags.z & SIM_FLAG_COMPENSATED_DRIFT) != 0u) {
+        let index = aux_wrapped_residual_index(uniforms.counts.x, id);
         aux[index].unwrapped_local *= factor;
     }
 }

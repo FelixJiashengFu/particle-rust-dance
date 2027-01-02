@@ -104,6 +104,18 @@ fn generate_constants_wgsl() -> String {
     for (name, value) in gpu_flags::INDIV_FLAG_TABLE {
         let _ = writeln!(out, "const {name}: u32 = {value}u;");
     }
+    out.push_str("\n// Pipeline specialization bitflags (`override PAIR_PRECISION`)\n");
+    for (name, value) in gpu_flags::PAIR_PRECISION_FLAG_TABLE {
+        let _ = writeln!(out, "const {name}: u32 = {value}u;");
+    }
+    out.push_str("\n// Coordination modes (`SimUniformsGpu::flags.z` bits 0..1)\n");
+    for (name, value) in gpu_flags::COORD_MODE_TABLE {
+        let _ = writeln!(out, "const {name}: u32 = {value}u;");
+    }
+    out.push_str("\n// Simulation mode bitflags (`SimUniformsGpu::flags.z`)\n");
+    for (name, value) in gpu_flags::SIM_FLAG_TABLE {
+        let _ = writeln!(out, "const {name}: u32 = {value}u;");
+    }
     out.push_str("\n// Liquid glass shape array bound (`hive_gpu::MAX_GLASS_SHAPES`)\n");
     let _ = writeln!(
         out,

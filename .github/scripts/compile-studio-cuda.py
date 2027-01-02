@@ -5,11 +5,65 @@ import ctypes as ct
 import gzip
 import hashlib
 import os
+import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2] / "crates/hive-app/src/studio/engines/cuda"
-UNITS = ("layout", "motion", "grid", "potentials", "manybody", "ewald", "forces")
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ROOT = REPO_ROOT / "crates/hive-app/src/studio/engines/cuda"
+FLAGS_RS = REPO_ROOT / "crates/hive-core/src/gpu_flags.rs"
+GENERATED_FLAGS = ROOT / "generated_flags.cuh"
+UNITS = ("generated_flags", "layout", "motion", "grid", "potentials", "manybody", "ewald", "forces")
+CUDA_FLAG_TABLES = (
+    ("PAIR_FLAG_TABLE", "Pairwise interaction bitflags (`PairInteractionGpu::meta[0]`)"),
+    ("INDIV_FLAG_TABLE", "Individual force bitflags (`SpeciesGpu::convert_meta[1]`)"),
+    ("COORD_MODE_TABLE", "Coordination modes (`SimUniformsGpu::flags[2]` bits 0..1)"),
+    ("SIM_FLAG_TABLE", "Simulation mode bitflags (`SimUniformsGpu::flags[2]`)"),
+)
+CONST_RE = re.compile(r"pub\s+const\s+([A-Z0-9_]+)\s*:\s*u32\s*=\s*([^;]+);")
+TABLE_RE = re.compile(
+    r"pub\s+const\s+([A-Z0-9_]+)\s*:\s*&\[\(&str,\s*u32\)\]\s*=\s*&\[(.*?)\];",
+    re.DOTALL,
+)
+ENTRY_RE = re.compile(r'\(\s*"([A-Z0-9_]+)"\s*,\s*([A-Z0-9_]+)\s*\)')
+
+
+def eval_u32_expr(expr, values):
+    total = 0
+    for part in expr.split("|"):
+        token = part.strip()
+        if "<<" in token:
+            lhs, rhs = (item.strip() for item in token.split("<<", 1))
+            total |= int(lhs, 0) << int(rhs, 0)
+        elif token in values:
+            total |= values[token]
+        else:
+            total |= int(token, 0)
+    return total
+
+
+def parse_gpu_flags():
+    text = FLAGS_RS.read_text(encoding="utf-8")
+    values = {}
+    for name, expr in CONST_RE.findall(text):
+        values[name] = eval_u32_expr(expr, values)
+    tables = {}
+    for table_name, body in TABLE_RE.findall(text):
+        tables[table_name] = [(label, values[ident]) for label, ident in ENTRY_RE.findall(body)]
+    return tables
+
+
+def render_generated_flags():
+    tables = parse_gpu_flags()
+    lines = ["// AUTO-GENERATED from crates/hive-core/src/gpu_flags.rs by compile-studio-cuda.py"]
+    for table_name, comment in CUDA_FLAG_TABLES:
+        entries = tables.get(table_name)
+        if not entries:
+            raise ValueError(f"Missing or empty {table_name} in {FLAGS_RS}")
+        lines.append(f"// {comment}")
+        for name, value in entries:
+            lines.append(f"static constexpr unsigned int {name} = {value}u;")
+    return "\n".join(lines) + "\n"
 
 
 def source():
@@ -67,6 +121,12 @@ def main():
     parser.add_argument("--nvrtc", help="Absolute path to the chosen NVRTC library")
     parser.add_argument("--verify", action="store_true", help="Check source and PTX hashes only")
     args = parser.parse_args()
+    expected_flags = render_generated_flags()
+    if args.verify:
+        if not GENERATED_FLAGS.exists() or GENERATED_FLAGS.read_text(encoding="utf-8") != expected_flags:
+            raise ValueError("Regenerate CUDA generated_flags.cuh after modifying gpu_flags.rs")
+    else:
+        GENERATED_FLAGS.write_text(expected_flags, encoding="utf-8", newline="\n")
     text = source()
     binary = ROOT / "studio.ptx.gz"
     manifest = ROOT / "studio.sha256"

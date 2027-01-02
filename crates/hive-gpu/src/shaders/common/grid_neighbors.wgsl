@@ -1,4 +1,5 @@
 // Shared 2D and 3D spatial-hash cell coordinate, neighbor-range, and MIC displacement helpers.
+// #include "common/generated_constants.wgsl"
 // #include "common_physics.wgsl"
 
 struct NeighborRange {
@@ -86,7 +87,7 @@ fn min_image_delta(a: vec3<f32>, b: vec3<f32>, box_size: vec3<f32>, boundary: u3
     if (boundary == 0u) {
         let bx = max(box_size.x, 1e-3);
         let by = max(box_size.y, 1e-3);
-        if ((PAIR_PRECISION & 1u) != 0u) {
+        if ((PAIR_PRECISION & PAIR_PRECISION_IMAGES) != 0u) {
             let edges = vec3<f32>(bx, by, max(box_size.z, 1e-3));
             let shift = round(dr / edges) * edges;
             // Measure the two distances to the face separately. Otherwise

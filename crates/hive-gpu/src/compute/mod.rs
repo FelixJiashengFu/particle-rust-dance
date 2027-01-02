@@ -195,7 +195,10 @@ mod tests {
         let (device, queue) = pollster::block_on(request).expect("device");
         // Everything that a constant can switch on
         let switches = [
-            ("PAIR_PRECISION", 31.0),
+            (
+                "PAIR_PRECISION",
+                f64::from(hive_core::gpu_flags::PAIR_PRECISION_ALL),
+            ),
             ("ONE_SPECIES", 1.0),
             ("FINE_SCALARS", 1.0),
             ("EXTENDED_DRIFT", 1.0),
